@@ -189,12 +189,12 @@ function event(el, name, data) {
 }
 
 // A scope is the list of input checks of one window or dialog. It also carries the scope's
-// shortcuts (keys), its default button (submit) and, for a dialog, whether it is open (open).
+// shortcuts (not "keys": arrays have a keys() method), its default button (submit) and, for a dialog, whether it is open (open).
 const validate = (scope) => scope.map((check) => check()).every(Boolean);
 
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 const keyLabel = (spec) => (MAC ? spec.replace('Ctrl+', '⌘') : spec);
-const addKey = (scope, spec, fire) => spec && (scope.keys ??= []).push({ spec, fire });
+const addKey = (scope, spec, fire) => spec && (scope.shortcuts ??= []).push({ spec, fire });
 
 // Shortcuts: while a dialog is open only its own work.
 document.addEventListener('keydown', (e) => {
@@ -203,7 +203,7 @@ document.addEventListener('keydown', (e) => {
   const typing = e.composedPath()[0]?.matches?.('input, textarea, [contenteditable]');
   if (typing && e.key === 'Delete' && !e.ctrlKey && !e.metaKey && !e.altKey) return;
   const scope = ctx.dialogs.find((d) => d.open()) ?? ctx.scope;
-  const hit = scope.keys?.find((k) => core.keyMatch(k.spec, e, MAC));
+  const hit = scope.shortcuts?.find((k) => core.keyMatch(k.spec, e, MAC));
   if (!hit) return;
   e.preventDefault();
   hit.fire();
