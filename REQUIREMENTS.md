@@ -138,11 +138,11 @@ Gebaut 2026-12-19: `python/uikit/auth.py`, `tools/uikit_user.py`, Anpassungen in
 - ✅ R11.4 Sitzungs-Cookie (`HttpOnly`, `SameSite=Strict`, mit TLS `Secure`), Sitzungen nur im Speicher, Ende nach 8 Stunden ohne Aktivität (einstellbar). Mehrere Sitzungen je Nutzer erlaubt.
 - ✅ R11.5 Bei aktiver Anmeldung gibt es kein Token für den Browser; Herkunftsprüfung für WebSocket und Anmeldeformular.
 - ✅ R11.6 Sperre nach 5 Fehlversuchen je Name: 1 Minute, verdoppelt bis 15 Minuten. An-/Abmeldung und Fehlversuche stehen mit Name und Adresse im Log.
-- 🔧 R11.7 Feste Anmeldeseite des Frameworks (Theme-Farben, Deutsch/Englisch, Titel der Anwendung). Inhalt und Escaping getestet, im Browser noch nicht angesehen.
-- 🔧 R11.8 Reserviert im Template: Ereignis `uikit.logout` (beendet die eigene Sitzung) und Zustandspfad `{uikit.user}` (nur lesbar, je Browser). Server-Seite getestet; Weiterleitung des Browsers zur Anmeldeseite noch nicht gesehen. Im Katalog: Knopf "Abmelden" und Name in der Statuszeile; nativ nicht geprüft (Knopf muss dort unsichtbar bleiben).
+- ✅ R11.7 Feste Anmeldeseite des Frameworks (Theme-Farben, Deutsch/Englisch, Titel der Anwendung). Inhalt und Escaping getestet, Anmeldung im Browser geprüft (2026-12-19).
+- 🔧 R11.8 Reserviert im Template: Ereignis `uikit.logout` (beendet die eigene Sitzung) und Zustandspfad `{uikit.user}` (nur lesbar, je Browser). Server-Seite getestet; im Browser geprüft: Knopf "Abmelden", Name in der Statuszeile, Weiterleitung zur Anmeldeseite. Offen: nativer Katalog nicht geprüft (Knopf muss dort unsichtbar bleiben).
 - ✅ R11.9 Benutzerpflege über `tools/uikit_user.py` (`add`, `passwd`, `remove`, `list`), Mindestlänge 12 Zeichen. Geänderte oder gelöschte Nutzer verlieren ihre Sitzungen.
 - ✅ R11.10 Optional HTTPS mit übergebenem Zertifikat und Schlüssel (`tls`); ohne TLS bei aktiver Anmeldung Warnung beim Start. Das Framework erzeugt keine Zertifikate.
-- 🔧 R11.11 Localhost bleibt Standard auch mit Anmeldung; die Adresse fürs LAN gibt die Anwendung ausdrücklich an. Standardwert unverändert, kein eigener Test.
+- ✅ R11.11 Localhost bleibt Standard auch mit Anmeldung; die Adresse fürs LAN gibt die Anwendung ausdrücklich an. Geprüft im Start-Log des Katalogs mit `--users` (lauscht auf 127.0.0.1).
 - ⬜ R11.12 Bewusst nicht dabei: Passwort selbst ändern, Verwaltungsseite, PowerShell-Bibliothek, Zustand je Nutzer (G2).
 
 ## Bewusst akzeptiert
