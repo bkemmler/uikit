@@ -7,3 +7,5 @@ output/
 .env
 *.pem
 *.key
+.venv/
+__pycache__/

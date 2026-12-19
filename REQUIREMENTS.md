@@ -88,10 +88,22 @@ Status: ⬜ offen, 🔧 implementiert, ✅ getestet. Stand: 2026-12-19 (Ergebnis
 - ⬜ R8.4 Sammelskript im Framework liest die Gap-Dateien aus einer Liste von Projektpfaden.
 
 ## 9 Vorab-Prüfungen (vor dem Bau)
-- ⬜ R9.1 Messung Web gegen Slint: Liste mit 100.000 Einträgen, Startzeit, Speicher, Scrollen, Tastatur-Reaktion.
-- ⬜ R9.2 Slint-Lizenz (Royalty-free, Pflichthinweis) auf der Herstellerseite prüfen.
-- ⬜ R9.3 Umfang des kostenlosen Web-Awesome-Kerns prüfen (Auswahlliste, Baum).
-- ⬜ R9.4 Tabellen-Bibliothek auswählen (frei, virtuell, lokal auslieferbar).
+- 🔧 R9.1 Messung Web gegen Slint: Liste mit 100.000 Einträgen, Startzeit, Speicher, Scrollen, Tastatur-Reaktion.
+  Messprogramm in `bench/` gebaut; Messlauf steht aus (braucht Bildschirm, läuft nicht in der Sandbox).
+- ✅ R9.2 Slint-Lizenz (Royalty-free, Pflichthinweis) auf der Herstellerseite prüfen.
+  Befund 2026-12-19: Royalty-free 2.0 deckt proprietäre Desktop-Programme und `slint-interpreter` ab.
+  Pflicht: `AboutSlint`-Widget im About-Dialog (oder Badge auf öffentlicher Webseite). Kein Embedded.
+  Offen: Klausel "Anwendung darf Slints APIs nicht offenlegen" vor Kundenweitergabe mit SixtyFPS klären.
+- ✅ R9.3 Umfang des kostenlosen Web-Awesome-Kerns prüfen (Auswahlliste, Baum).
+  Befund 2026-12-19 (Version 3.16.0, MIT): frei sind Select, Tree, Tabs, Split Panel, Dialog, Dropdown,
+  Checkbox, Switch, Input, Toast, Tooltip. Nur Pro: Combobox, Datepicker, Data Grid, Charts, Rich Text.
+  Folgen: Standard-Icons kommen vom CDN, müssen lokal gehostet werden (R4.3); Dunkel-Modus per eigener
+  Umschaltung; Chart (R3.16) und formatierter Text (R3.17) brauchen eine andere freie Bibliothek.
+- ✅ R9.4 Tabellen-Bibliothek auswählen (frei, virtuell, lokal auslieferbar).
+  Befund 2026-12-19: Tabulator (MIT, 6.7.1), Nachladen beim Scrollen und Remote-Sortierung eingebaut.
+  Theming über eigenes Stylesheet auf die Web-Awesome-Variablen.
+- ⬜ R9.6 Entscheiden: Slint hat kein Baum- und kein Splitter-Element (R3.4, R3.11). Nativ selbst bauen
+  oder als "nur Web" markieren?
 - ⬜ R9.5 Fällt Slint durch: Qt und egui mit eigener Messung vorlegen; Schritte 2 bis 4 laufen weiter.
 
 ## 10 Reihenfolge und Piloten
