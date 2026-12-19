@@ -94,6 +94,14 @@ Additions from the gap files of clipboard, screenshot and taxme (2026-12-19):
 | `default` | button | `true`: Enter in a single-line input of the same window or dialog clicks this button (`validate` included). An `on_submit` on the input wins. | yes |
 | `shortcut` | button, menu entry | `Ctrl`/`Alt`/`Shift` (in this order) plus `A`–`Z`, `0`–`9`, `F1`–`F12`, `Delete` or `Enter`; without a modifier only `F1`–`F12` and `Delete`. Clicks like the mouse, only while the button is visible and enabled. While a dialog is open only its shortcuts work. `Ctrl` is ⌘ on macOS. The check command reports a shortcut used twice in one window or dialog. The menu shows it next to the entry. | yes, see limits |
 
+Additions of package B (2026-12-19):
+
+| Property | Where | Meaning | Native |
+|---|---|---|---|
+| `progress` element | anywhere | Progress bar. `value` 0–100 (usually `{path}`); `null` or missing shows a running bar without a number. Optional `label`. Display only, the renderer never writes `value`. | yes |
+| `live` | input | `true`: sends the value and `on_change` while typing (about 150 ms after the last key), e.g. for a search field. | yes |
+| `selected` | table | A change by the application now scrolls the row into view. | yes, not for `paged` tables |
+
 Dialogs close with Escape (same as ✕, sends `on_close`). Native windows and dialogs scroll when
 their content is taller than the window; `grow` elements still fill the free space otherwise.
 
@@ -155,6 +163,9 @@ app.run()                            # blocks; opens the browser
 | `rows(table_id)` | Decorator for the row provider of a paged table; at most 1000 rows per request. |
 | `refresh_rows(table_id)` | Tell renderers to load a paged table again. |
 | `notify(text, level="info", timeout=None)` | Toast; `text` may be `@key`. |
+| `focus(element_id)` | Moves the keyboard focus to the element with this `id`. Inside a handler only the renderer of the caller, otherwise all. Native: inputs only. |
+| `download(data, name, mime=None)` | Offers `data` (`bytes`, or `str` as UTF-8) as a file `name` to save. Inside a handler only the caller gets it, otherwise all web renderers. One-time link, valid 60 s, bound to the login session. The native renderer cannot save files: it gets nothing and the library logs a warning. |
+| `route(path, methods=("GET",), public=False)` | Decorator for an own HTTP path (exact match), e.g. a health check or an API for scripts. `handler(request)` gets `method`, `path`, `query` (dict of lists), `headers`, `body` (bytes), `user` (login name or `None`) and returns `(status, body)` or `(status, body, headers)`; a dict or list body becomes JSON, `str` text. Framework paths are refused (`ValueError`). `public=True`: no access check at all. Otherwise the login cookie (login option) or the access token as `Authorization: Bearer <token>` is required. |
 | `set_lang(lang)`, `set_mode(mode)`, `load(doc=None)` | Switch language or light/dark, or re-read template, theme and texts; renderers rebuild. `doc` shows a template given as dict instead of the file (used by the designer). |
 | `start()`, `url`, `run(open_browser=True)`, `close()` | `start` serves in the background, `run` blocks until `close()` or Ctrl+C. |
 
@@ -274,6 +285,8 @@ Everything under "Behaviour worth knowing" above also holds here. Differences an
 - With `-Port 0` the free port is looked up and then opened in a second step; in rare cases
   another program can take it in between and `Start()` fails.
 - No module manifest (`.psd1`); import the folder or `uikit.psm1` by path.
+- Not yet: `focus`, `download` and own HTTP paths (`route`) of the Python library. The template
+  additions (`progress`, `live`, table scrolling) work, they are renderer features.
 
 ## Web renderer
 

@@ -85,6 +85,16 @@ function handle(msg) {
       return ctx?.tables[msg.id]?.(msg);
     case 'notify':
       return notify(msg);
+    case 'focus': {
+      const node = document.querySelector(`[data-uk="${CSS.escape(String(msg.id))}"]`);
+      return (node && (controls.get(node) ?? node))?.focus?.();
+    }
+    case 'download': {
+      // only links to this server: the message must not be able to send the browser elsewhere
+      const url = new URL(String(msg.url), location.href);
+      if (url.origin !== location.origin || !url.pathname.startsWith('/download/')) return undefined;
+      return h('a', '', { href: url.href, download: String(msg.name ?? '') }).click();
+    }
     case 'close':
       return stop(MSG.ended);
     case 'error':
@@ -404,6 +414,10 @@ const ELEMENTS = {
       });
     }
     ctl.addEventListener('change', commit);
+    if (el.live) {
+      let timer;
+      ctl.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(commit, 150); });
+    }
     if (!multi) {
       ctl.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter') return;
@@ -492,6 +506,24 @@ const ELEMENTS = {
     return node;
   },
 
+  progress(el) {
+    const node = h('div', 'uk-progress');
+    const bar = h('wa-progress-bar');
+    node.append(bar);
+    if (el.label) {
+      const label = h('div', 'uk-progress-label');
+      node.prepend(label);
+      bindText(el.label, (v) => { label.textContent = v; bar.label = v; });
+    }
+    watch([core.bindingPath(el.value)], () => {
+      const v = read(el.value);
+      const known = typeof v === 'number';
+      bar.indeterminate = !known;
+      bar.value = known ? Math.max(0, Math.min(100, v)) : 0;
+    });
+    return node;
+  },
+
   table(el) {
     const node = h('div', 'uk-table', { tabIndex: 0 });
     const key = el.row_key ?? 'id';
@@ -513,7 +545,14 @@ const ELEMENTS = {
       paint();
       event(el, el.on_select, { row_key: k });
     };
-    if (el.selected) watch([core.bindingPath(el.selected)], () => { selected = read(el.selected) ?? null; paint(); });
+    if (el.selected) {
+      watch([core.bindingPath(el.selected)], () => {
+        selected = read(el.selected) ?? null;
+        paint();
+        // a row of a paged table that is not loaded yet cannot be reached: the promise fails
+        if (ready && selected !== null) tab.scrollToRow(selected, 'nearest', false).catch(() => {});
+      });
+    }
     if (el.rows) watch([core.bindingPath(el.rows)], () => ready && tab.replaceData(rows()));
     const conditional = el.columns.filter((c) => c.visible !== undefined);
     const showColumns = () => ready && conditional.forEach((c) => (core.cond(c.visible, ctx.state) ? tab.showColumn(c.key) : tab.hideColumn(c.key)));

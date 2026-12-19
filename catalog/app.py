@@ -122,6 +122,28 @@ def main():
     @app.on("form.reset")
     def reset(data):
         app.update({"form": copy.deepcopy(initial_form), "err": {"name": "", "kind": ""}})
+        app.focus("name")
+
+    @app.on("device.find")
+    def device_find(data):  # live input: selects the first matching device while typing, the table scrolls to it
+        text = app.get("ui.find").lower()
+        hit = next((d["id"] for d in app.get("devices") if text and text in d["name"].lower()), None)
+        if hit is not None:
+            app.set("ui.device", hit)
+
+    @app.on("job.step")
+    def job_step(data):  # none -> 0 -> 25 ... 100 -> none: shows the indeterminate state too
+        pct = app.get("job.pct")
+        app.set("job.pct", 0 if pct is None else None if pct >= 100 else pct + 25)
+
+    @app.on("devices.export")
+    def devices_export(data):
+        lines = ["name;ip;state"] + [f"{d['name']};{d['ip']};{d['state']}" for d in app.get("devices")]
+        app.download("\r\n".join(lines) + "\r\n", "devices.csv", "text/csv")
+
+    @app.route("/healthz", public=True)
+    def healthz(request):  # own HTTP path, e.g. for a monitoring system
+        return 200, {"ok": True, "devices": len(app.get("devices"))}
 
     @app.on("form.delete")
     def delete(data):

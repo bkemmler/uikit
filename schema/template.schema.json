@@ -62,6 +62,7 @@
         { "$ref": "#/$defs/el_switch" },
         { "$ref": "#/$defs/el_button" },
         { "$ref": "#/$defs/el_stat" },
+        { "$ref": "#/$defs/el_progress" },
         { "$ref": "#/$defs/el_table" },
         { "$ref": "#/$defs/el_tree" },
         { "$ref": "#/$defs/el_menu" },
@@ -213,6 +214,7 @@
         "error": { "$ref": "#/$defs/text", "description": "Error set by the application, e.g. {err.name}; shown under the field when not empty. The field's own validation message wins. Does not block validate buttons." },
         "tooltip": { "$ref": "#/$defs/tooltip" },
         "suggestions": { "$ref": "#/$defs/binding", "description": "List of strings offered while typing; free text stays allowed. Web renderer only, the native program ignores it." },
+        "live": { "type": "boolean", "description": "Send the value and on_change while typing (about 150 ms after the last key), not only on Enter or leaving the field." },
         "on_change": { "$ref": "#/$defs/event" },
         "on_submit": { "$ref": "#/$defs/event" }
       }
@@ -319,6 +321,20 @@
         "active": { "$ref": "#/$defs/condition", "description": "Marks the tile, e.g. the statistic filter in use. Set by the application only." },
         "tooltip": { "$ref": "#/$defs/tooltip" },
         "on_click": { "$ref": "#/$defs/event" }
+      }
+    },
+    "el_progress": {
+      "type": "object",
+      "description": "Progress bar. Display only, the renderer never writes the value.",
+      "required": ["type", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "progress" },
+        "id": { "$ref": "#/$defs/id" },
+        "visible": { "$ref": "#/$defs/condition" },
+        "grow": { "$ref": "#/$defs/grow" },
+        "value": { "$ref": "#/$defs/binding", "description": "Number 0-100; null or missing in the state shows a running (indeterminate) bar." },
+        "label": { "$ref": "#/$defs/text" }
       }
     },
     "el_table": {

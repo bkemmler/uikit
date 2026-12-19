@@ -105,6 +105,24 @@ class LoginTest(unittest.TestCase):
         self.assertEqual(init["state"]["uikit"], {"user": "anna"})
         self.assertNotIn("uikit", self.app.state)  # per connection, never shared
 
+    def test_routes_and_downloads_under_the_login(self):
+        self.app.route("/api/me")(lambda req: (200, {"user": req.user}))
+        self.app.route("/healthz", public=True)(lambda req: (200, "ok"))
+        self.assertEqual(self.request("GET", "/healthz").body, "ok")  # before the login gate
+        self.assertEqual(self.request("GET", "/api/me").status, 401)  # no redirect for an API
+        anna, ben = self.cookie(), self.cookie("ben")
+        self.assertEqual(json.loads(self.request("GET", "/api/me", cookie=anna).body), {"user": "anna"})
+        # a download link only works in the login that asked for it
+        self.app.on("export")(lambda data: self.app.download(b"x", "a.txt"))
+        c, _ = self.connected(anna)
+        c.send({"type": "event", "name": "export"})
+        url = c.recv()["url"]
+        self.assertEqual(self.request("GET", url, cookie=ben).status, 404)
+        c.send({"type": "event", "name": "export"})
+        url = c.recv()["url"]
+        resp = self.request("GET", url, cookie=anna)
+        self.assertEqual((resp.status, resp.body), (200, "x"))
+
     def test_handler_sees_who_caused_the_event(self):
         seen = []
         self.app.on("form.save")(lambda data: seen.append(self.app.user) or self.app.set("status.message", "x"))

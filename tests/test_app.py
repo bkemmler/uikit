@@ -218,6 +218,99 @@ class AppTest(unittest.TestCase):
             self.client().hello("wrong")
         self.assertNotIn(self.app.token, "\n".join(logs.output))
 
+    def request(self, method, path, headers=None, body=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.app.port, timeout=5)
+        conn.request(method, path, body, headers or {})
+        resp = conn.getresponse()
+        resp.body = resp.read()
+        conn.close()
+        return resp
+
+    def test_download_goes_to_the_caller_once(self):
+        self.app.on("export")(lambda data: self.app.download("a;b\n", "Geräte.csv"))
+        a, _ = self.connected()
+        b, _ = self.connected()
+        a.send({"type": "event", "name": "export"})
+        msg = a.recv()
+        self.assertEqual((msg["type"], msg["name"]), ("download", "Geräte.csv"))
+        resp = self.request("GET", msg["url"])
+        self.assertEqual((resp.status, resp.body), (200, b"a;b\n"))
+        self.assertEqual(resp.getheader("Content-Type"), "text/csv")
+        self.assertIn("filename*=UTF-8''Ger%C3%A4te.csv", resp.getheader("Content-Disposition"))
+        self.assertEqual(resp.getheader("Cache-Control"), "no-store")
+        self.assertEqual(self.request("GET", msg["url"]).status, 404)  # once only
+        self.assertEqual(self.request("GET", "/download/made-up").status, 404)
+        self.app.notify("next")
+        self.assertEqual(b.recv()["type"], "notify")  # b never got the download
+
+    def test_download_expires_and_skips_the_native_renderer(self):
+        import uikit.app as module
+        n, _ = self.connected(renderer="native")
+        w, _ = self.connected()
+        with self.assertLogs("uikit", level="WARNING"):
+            self.app.download(b"x", "x.bin")  # outside a handler: all renderers
+        url = w.recv()["url"]
+        self.app.notify("next")
+        self.assertEqual(n.recv()["type"], "notify")  # the native renderer got no download
+        w.recv()
+        old, module.DOWNLOAD_TTL = module.DOWNLOAD_TTL, -1
+        try:
+            self.app.download(b"y", "y.bin")
+            late = w.recv()["url"]
+        finally:
+            module.DOWNLOAD_TTL = old
+        self.assertEqual(self.request("GET", late).status, 404)
+        self.assertEqual(self.request("GET", url).status, 200)
+
+    def test_focus_goes_to_the_caller(self):
+        self.app.on("find")(lambda data: self.app.focus("name"))
+        a, _ = self.connected()
+        b, _ = self.connected()
+        a.send({"type": "event", "name": "find"})
+        self.assertEqual(a.recv(), {"type": "focus", "id": "name"})
+        self.app.focus("name")
+        self.assertEqual(b.recv(), {"type": "focus", "id": "name"})
+
+    def test_own_routes(self):
+        seen = []
+
+        @self.app.route("/api/devices", methods=("GET", "POST"))
+        def devices(req):
+            seen.append(req)
+            return (201, {"n": len(req.body), "q": req.query}) if req.method == "POST" else (200, [1, 2])
+
+        self.app.route("/healthz", public=True)(lambda req: (200, "ok", {"X-Check": "1"}))
+        self.app.route("/boom", public=True)(lambda req: 1 / 0)
+        auth = {"Authorization": f"Bearer {self.app.token}"}
+        health = self.request("GET", "/healthz")
+        self.assertEqual((health.status, health.body, health.getheader("X-Check")), (200, b"ok", "1"))
+        self.assertEqual(health.getheader("Content-Type"), "text/plain; charset=utf-8")
+        self.assertEqual(self.request("GET", "/api/devices").status, 401)
+        self.assertEqual(self.request("GET", "/api/devices", {"Authorization": "Bearer wrong"}).status, 401)
+        ok = self.request("GET", "/api/devices", auth)
+        self.assertEqual((ok.status, json.loads(ok.body)), (200, [1, 2]))
+        posted = self.request("POST", "/api/devices?x=1", {**auth, "Content-Type": "application/json"}, b'{"a":1}')
+        self.assertEqual(json.loads(posted.body), {"n": 7, "q": {"x": ["1"]}})
+        self.assertEqual(posted.status, 201)
+        self.assertEqual(self.request("POST", "/api/devices", {**auth, "Origin": "http://evil.example"}, b"{}").status, 403)
+        self.assertEqual(self.request("DELETE", "/api/devices", auth).status, 405)
+        self.assertEqual(self.request("PUT", "/nope", auth, b"x").status, 404)
+        self.assertEqual(self.request("POST", "/api/devices", {**auth, "Content-Length": str(2 << 20)}).status, 413)
+        with self.assertLogs("uikit", level="ERROR"):
+            self.assertEqual(self.request("GET", "/boom").status, 500)
+        self.assertEqual(len(seen), 2)
+        for path in ("/", "/ws", "/login", "/download/x", "/core.js", "/vendor", "api", "/a?b"):
+            with self.assertRaises(ValueError, msg=path):
+                self.app.route(path)
+
+    def test_progress_value_is_not_writable(self):
+        from uikit.app import writable_paths
+        doc = {"type": "window", "children": [
+            {"type": "progress", "value": "{job.pct}"},
+            {"type": "input", "value": "{q}"},
+            {"type": "select", "value": "{s}", "options": [{"value": "a", "label": "A"}]}]}
+        self.assertEqual(set(writable_paths(doc)), {"q", "s"})
+
     def test_invalid_template_is_refused_at_start(self):
         doc = json.loads((CATALOG / "catalog.ui.json").read_text(encoding="utf-8"))
         doc["root"]["children"].append({"type": "blink"})

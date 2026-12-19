@@ -194,6 +194,8 @@ struct Rt {
     /// Last mouse press in a table, to recognise a double click.
     press: Option<(usize, String, Instant)>,
     toast: u64,
+    /// Counter of keys typed in live inputs: only the last one within 150 ms is taken over.
+    live: u64,
     code: i32,
 }
 
@@ -294,6 +296,7 @@ impl Rt {
             Src::Str(p) => J::String(rules::show(rules::get(state, p))),
             Src::Bool(p) => J::Bool(rules::truthy(rules::get(state, p))),
             Src::Int(p) => json!(rules::get(state, p).and_then(J::as_i64).unwrap_or(0)),
+            Src::Num(p) => json!(rules::get(state, p).and_then(J::as_f64).unwrap_or(-1.0)),
             Src::Labels(n) => self.options(&nodes[*n].el).into_iter().map(|(_, label)| J::String(label)).collect(),
             Src::Index(n) => {
                 let el = &nodes[*n].el;
@@ -396,6 +399,18 @@ impl Rt {
         if kind == "toast" {
             self.toast += 1;
             return self.set("toast", Value::String("".into()));
+        }
+        if kind == "live" {
+            self.live += 1;
+            let id = self.live;
+            slint::Timer::single_shot(Duration::from_millis(150), move || {
+                with_rt(|rt| {
+                    if rt.live == id {
+                        rt.on_ev(n, "change", ""); // flush takes the typed text over
+                    }
+                })
+            });
+            return;
         }
         let Some(nodes) = self.ui.as_ref().map(|ui| ui.nodes.clone()) else { return };
         let Some(node) = nodes.get(n as usize) else { return };
@@ -625,6 +640,21 @@ impl Rt {
                     });
                 }
             }
+            "focus" => {
+                // shortcut: only input fields take the focus; others are ignored until a project needs it
+                let target = self.ui.as_ref().and_then(|ui| {
+                    ui.nodes.iter().position(|node| node.el["type"] == "input" && node.el["id"] == msg["id"])
+                });
+                if let Some(n) = target {
+                    let seq = match self.prop("fseq") {
+                        Value::Number(s) => s + 1.0,
+                        _ => 1.0,
+                    };
+                    self.set("fq", Value::Number(n as f64));
+                    self.set("fseq", Value::Number(seq));
+                }
+            }
+            "download" => eprintln!("uikit-native: download '{}' ignored: only the web renderer saves files", rules::show(msg.get("name"))),
             "close" => {
                 let _ = slint_interpreter::quit_event_loop();
             }
@@ -742,6 +772,7 @@ fn main() {
         sort: HashMap::new(),
         press: None,
         toast: 0,
+        live: 0,
         code: 0,
     };
     if let Err((code, message)) = rt.build(&first) {

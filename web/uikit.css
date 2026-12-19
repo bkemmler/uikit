@@ -74,6 +74,8 @@ body {
 }
 .uk-stat-value { font-size: 1.6rem; font-weight: 600; }
 .uk-stat-label { color: var(--uk-muted); font-size: 0.9rem; }
+.uk-progress { min-width: 8rem; }
+.uk-progress-label { color: var(--uk-muted); font-size: 0.9rem; margin-bottom: var(--uk-s); }
 button.uk-stat { cursor: pointer; }
 button.uk-stat:hover:not(:disabled) { border-color: var(--uk-primary); }
 button.uk-stat:focus-visible { outline: 2px solid var(--uk-focus); outline-offset: 2px; }

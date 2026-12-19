@@ -165,9 +165,11 @@ function Get-UikitElement {
 }
 
 function Get-UikitWritablePath {
-    # State paths the renderer may change: bindings in the properties value, selected, open.
+    # State paths the renderer may change: bindings in the properties value, selected, open
+    # (not in display-only elements such as progress).
     param($Node, [string]$Key)
     if ($Node -is [System.Collections.IDictionary]) {
+        if ($Node['type'] -ceq 'progress') { return }
         foreach ($entry in $Node.GetEnumerator()) { Get-UikitWritablePath -Node $entry.Value -Key $entry.Key }
     } elseif ($Node -is [string]) {
         if ($Key -cin 'value', 'selected', 'open' -and $Node.Length -gt 2 -and $Node.StartsWith('{')) {

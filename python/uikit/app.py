@@ -26,10 +26,12 @@ import ssl
 import struct
 import subprocess
 import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from types import SimpleNamespace
+from urllib.parse import parse_qs, quote, urlsplit
 
 from . import auth, check
 
@@ -42,6 +44,8 @@ WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_MESSAGE = 1 << 20  # renderer messages are small; anything bigger is refused
 MAX_ROWS = 1000
 WRITABLE_PROPS = ("value", "selected", "open")
+DOWNLOAD_TTL = 60  # seconds a download link stays valid; the browser fetches it at once
+RESERVED_PATHS = ("/", "/ws", "/login")
 NATIVE_NAME = "uikit-native.exe" if os.name == "nt" else "uikit-native"
 
 
@@ -97,6 +101,23 @@ def set_path(state, path, value):
         cur[segs[-1]] = value
 
 
+def writable_paths(node):
+    """State paths the renderer may change: bindings in value, selected and open, except in
+    display-only elements (progress)."""
+    if isinstance(node, dict):
+        if node.get("type") == "progress":
+            return
+        for k, v in node.items():
+            if k in WRITABLE_PROPS and isinstance(v, str):
+                if v.startswith("{"):
+                    yield v[1:-1]
+            else:
+                yield from writable_paths(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from writable_paths(v)
+
+
 def remove_path(state, path):
     segs = _split(path)
     parent = get_path(state, ".".join(segs[:-1])) if len(segs) > 1 else state
@@ -112,7 +133,7 @@ class _Connection:
     def __init__(self, rfile, wfile):
         self.rfile, self.wfile = rfile, wfile
         self.lock = threading.Lock()
-        self.lang = None
+        self.lang = self.renderer = None
         self.ready = False  # hello accepted
         self.sid = self.user = None  # login option: session id and user name
 
@@ -220,7 +241,7 @@ class App:
         self.token = secrets.token_urlsafe(32) if token else None
         if not token and not self.login and host in ("127.0.0.1", "localhost", "::1"):
             log.warning("running without access token on %s", host)
-        self._handlers, self._rows = {}, {}
+        self._handlers, self._rows, self._routes, self._downloads = {}, {}, {}, {}
         self._conns = set()
         self._lock = threading.RLock()
         self._server = None
@@ -246,8 +267,7 @@ class App:
             raise ValueError(f"{self.theme_path}: " + "; ".join(theme_errors))
         i18n = {lang: json.loads((self.template_path.parent / rel).read_text(encoding="utf-8"))
                 for lang, rel in doc.get("i18n", {}).items()}
-        writable = {v[1:-1] for k, v in check.walk(doc["root"])
-                    if k in WRITABLE_PROPS and isinstance(v, str) and v.startswith("{")}
+        writable = set(writable_paths(doc["root"]))
         with self._lock:
             self.template = doc
             self.theme = json.loads(self.theme_path.read_text(encoding="utf-8"))
@@ -319,6 +339,37 @@ class App:
         """Tell renderers that the rows of a paged table changed; they request them again."""
         self._broadcast({"type": "rows", "id": table_id, "reset": True, "offset": 0, "total": 0, "rows": []})
 
+    def _targets(self):
+        """Inside a handler: the connection that caused it; otherwise all connections."""
+        conn = getattr(self._local, "conn", None)
+        return [conn] if conn in self._conns else list(self._conns)
+
+    def focus(self, element_id):
+        """Put the keyboard focus on the element with this id (native: input fields only).
+        Inside a handler only in the window that caused the event, otherwise in all."""
+        with self._lock:
+            for conn in self._targets():
+                self._send(conn, {"type": "focus", "id": element_id})
+
+    def download(self, data, name, mime=None):
+        """Let the browser save data (bytes, or str as UTF-8) as file name. Inside a handler
+        only the browser that caused the event, otherwise all. Web renderer only: for the
+        native program a warning is logged and nothing happens. The link works once, for
+        DOWNLOAD_TTL seconds, and with the login option only in the same login."""
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+        mime = mime or mimetypes.guess_type(name)[0] or "application/octet-stream"
+        now = time.monotonic()
+        with self._lock:
+            self._downloads = {k: v for k, v in self._downloads.items() if v[3] > now}
+            for conn in self._targets():
+                if conn.renderer != "web":
+                    log.warning("download %r: the %s renderer cannot save files", name, conn.renderer)
+                    continue
+                key = secrets.token_urlsafe(32)
+                self._downloads[key] = (name, mime, data, now + DOWNLOAD_TTL, conn.sid)
+                self._send(conn, {"type": "download", "url": f"/download/{key}", "name": name})
+
     # ---- handlers -------------------------------------------------------------------
 
     def on(self, name):
@@ -334,6 +385,25 @@ class App:
         sort is None or {"key": ..., "dir": "asc"|"desc"}."""
         def register(func):
             self._rows[table_id] = func
+            return func
+        return register
+
+    def route(self, path, methods=("GET",), public=False):
+        """Decorator: handler(request) for an own HTTP path beside the window, e.g. a health
+        check or a JSON API. Exact path, no placeholders; the paths of the framework (/, /ws,
+        /login, /download/..., files of the web renderer) cannot be taken.
+        request: method, path, query (dict of lists), headers, body (bytes), user.
+        The handler returns (status, body) or (status, body, headers dict); body is bytes,
+        str (text/plain), dict or list (JSON) or None.
+        public=False: needs the login (login option) or, else, the access token as header
+        'Authorization: Bearer <token>'. public=True: no check, the handler does its own."""
+        rel = path.lstrip("/")
+        if (not path.startswith("/") or path in RESERVED_PATHS or path.startswith("/download/")
+                or "?" in path or "#" in path or (WEB_DIR / rel).exists()):
+            raise ValueError(f"route {path!r} is reserved by the framework or not a plain path")
+
+        def register(func):
+            self._routes[path] = (func, tuple(m.upper() for m in methods), public)
             return func
         return register
 
@@ -382,6 +452,7 @@ class App:
         if self.token is not None and not hmac.compare_digest(str(msg.get("token", "")), self.token):
             raise ProtocolError("bad_token", "access token missing or wrong")
         conn.lang = msg.get("lang") if isinstance(msg.get("lang"), str) else None
+        conn.renderer = msg.get("renderer")
         with self._lock:  # init and registration together, so that no patch is lost in between
             conn.send(self._init_message(conn))
             conn.ready = True
@@ -439,7 +510,7 @@ class App:
             self._send(conn, {"type": "error", "code": "unknown_type", "message": f"unknown message type {kind!r}"})
 
     def _serve_connection(self, conn):
-        self._local.user = conn.user  # one thread per connection
+        self._local.user, self._local.conn = conn.user, conn  # one thread per connection
         try:
             while True:
                 try:
@@ -506,9 +577,79 @@ class App:
                     ("Content-Security-Policy",
                      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")])
 
-            def do_POST(self):
-                if not app.login or urlsplit(self.path).path != "/login":
+            def session(self):
+                found = re.search(rf"(?:^|;\s*){cookie_name}=([\w-]+)", self.headers.get("Cookie", ""))
+                return found.group(1) if found else None
+
+            def own_route(self, method, path):
+                """Serve an app.route() path; False if there is none."""
+                if path not in app._routes:
+                    return False
+                func, methods, public = app._routes[path]
+                length = self.headers.get("Content-Length", "0")
+                user = None
+                if not public and app.login:
+                    user = app.login.user(self.session())
+                    allowed = user is not None
+                else:
+                    allowed = public or app.token is None or hmac.compare_digest(
+                        self.headers.get("Authorization", ""), f"Bearer {app.token}")
+                problem = (405 if method not in methods else 401 if not allowed
+                           else 403 if method != "GET" and not self.same_origin()
+                           else 413 if not length.isdigit() or int(length) > MAX_MESSAGE else None)
+                if problem:
+                    self.close_connection = True  # the body stays unread
+                    self.send_error(problem)
+                    return True
+                app._local.user = user
+                request = SimpleNamespace(method=method, path=path, query=parse_qs(urlsplit(self.path).query),
+                                          headers=self.headers, body=self.rfile.read(int(length)), user=user)
+                try:
+                    status, body, *rest = func(request)
+                    headers = dict(rest[0]) if rest else {}
+                    if isinstance(body, (dict, list)):
+                        body, ctype = json.dumps(body, ensure_ascii=False).encode("utf-8"), "application/json"
+                    elif isinstance(body, str):
+                        body, ctype = body.encode("utf-8"), "text/plain; charset=utf-8"
+                    else:
+                        body, ctype = body or b"", "application/octet-stream"
+                    if not any(k.lower() == "content-type" for k in headers):
+                        headers["Content-Type"] = ctype
+                except Exception:
+                    log.exception("route %s %s failed", method, path)
+                    self.send_error(500)
+                    return True
+                self.reply(int(status), body, headers.items())
+                return True
+
+            def other(self, method):
+                if not self.own_route(method, urlsplit(self.path).path):
+                    self.close_connection = True
+                    self.send_error(404)
+
+            def do_PUT(self):
+                self.other("PUT")
+
+            def do_PATCH(self):
+                self.other("PATCH")
+
+            def do_DELETE(self):
+                self.other("DELETE")
+
+            def download(self, key, sid):
+                with app._lock:
+                    item = app._downloads.pop(key, None)
+                if not item or item[3] < time.monotonic() or item[4] != sid:
                     return self.send_error(404)
+                name, mime, data = item[:3]
+                plain = re.sub(r"[^A-Za-z0-9._ -]", "_", name)
+                self.reply(200, data, [("Content-Type", mime), ("Content-Disposition",
+                           f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(name, safe='')}")])
+
+            def do_POST(self):
+                path = urlsplit(self.path).path
+                if not app.login or path != "/login":
+                    return self.other("POST")
                 length = self.headers.get("Content-Length", "")
                 if not self.same_origin() or not length.isdigit() or int(length) > 4096:
                     self.close_connection = True  # the body stays unread
@@ -524,15 +665,18 @@ class App:
             def do_GET(self):
                 path = urlsplit(self.path).path
                 sid = None
+                if self.own_route("GET", path):  # does its own checks, also for the login
+                    return
                 if app.login:
                     if path == "/login":
                         return self.login_page()
-                    found = re.search(rf"(?:^|;\s*){cookie_name}=([\w-]+)", self.headers.get("Cookie", ""))
-                    sid = found.group(1) if found else None
+                    sid = self.session()
                     if not app.login.user(sid):
                         return self.send_error(401) if path == "/ws" else self.reply(303, headers=[("Location", "/login")])
                 if path == "/ws":
                     return self.websocket(sid)
+                if path.startswith("/download/"):
+                    return self.download(path[len("/download/"):], sid)
                 rel = "index.html" if path == "/" else path.lstrip("/")
                 file = (WEB_DIR / rel).resolve()
                 if WEB_DIR.resolve() not in file.parents or not file.is_file():

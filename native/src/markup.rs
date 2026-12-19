@@ -14,7 +14,7 @@ use std::rc::Rc;
 /// Element types this renderer can show. Everything else is refused (protocol: web_only).
 pub const TYPES: &[&str] = &[
     "window", "row", "column", "grid", "tabs", "tab", "split", "text", "input", "select", "checkbox",
-    "switch", "button", "stat", "table", "menu", "toolbar", "dialog", "statusbar",
+    "switch", "button", "stat", "progress", "table", "menu", "toolbar", "dialog", "statusbar",
 ];
 
 /// One element of the template, or one menu entry.
@@ -33,6 +33,7 @@ pub enum Src {
     Str(String),   // state path -> string (input)
     Bool(String),  // state path -> bool
     Int(String),   // state path -> int (tabs)
+    Num(String),   // state path -> number, -1 if there is none (progress)
     Labels(usize), // select: shown option labels
     Index(usize),  // select: position of the bound value in the options
     Rows(usize),   // table: rows of a table that is not paged
@@ -116,9 +117,12 @@ fn key_test(spec: &str) -> Option<String> {
     ))
 }
 
-const HEAD: &str = r#"import { Button, CheckBox, ComboBox, LineEdit, ScrollView, Switch, TabWidget, TextEdit, StandardTableView, AboutSlint, Palette } from "std-widgets.slint";
+const HEAD: &str = r#"import { Button, CheckBox, ComboBox, LineEdit, ProgressIndicator, ScrollView, Switch, TabWidget, TextEdit, StandardTableView, AboutSlint, Palette } from "std-widgets.slint";
 export component App inherits Window {
     callback ev(int, string, string);
+    // app.focus(): number of the input to focus and a counter, so the same one can be asked twice
+    in-out property <int> fq: -1;
+    in-out property <int> fseq;
     in-out property <string> toast;
     in-out property <int> toast-level;
     property <bool> about-slint;
@@ -446,7 +450,13 @@ impl Gen {
                 } else {
                     String::new()
                 };
-                let leave = format!("changed has-focus => {{ if (!self.has-focus) {{ root.ev({n}, \"change\", \"\"); }} }}");
+                let mut leave = format!("changed has-focus => {{ if (!self.has-focus) {{ root.ev({n}, \"change\", \"\"); }} }}");
+                if e["live"] == true {
+                    leave += &format!(" edited(text) => {{ root.ev({n}, \"live\", \"\"); }}");
+                }
+                if e["id"].is_string() {
+                    leave += &format!(" property <int> want: root.fq == {n} ? root.fseq : -1; changed want => {{ if (self.want >= 0) {{ self.focus(); }} }}");
+                }
                 let field = match e["kind"].as_str().unwrap_or("text") {
                     "multiline" => format!("TextEdit {{ text <=> {v}; {hint} {enabled} min-height: 80px; {leave} }}"),
                     kind => {
@@ -521,6 +531,11 @@ impl Gen {
                      Text {{ text: {t}; color: root.col-muted; }} }} {click} }}"
                 )
             }
+            "progress" => {
+                let label = self.label(e, n);
+                let v = self.prop("float", format!("v{n}"), binding(e, "value").map(Src::Num));
+                format!("VerticalLayout {{ {x} spacing: 2px; {label} ProgressIndicator {{ min-width: 120px; progress: clamp({v}, 0, 100) / 100; indeterminate: {v} < 0; }} }}")
+            }
             "table" => {
                 let mut columns = Vec::new();
                 for (i, c) in e["columns"].as_array().map(Vec::as_slice).unwrap_or(&[]).iter().enumerate() {
@@ -535,7 +550,11 @@ impl Gen {
                 let mut more = self.enabled(e, n);
                 // shortcut: in a paged table the selection only goes from the user to the state
                 if !paged && binding(e, "selected").is_some() {
-                    more += &format!(" current-row <=> {};", self.prop("int", format!("s{n}"), Some(Src::Row(n))));
+                    // set-current-row brings the row into view; same row again changes nothing, so no loop
+                    more += &format!(
+                        " current-row <=> {}; changed current-row => {{ if (self.current-row >= 0) {{ self.set-current-row(self.current-row); }} }}",
+                        self.prop("int", format!("s{n}"), Some(Src::Row(n)))
+                    );
                 }
                 TABLE
                     .replace("$n", &n.to_string())
@@ -816,5 +835,27 @@ mod tests {
         let active = tile(json!({"active": "{filter.online}"}));
         assert!(active.markup.contains("border-width: root.a1 ? 2px : 1px;"), "{}", active.markup);
         assert!(active.binds.iter().any(|b| b.prop == "a1"));
+    }
+
+    #[test]
+    fn progress_live_focus_and_table_scroll() {
+        let doc = json!({"uikit": 1, "root": {"type": "window", "title": "T", "children": [
+            {"type": "progress", "value": "{job.pct}", "label": "Scan"},
+            {"type": "input", "id": "q", "value": "{q}", "live": true},
+            {"type": "input", "value": "{plain}"},
+            {"type": "table", "rows": "{rows}", "selected": "{sel}", "columns": [{"key": "a", "title": "A"}]}
+        ]}});
+        let plan = generate(&doc, &json!({}), "system");
+        let m = &plan.markup;
+        assert!(unsupported(&doc["root"]).is_empty());
+        assert_eq!(m.matches('{').count(), m.matches('}').count());
+        assert!(m.contains("progress: clamp(root.v1, 0, 100) / 100; indeterminate: root.v1 < 0;"), "{m}");
+        assert!(plan.binds.iter().any(|b| b.prop == "v1" && matches!(&b.src, Src::Num(p) if p == "job.pct")));
+        assert!(m.contains("edited(text) => { root.ev(2, \"live\", \"\"); }"));
+        assert!(m.contains("property <int> want: root.fq == 2 ? root.fseq : -1;"));
+        // only inputs with live / id get the extras
+        assert_eq!(m.matches("\"live\"").count(), 1);
+        assert_eq!(m.matches("property <int> want").count(), 1);
+        assert!(m.contains("self.set-current-row(self.current-row);"));
     }
 }

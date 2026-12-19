@@ -64,6 +64,9 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 - ✅ R3.31 Dialog-Tasten: Esc schließt wie ✕ (sendet `close`). `default: true` an einem Button: Enter in einem einzeiligen Feld desselben Fensters oder Dialogs löst ihn aus (mit `validate`); `on_submit` am Feld hat Vorrang. Web und nativ.
 - ✅ R3.32 `shortcut` (z. B. `"Ctrl+S"`) an `button` und Menüeintrag: löst denselben Klick aus (mit `validate`), nur wenn sichtbar und aktiv; bei offenem Dialog nur dessen Shortcuts. Erlaubt: `Ctrl`/`Alt`/`Shift` + Buchstabe, Ziffer, `F1`–`F12`, `Delete`, `Enter`; ohne Modifier nur `F1`–`F12` und `Delete`; `Ctrl` = ⌘ auf macOS. Der Check meldet doppelte Shortcuts. Das Menü zeigt den Shortcut. Web und nativ.
   R3.28–R3.32 geprüft 2026-12-19: `cargo test` (13 grün), Python- und Node-Tests grün, Katalog nativ und im Browser vom Nutzer durchgesehen. Nur unter Linux; macOS (⌘) ungeprüft.
+- 🔧 R3.33 `live: true` am `input`: Änderung und `on_change` schon beim Tippen, gedrosselt auf etwa 150 ms. Web und nativ.
+- 🔧 R3.34 Tabelle scrollt zur ausgewählten Zeile, wenn die Anwendung `selected` ändert. Immer an, keine neue Eigenschaft. Web und nativ (nativ nicht bei `paged`).
+- 🔧 R3.35 Neues Element `progress`: `value` 0–100, leer/`null` = unbestimmt (läuft), optional `label`. Nur lesend (wird nicht vom Renderer beschrieben). Web und nativ.
 
 ## 4 Darstellungen
 - ✅ R4.1 Web-Darstellung läuft im Browser (kein eigenes Webview-Fenster). Katalog vom Nutzer im Browser angesehen 2026-12-19.
@@ -82,6 +85,9 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 - ✅ R5.5 Bibliothek für Python. `python/uikit/app.py`, nur Standardbibliothek; `tests/test_app.py` (15 Tests) und `tests/test_catalog.py` (3 Tests) gelaufen 2026-12-19.
 - 🔧 R5.6 Bibliothek für PowerShell 7. `powershell/uikit/uikit.psm1`, nur .NET-Bordmittel (HttpListener); `tests/Test-UikitPowerShell.ps1` (65 Prüfungen) und `tests/test_powershell.py` (3 Tests, Katalog über PowerShell mit dem Python-Testclient) gelaufen 2026-12-19 auf Linux. Offen: Windows, macOS, Sichtprüfung im Browser und mit dem nativen Programm.
 - ⬜ R5.7 Go und Rust zurückgestellt, bis ein Projekt sie braucht.
+- 🔧 R5.8 `app.download(daten, name, mime)` aus einem Handler: Browser speichert die Datei. Einmal-URL, kurzlebig (60 s), an die Sitzung gebunden. Nur Web; beim nativen Programm Warnung im Log, nichts passiert. Aus G7. Nur Python.
+- ✅ R5.9 `@app.route(pfad, methods, public)`: eigene HTTP-Routen neben der Oberfläche, nur feste Pfade. Feste Pfade des Frameworks haben Vorrang (Anmeldung wirft Fehler). `public=True`: keine Prüfung durch die Bibliothek (Handler prüft z. B. selbst ein Bearer-Token); sonst Login-Cookie (mit Login-Option) bzw. App-Token als `Authorization: Bearer`. Aus G14. Nur Python.
+- 🔧 R5.10 `app.focus(id)`: setzt den Fokus auf ein Element. Web alle Elemente; nativ nur Eingabefelder. Nur Python.
 
 ## 6 Designer
 - ✅ R6.1 Designer als Web-Anwendung (läuft unter Linux und macOS). `python3 designer/app.py <template>`; Server getestet (`tests/test_designer.py`, 10 Tests), Sichtprüfung im Browser unter Linux durch den Nutzer bestanden 2026-12-19. macOS nicht geprüft.

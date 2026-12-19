@@ -120,6 +120,16 @@
                           { "type": "checkbox", "label": "@tables.show_ms", "value": "{ui.show_ms}" }
                         ]
                       },
+                      {
+                        "type": "row",
+                        "gap": "m",
+                        "children": [
+                          { "type": "input", "id": "find", "label": "@tables.find", "value": "{ui.find}", "placeholder": "@tables.find_hint", "live": true, "on_change": "device.find" },
+                          { "type": "progress", "value": "{job.pct}", "label": "@tables.job", "grow": 1 },
+                          { "type": "button", "text": "@btn.step", "on_click": "job.step" },
+                          { "type": "button", "text": "@btn.export", "on_click": "devices.export" }
+                        ]
+                      },
                       { "type": "text", "text": "@tables.small", "style": "subheading" },
                       {
                         "type": "table",

@@ -33,6 +33,13 @@ Status: implemented by the Python library (`python/uikit/app.py`), the PowerShel
     handled by the library and never reaches a handler; without the login option it does nothing.
   - When a session ends (logout, idle timeout, user removed or password changed) the
     application sends `error` with code `logged_out`; the renderer goes to `/login`.
+- Further HTTP paths on the same port (not part of the renderer protocol, Python library):
+  - `/download/<key>`: one-time link of a `download` message (below). Valid once, for 60 s,
+    and only with the session of the connection it was sent to (login option).
+  - Own paths of the application (`route`): exact paths; `/`, `/ws`, `/login`, `/download/…`
+    and renderer files are reserved. A non-public path needs the login cookie (login option)
+    or else the access token as `Authorization: Bearer <token>`. Other methods than GET need
+    the same origin.
 
 ## Message envelope
 
@@ -51,6 +58,8 @@ renderer                         application
    | -- rows_request -----------------> |     paged table needs rows
    | <------------------------- rows -- |
    | <----------------------- notify -- |     toast message
+   | <------------------------ focus -- |     move the keyboard focus
+   | <--------------------- download -- |     offer a file (web)
    | <------------------------ close -- |
 ```
 
@@ -78,7 +87,8 @@ First message after connecting. The application answers with `init` or `error`.
 
 The user changed a value bound with `value`, `selected` or `open`. Sent on every change of a
 checkbox, switch, select, tab, selection or dialog close; for text inputs when the field
-loses focus or Enter is pressed, and before any `event` of the same element.
+loses focus or Enter is pressed, and before any `event` of the same element. An input with
+`live: true` also sends `change` and its `on_change` while typing, about 150 ms after the last key.
 
 ```json
 { "type": "change", "path": "filter.text", "value": "192.168" }
@@ -189,6 +199,24 @@ Short message (toast). Not part of the template, because it has no place in the 
 
 `level`: `info`, `success`, `warning`, `error`. `timeout` in seconds, `0` = until dismissed;
 default 4, errors default to 0. `text` may be an `@key`.
+
+### focus
+
+Moves the keyboard focus to the element with this `id`. The native renderer handles inputs only.
+
+```json
+{ "type": "focus", "id": "name" }
+```
+
+### download
+
+Offers a file for saving. The web renderer fetches `url` (same origin, path `/download/…`
+only) and saves it as `name`. The native renderer ignores it; the library does not send it to
+native connections and logs a warning instead.
+
+```json
+{ "type": "download", "url": "/download/Xb3…", "name": "devices.csv" }
+```
 
 ### close
 
