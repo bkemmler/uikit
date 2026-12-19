@@ -14,9 +14,9 @@
           {
             "text": "@menu.file",
             "items": [
-              { "text": "@menu.about", "on_click": "about.open" },
+              { "text": "@menu.about", "on_click": "about.open", "shortcut": "F1" },
               { "separator": true },
-              { "text": "@menu.quit", "on_click": "app.quit" }
+              { "text": "@menu.quit", "on_click": "app.quit", "shortcut": "Ctrl+Q" }
             ]
           },
           {
@@ -34,10 +34,10 @@
       {
         "type": "toolbar",
         "children": [
-          { "type": "button", "text": "@btn.reload", "on_click": "data.reload" },
+          { "type": "button", "text": "@btn.reload", "on_click": "data.reload", "shortcut": "F5", "tooltip": "@tip.reload" },
           { "type": "button", "text": "@btn.notify", "on_click": "demo.notify" },
           { "type": "button", "text": "@menu.about", "on_click": "about.open" },
-          { "type": "checkbox", "label": "@tabs.show_web", "value": "{ui.show_web}" },
+          { "type": "checkbox", "label": "@tabs.show_web", "value": "{ui.show_web}", "tooltip": "@tip.show_web" },
           { "type": "button", "text": "@btn.logout", "on_click": "uikit.logout", "visible": "{uikit.user}" }
         ]
       },
@@ -59,12 +59,12 @@
                 "columns": 2,
                 "gap": "m",
                 "children": [
-                  { "type": "input", "id": "name", "label": "@form.name", "value": "{form.name}", "placeholder": "@form.name_hint", "required": true, "min_length": 2, "max_length": 40, "message": "@form.name_error" },
+                  { "type": "input", "id": "name", "label": "@form.name", "value": "{form.name}", "placeholder": "@form.name_hint", "required": true, "min_length": 2, "max_length": 40, "message": "@form.name_error", "error": "{err.name}" },
                   { "type": "input", "id": "port", "label": "@form.port", "value": "{form.port}", "kind": "number", "min": 1, "max": 65535, "message": "@form.port_error" },
                   { "type": "input", "id": "mail", "label": "@form.mail", "value": "{form.mail}", "pattern": "^[^@ ]+@[^@ ]+$", "message": "@form.mail_error" },
                   { "type": "input", "id": "secret", "label": "@form.password", "value": "{form.password}", "kind": "password" },
                   { "type": "input", "id": "since", "label": "@form.date", "value": "{form.date}", "kind": "date" },
-                  { "type": "select", "id": "kind", "label": "@form.kind", "value": "{form.kind}", "on_change": "form.kind_changed", "options": [
+                  { "type": "select", "id": "kind", "label": "@form.kind", "value": "{form.kind}", "on_change": "form.kind_changed", "error": "{err.kind}", "options": [
                     { "value": "server", "label": "@kind.server" },
                     { "value": "client", "label": "@kind.client" },
                     { "value": "printer", "label": "@kind.printer" }
@@ -89,9 +89,9 @@
                 "type": "row",
                 "gap": "s",
                 "children": [
-                  { "type": "button", "text": "@btn.save", "variant": "primary", "validate": true, "on_click": "form.save" },
+                  { "type": "button", "text": "@btn.save", "variant": "primary", "validate": true, "on_click": "form.save", "default": true, "shortcut": "Ctrl+S", "tooltip": "@tip.save" },
                   { "type": "button", "text": "@btn.reset", "on_click": "form.reset" },
-                  { "type": "button", "text": "@btn.delete", "variant": "danger", "on_click": "form.delete", "enabled": { "path": "form.kind", "ne": "server" } }
+                  { "type": "button", "text": "@btn.delete", "variant": "danger", "on_click": "form.delete", "shortcut": "Delete", "enabled": { "path": "form.kind", "ne": "server" } }
                 ]
               },
               { "type": "text", "text": "@form.summary", "style": "subheading" }
@@ -115,7 +115,7 @@
                         "type": "row",
                         "gap": "m",
                         "children": [
-                          { "type": "stat", "id": "stat_devices", "text": "{status.count}", "label": "@stat.devices", "on_click": "stat.devices", "active": "{ui.stat_active}" },
+                          { "type": "stat", "id": "stat_devices", "text": "{status.count}", "label": "@stat.devices", "on_click": "stat.devices", "tooltip": "@tip.devices", "active": "{ui.stat_active}" },
                           { "type": "stat", "text": "{version}", "label": "@stat.version" },
                           { "type": "checkbox", "label": "@tables.show_ms", "value": "{ui.show_ms}" }
                         ]
@@ -202,7 +202,7 @@
         "children": [
           { "type": "text", "text": "@about.text" },
           { "type": "text", "text": "@about.version", "style": "muted" },
-          { "type": "button", "text": "@btn.close", "variant": "primary", "on_click": "about.close" }
+          { "type": "button", "text": "@btn.close", "variant": "primary", "on_click": "about.close", "default": true }
         ]
       },
       {

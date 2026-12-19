@@ -66,5 +66,9 @@
   "status.devices": "{status.count} Geräte",
   "msg.hello": "Das ist eine Meldung der Anwendung.",
   "msg.saved": "{form.name} gespeichert.",
-  "msg.deleted": "{form.name} würde jetzt gelöscht."
+  "msg.deleted": "{form.name} würde jetzt gelöscht.",
+  "tip.reload": "Geräteliste neu laden (F5)",
+  "tip.show_web": "Der Tab Web enthält die Elemente, die nur der Browser zeigt",
+  "tip.save": "Enter in einem Feld speichert auch (Strg+S)",
+  "tip.devices": "Klicken markiert die Kachel"
 }

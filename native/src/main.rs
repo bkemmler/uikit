@@ -408,8 +408,20 @@ impl Rt {
         };
         match (el["type"].as_str().unwrap_or("item"), kind) {
             ("input", "submit") => {
-                if self.validate(&nodes, node.scope) {
-                    self.event(&el["on_submit"], &node.source, None);
+                // without on_submit, Enter clicks the default button of the window or dialog
+                let default = nodes.iter().position(|b| b.scope == node.scope && b.el["type"] == "button" && b.el["default"] == true);
+                match default.filter(|_| !el["on_submit"].is_string()) {
+                    // shortcut: only the button's own visible/enabled count, not those of its parents
+                    Some(k) => {
+                        if ["c", "d"].iter().all(|p| self.prop(&format!("{p}{k}")) != Value::Bool(false)) {
+                            return self.on_ev(k as i32, "click", "");
+                        }
+                    }
+                    None => {
+                        if self.validate(&nodes, node.scope) {
+                            self.event(&el["on_submit"], &node.source, None);
+                        }
+                    }
                 }
             }
             ("button" | "stat", "click") => {

@@ -148,6 +148,19 @@ def walk(node, key=None):
         yield key, node
 
 
+def shortcuts(node, top=True):
+    """Yield the shortcuts below node; a dialog below it is a scope of its own."""
+    if isinstance(node, dict):
+        if not top and node.get("type") == "dialog":
+            return
+        if "shortcut" in node:
+            yield node["shortcut"]
+        node = list(node.values())
+    if isinstance(node, list):
+        for v in node:
+            yield from shortcuts(v, False)
+
+
 def lookup(state, path):
     cur = state
     for seg in path.split("."):
@@ -189,6 +202,10 @@ def check_template(doc, base_dir, schema, target="web", state=None):
                 float(value)
             except ValueError:
                 errs.append(f"{path}: y_labels key '{value}' is not a number")
+        if el is doc["root"] or kind == "dialog":
+            found = list(shortcuts(el))
+            for s in sorted({s for s in found if found.count(s) > 1}):
+                errs.append(f"{path}: shortcut {s} is used more than once")
         if target == "native" and kind in web_only:
             errs.append(f"{path}: {kind} is web only" + (f" (id '{el['id']}')" if "id" in el else ""))
 

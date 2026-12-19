@@ -112,7 +112,7 @@ function build(init) {
     return stop(`${MSG.error}: template format ${init.template?.uikit}`);
   }
   ctx?.cleanup.forEach((f) => f());
-  ctx = { init, state: init.state, i18n: init.i18n ?? {}, watchers: [], tables: {}, cleanup: [], after: [] };
+  ctx = { init, state: init.state, i18n: init.i18n ?? {}, watchers: [], tables: {}, cleanup: [], after: [], dialogs: [] };
   applyTheme(init.theme, init.mode);
   document.documentElement.lang = init.lang || 'en';
   app.replaceChildren(render(init.template.root, null));
@@ -188,8 +188,26 @@ function event(el, name, data) {
   if (name) send({ type: 'event', name, source: el.id, data });
 }
 
-// A scope is the list of input checks of one window or dialog.
+// A scope is the list of input checks of one window or dialog. It also carries the scope's
+// shortcuts (keys), its default button (submit) and, for a dialog, whether it is open (open).
 const validate = (scope) => scope.map((check) => check()).every(Boolean);
+
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+const keyLabel = (spec) => (MAC ? spec.replace('Ctrl+', '⌘') : spec);
+const addKey = (scope, spec, fire) => spec && (scope.keys ??= []).push({ spec, fire });
+
+// Shortcuts: while a dialog is open only its own work.
+document.addEventListener('keydown', (e) => {
+  if (!ctx?.scope) return;
+  // Delete without Ctrl/Alt belongs to the text field that has the focus
+  const typing = e.composedPath()[0]?.matches?.('input, textarea, [contenteditable]');
+  if (typing && e.key === 'Delete' && !e.ctrlKey && !e.metaKey && !e.altKey) return;
+  const scope = ctx.dialogs.find((d) => d.open()) ?? ctx.scope;
+  const hit = scope.keys?.find((k) => core.keyMatch(k.spec, e, MAC));
+  if (!hit) return;
+  e.preventDefault();
+  hit.fire();
+});
 
 function h(tag, cls, props) {
   const node = document.createElement(tag);
@@ -204,6 +222,7 @@ function render(el, scope) {
   const ctl = controls.get(node) ?? node;
   if (el.id) node.dataset.uk = el.id;
   if (el.grow) node.style.flex = `${el.grow} 1 0`;
+  if (el.tooltip) bindText(el.tooltip, (v) => { node.title = v; });
   if (el.visible !== undefined) watch(core.condDeps(el.visible), () => { node.hidden = !core.cond(el.visible, ctx.state); });
   if (el.enabled !== undefined) {
     watch(core.condDeps(el.enabled), () => {
@@ -229,6 +248,7 @@ function box(el, scope, cls) {
 const ELEMENTS = {
   window(el) {
     const scope = [];
+    ctx.scope = scope;
     const root = h('div', 'uk-window');
     const body = h('div', `uk-body uk-column uk-gap-m uk-pad-${el.padding ?? 'none'}`);
     const places = { menu: [], toolbar: [], statusbar: [], dialog: [] };
@@ -324,13 +344,20 @@ const ELEMENTS = {
       const s = ctl.value ?? '';
       return el.kind === 'number' ? (s === '' ? null : Number(s)) : s;
     };
+    let own = ''; // message of the field's own validation; wins over the application's error
+    const paint = () => {
+      const msg = own || (el.error ? T(el.error) : '');
+      error.hidden = !msg;
+      error.textContent = msg;
+      wrap.classList.toggle('uk-invalid', !!msg);
+    };
     const check = () => {
       const ok = wrap.hidden || ctl.disabled || core.valid(el, value());
-      error.hidden = ok;
-      error.textContent = ok ? '' : T(el.message ?? MSG.invalid);
-      wrap.classList.toggle('uk-invalid', !ok);
+      own = ok ? '' : T(el.message ?? MSG.invalid);
+      paint();
       return ok;
     };
+    if (el.error) watch(core.textDeps(String(el.error), ctx.i18n), paint);
     scope.push(check);
     const commit = () => {
       const v = value();
@@ -381,7 +408,8 @@ const ELEMENTS = {
       ctl.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter') return;
         commit();
-        if (el.on_submit && validate(scope)) event(el, el.on_submit);
+        if (!el.on_submit) scope.submit?.();
+        else if (validate(scope)) event(el, el.on_submit);
       });
     }
     return wrap;
@@ -409,7 +437,18 @@ const ELEMENTS = {
       const option = options()[Number(ctl.value)];
       if (option && change(el.value, option.value)) event(el, el.on_change, { value: option.value });
     });
-    return ctl;
+    if (!el.error) return ctl;
+    const error = h('div', 'uk-error');
+    error.setAttribute('role', 'alert');
+    const wrap = h('div', 'uk-field');
+    wrap.append(ctl, error);
+    controls.set(wrap, ctl);
+    bindText(el.error, (v) => {
+      error.hidden = !v;
+      error.textContent = v;
+      wrap.classList.toggle('uk-invalid', !!v);
+    });
+    return wrap;
   },
 
   checkbox: (el) => toggle(el, 'wa-checkbox'),
@@ -420,10 +459,14 @@ const ELEMENTS = {
     btn.variant = { primary: 'brand', danger: 'danger' }[el.variant] ?? 'neutral';
     btn.appearance = btn.variant === 'neutral' ? 'outlined' : 'accent';
     bindText(el.text, (v) => { btn.textContent = v; });
-    btn.addEventListener('click', () => {
-      if (btn.disabled || (el.validate && !validate(scope))) return;
+    // checkVisibility: also false inside a hidden tab or a closed dialog
+    const fire = () => {
+      if (btn.disabled || !btn.checkVisibility() || (el.validate && !validate(scope))) return;
       event(el, el.on_click);
-    });
+    };
+    btn.addEventListener('click', fire);
+    addKey(scope, el.shortcut, fire);
+    if (el.default) scope.submit = fire;
     return btn;
   },
 
@@ -608,7 +651,7 @@ const ELEMENTS = {
     return tree;
   },
 
-  menu(el) {
+  menu(el, scope) {
     const bar = h('div', 'uk-menu');
     bar.setAttribute('role', 'menubar');
     const events = new WeakMap();
@@ -621,6 +664,10 @@ const ELEMENTS = {
       if (it.enabled !== undefined) watch(core.condDeps(it.enabled), () => { node.disabled = !core.cond(it.enabled, ctx.state); });
       if (it.items) node.append(...it.items.map((sub) => Object.assign(entry(sub), { slot: 'submenu' })));
       else events.set(node, it.on_click);
+      if (it.shortcut) {
+        node.append(h('span', '', { slot: 'details', textContent: keyLabel(it.shortcut) }));
+        addKey(scope, it.shortcut, () => !node.disabled && event(el, it.on_click));
+      }
       return node;
     };
     for (const top of el.items) {
@@ -629,7 +676,9 @@ const ELEMENTS = {
       bindText(top.text, (v) => { btn.textContent = v; });
       if (top.enabled !== undefined) watch(core.condDeps(top.enabled), () => { btn.disabled = !core.cond(top.enabled, ctx.state); });
       if (!top.items) {
-        btn.addEventListener('click', () => !btn.disabled && event(el, top.on_click));
+        const fire = () => !btn.disabled && event(el, top.on_click);
+        btn.addEventListener('click', fire);
+        addKey(scope, top.shortcut, fire);
         bar.append(btn);
         continue;
       }
@@ -646,7 +695,10 @@ const ELEMENTS = {
     const dlg = h('wa-dialog');
     bindText(el.title, (v) => { dlg.label = v; });
     const body = h('div', 'uk-column uk-gap-m');
-    kids(el, body, []); // a dialog validates its own inputs only
+    const scope = []; // a dialog validates its own inputs and has its own shortcuts
+    scope.open = () => dlg.open;
+    ctx.dialogs.push(scope);
+    kids(el, body, scope);
     dlg.append(body);
     watch([core.bindingPath(el.open)], () => { dlg.open = !!read(el.open); });
     // Closed by the user (X, Escape, click outside). A close ordered by the application finds

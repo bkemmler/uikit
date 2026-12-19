@@ -99,6 +99,21 @@ test('badges: one per list entry, unknown values neutral, empty cell none', () =
   assert.deepEqual(core.badges('constructor', map), [{ text: 'constructor', color: 'neutral' }]); // no inherited keys
 });
 
+test('keyMatch: modifiers exact, Ctrl is Cmd on macOS, layout letters, Option fallback', () => {
+  const ev = (key, mods = {}, code = '') => ({ key, code, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods });
+  assert.equal(core.keyMatch('Ctrl+S', ev('s', { ctrlKey: true }), false), true);
+  assert.equal(core.keyMatch('Ctrl+S', ev('s', { ctrlKey: true, shiftKey: true }), false), false);
+  assert.equal(core.keyMatch('Ctrl+S', ev('s', { metaKey: true }), true), true);
+  assert.equal(core.keyMatch('Ctrl+S', ev('s', { ctrlKey: true }), true), false);
+  assert.equal(core.keyMatch('Ctrl+Shift+S', ev('S', { ctrlKey: true, shiftKey: true }, 'KeyS'), false), true);
+  assert.equal(core.keyMatch('Ctrl+Z', ev('z', { ctrlKey: true }, 'KeyY'), false), true); // QWERTZ: the letter counts
+  assert.equal(core.keyMatch('Alt+S', ev('ß', { altKey: true }, 'KeyS'), true), true);
+  assert.equal(core.keyMatch('Ctrl+Shift+1', ev('!', { ctrlKey: true, shiftKey: true }, 'Digit1'), false), true);
+  assert.equal(core.keyMatch('F5', ev('F5'), false), true);
+  assert.equal(core.keyMatch('Delete', ev('Delete', { ctrlKey: true }), false), false);
+  assert.equal(core.keyMatch('Ctrl+Enter', ev('Enter', { ctrlKey: true }), false), true);
+});
+
 test('markdown: blocks, inline marks, and only http(s) links', () => {
   const blocks = core.markdown('# Title\n\nSome **bold** and *it* and `code`.\nsame paragraph\n\n- one\n- [two](https://example.org)\n');
   assert.deepEqual(blocks.map((b) => b.kind), ['h1', 'p', 'ul']);

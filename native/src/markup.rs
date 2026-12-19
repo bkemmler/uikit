@@ -5,7 +5,7 @@
 //! Only numbers, colours and fixed words are written into the markup itself.
 //! Property names: t = text, p = placeholder, c = visible, d = enabled, v = value, e = error,
 //! m = option labels, r = rows, s = selected row, h = column title, o = dialog open,
-//! a = active (stat tile); each
+//! a = active (stat tile), x = error set by the application; each
 //! followed by the number of the element (position in `Plan::nodes`).
 use crate::rules::binding;
 use serde_json::Value as J;
@@ -88,7 +88,35 @@ fn quote(s: &str) -> String {
     format!("\"{clean}\"")
 }
 
-const HEAD: &str = r#"import { Button, CheckBox, ComboBox, LineEdit, Switch, TabWidget, TextEdit, StandardTableView, AboutSlint, Palette } from "std-widgets.slint";
+/// Slint test for a template shortcut like "Ctrl+S"; None if it is not a valid one, so nothing
+/// unchecked from the template reaches the markup. Ctrl is Cmd on macOS (Slint maps it).
+// shortcut: Shift+digit and Alt (Option)+letter compare the typed character, which the keyboard
+// layout changes (Shift+1 types "!"); compare key positions if a project needs those.
+fn key_test(spec: &str) -> Option<String> {
+    let mut mods: Vec<&str> = spec.split('+').collect();
+    let key = mods.pop()?;
+    if mods.iter().any(|m| !matches!(*m, "Ctrl" | "Alt" | "Shift")) {
+        return None;
+    }
+    let text = match key {
+        "Enter" => "event.text == Key.Return".to_string(),
+        "Delete" => "event.text == Key.Delete".to_string(),
+        k if k.len() == 1 && k.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) => {
+            format!("(event.text == \"{k}\" || event.text == \"{}\")", k.to_ascii_lowercase())
+        }
+        k if (1..=12).any(|i| k == format!("F{i}")) => format!("event.text == Key.{k}"),
+        _ => return None,
+    };
+    let has = |m: &str| mods.iter().any(|x| *x == m);
+    Some(format!(
+        "{text} && event.modifiers.control == {} && event.modifiers.alt == {} && event.modifiers.shift == {}",
+        has("Ctrl"),
+        has("Alt"),
+        has("Shift")
+    ))
+}
+
+const HEAD: &str = r#"import { Button, CheckBox, ComboBox, LineEdit, ScrollView, Switch, TabWidget, TextEdit, StandardTableView, AboutSlint, Palette } from "std-widgets.slint";
 export component App inherits Window {
     callback ev(int, string, string);
     in-out property <string> toast;
@@ -147,25 +175,39 @@ const TABLE: &str = r#"StandardTableView {
     }
 }"#;
 
-const DIALOG: &str = r#"if root.o$n : Rectangle {
-    background: #00000080;
-    TouchArea {}
+// The FocusScope takes the focus when the dialog opens: Esc and the dialog's shortcuts land here.
+// A body taller than the window scrolls.
+const DIALOG: &str = r#"if root.o$n : FocusScope {
+    init => { self.focus(); }
+    key-pressed(event) => {
+        if (event.text == Key.Escape) { root.ev($n, "close", ""); return accept; }
+        $keys
+        return reject;
+    }
     Rectangle {
-        width: min(parent.width - 40px, max(360px, dl$n.preferred-width));
-        height: dl$n.preferred-height;
-        background: root.col-bg;
-        border-radius: $radiuspx;
-        border-width: 1px;
-        border-color: root.col-border;
-        dl$n := VerticalLayout {
-            padding: $lpx;
-            spacing: $mpx;
-            HorizontalLayout {
+        background: #00000080;
+        TouchArea {}
+        Rectangle {
+            width: min(parent.width - 40px, max(360px, dl$n.preferred-width));
+            height: min(parent.height - 40px, dl$n.preferred-height);
+            background: root.col-bg;
+            border-radius: $radiuspx;
+            border-width: 1px;
+            border-color: root.col-border;
+            dl$n := VerticalLayout {
+                padding: $lpx;
                 spacing: $mpx;
-                Text { text: root.t$n; color: root.col-text; font-size: $bigpx; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
-                Button { text: "✕"; accessible-label: "Close"; clicked => { root.ev($n, "close", ""); } }
+                HorizontalLayout {
+                    spacing: $mpx;
+                    Text { text: root.t$n; color: root.col-text; font-size: $bigpx; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                    Button { text: "✕"; accessible-label: "Close"; clicked => { root.ev($n, "close", ""); } }
+                }
+                ScrollView {
+                    preferred-width: db$n.preferred-width;
+                    preferred-height: db$n.preferred-height;
+                    db$n := VerticalLayout { spacing: $mpx; $body }
+                }
             }
-            $body
         }
     }
 }
@@ -200,9 +242,27 @@ struct Gen {
     size: f64,
     radius: f64,
     mono: String,
+    /// Shortcut handlers as (scope, Slint statement).
+    keys: Vec<(usize, String)>,
+    /// Conditions under which the element being generated is shown (own and parents' visible, tab).
+    shown: Vec<String>,
 }
 
 impl Gen {
+    // Registers a shortcut that sends a click of element n while it is shown and enabled.
+    fn key(&mut self, el: &J, n: usize, scope: usize) {
+        let Some(test) = el["shortcut"].as_str().and_then(key_test) else { return };
+        let mut when: String = self.shown.iter().map(|c| format!(" && {c}")).collect();
+        if el.get("enabled").is_some() {
+            when += &format!(" && root.d{n}");
+        }
+        self.keys.push((scope, format!("if ({test}{when}) {{ root.ev({n}, \"click\", \"\"); return accept; }}")));
+    }
+
+    fn keys_of(&self, scope: usize) -> String {
+        self.keys.iter().filter(|(s, _)| *s == scope).map(|(_, k)| format!("{k}\n")).collect()
+    }
+
     fn add(&mut self, el: &J, scope: usize, source: J) -> usize {
         self.nodes.push(Node { el: el.clone(), scope, source });
         self.nodes.len() - 1
@@ -276,14 +336,19 @@ impl Gen {
             'v' => format!("vertical-stretch: {};", grow(e)),
             _ => String::new(),
         };
+        let visible = e.get("visible").map(|c| self.prop("bool", format!("c{n}"), Some(Src::Cond(c.clone()))));
+        self.shown.extend(visible.clone());
         let mut body = self.body(e, n, scope, axis, &x);
+        if visible.is_some() {
+            self.shown.pop();
+        }
         // across the layout direction a child fills the space unless the container aligns it
         if matches!(align, "start" | "center" | "end") && axis != '-' {
             let wrap = if axis == 'h' { "VerticalLayout" } else { "HorizontalLayout" };
             body = format!("{wrap} {{ {x} alignment: {align}; {body} }}");
         }
-        match e.get("visible") {
-            Some(c) => format!("if {} : {body}\n", self.prop("bool", format!("c{n}"), Some(Src::Cond(c.clone())))),
+        match visible {
+            Some(c) => format!("if {c} : {body}\n"),
             None => body + "\n",
         }
     }
@@ -329,10 +394,12 @@ impl Gen {
             "tabs" => {
                 let v = self.prop("int", format!("v{n}"), binding(e, "value").map(Src::Int));
                 let mut tabs = String::new();
-                for tab in kids(e) {
+                for (i, tab) in kids(e).iter().enumerate() {
                     let k = self.add(tab, scope, tab["id"].clone());
                     let title = self.text(format!("t{k}"), &tab["title"]);
+                    self.shown.push(format!("{v} == {i}")); // shortcuts of a tab work while it is open
                     let (inner, grows) = self.children(tab, scope, 'v', "stretch");
+                    self.shown.pop();
                     let start = if grows { "" } else { "alignment: start;" };
                     tabs += &format!("Tab {{ title: {title}; VerticalLayout {{ padding: {m}px; spacing: {m}px; {start} {inner} }} }}\n");
                 }
@@ -367,7 +434,12 @@ impl Gen {
             "input" => {
                 let label = self.label(e, n);
                 let v = self.prop("string", format!("v{n}"), binding(e, "value").map(Src::Str));
-                let err = self.prop("string", format!("e{n}"), None);
+                let mut err = self.prop("string", format!("e{n}"), None);
+                if e["error"].is_string() {
+                    // the field's own validation message wins over the application's error
+                    let app = self.text(format!("x{n}"), &e["error"]);
+                    err = format!("({err} != \"\" ? {err} : {app})");
+                }
                 let enabled = self.enabled(e, n);
                 let hint = if e["placeholder"].is_string() {
                     format!("placeholder-text: {};", self.text(format!("p{n}"), &e["placeholder"]))
@@ -393,7 +465,13 @@ impl Gen {
                 let labels = self.prop("[string]", format!("m{n}"), Some(Src::Labels(n)));
                 let v = self.prop("int", format!("v{n}"), Some(Src::Index(n)));
                 let enabled = self.enabled(e, n);
-                format!("VerticalLayout {{ {x} spacing: 2px; {label} ComboBox {{ model: {labels}; current-index <=> {v}; {enabled} selected(value) => {{ root.ev({n}, \"change\", \"\"); }} }} }}")
+                let error = if e["error"].is_string() {
+                    let app = self.text(format!("x{n}"), &e["error"]);
+                    format!("if {app} != \"\" : Text {{ text: {app}; color: root.col-danger; wrap: word-wrap; }}")
+                } else {
+                    String::new()
+                };
+                format!("VerticalLayout {{ {x} spacing: 2px; {label} ComboBox {{ model: {labels}; current-index <=> {v}; {enabled} selected(value) => {{ root.ev({n}, \"change\", \"\"); }} }} {error} }}")
             }
             "checkbox" | "switch" => {
                 let widget = if e["type"] == "switch" { "Switch" } else { "CheckBox" };
@@ -408,6 +486,7 @@ impl Gen {
                 // shortcut: a danger button looks like a default one (the standard button has no
                 // such variant); draw an own button if that distinction is needed.
                 let primary = if e["variant"] == "primary" { "primary: true;" } else { "" };
+                self.key(e, n, scope);
                 format!("Button {{ {x} text: {t}; {primary} {enabled} clicked => {{ root.ev({n}, \"click\", \"\"); }} }}")
             }
             "stat" => {
@@ -485,7 +564,14 @@ impl Gen {
             }
             None => {
                 let enabled = self.enabled(item, n);
-                format!("MenuItem {{ title: {title}; {enabled} activated => {{ root.ev({n}, \"click\", \"\"); }} }}\n")
+                self.key(item, n, 0);
+                // the shortcut is shown after the title (only a checked one, see key_test)
+                let shown = match item["shortcut"].as_str().filter(|s| key_test(s).is_some()) {
+                    Some(s) if cfg!(target_os = "macos") => format!(" + \"   {}\"", s.replace("Ctrl+", "⌘")),
+                    Some(s) => format!(" + \"   {s}\""),
+                    None => String::new(),
+                };
+                format!("MenuItem {{ title: {title}{shown}; {enabled} activated => {{ root.ev({n}, \"click\", \"\"); }} }}\n")
             }
         }
     }
@@ -516,6 +602,7 @@ impl Gen {
         self.prop("bool", format!("o{n}"), binding(e, "open").map(Src::Bool));
         let (body, _) = self.children(e, n, 'v', "stretch"); // a dialog validates its own inputs only
         DIALOG
+            .replace("$keys", &self.keys_of(n))
             .replace("$n", &n.to_string())
             .replace("$radius", &self.radius.to_string())
             .replace("$l", &self.l.to_string())
@@ -541,6 +628,8 @@ pub fn generate(template: &J, theme: &J, mode: &str) -> Plan {
         size: theme["font"]["size"].as_f64().unwrap_or(14.0),
         radius: theme["radius"].as_f64().unwrap_or(6.0),
         mono: quote(mono.trim()),
+        keys: Vec::new(),
+        shown: Vec::new(),
     };
     let root = &template["root"];
     g.add(root, 0, root["id"].clone());
@@ -548,12 +637,16 @@ pub fn generate(template: &J, theme: &J, mode: &str) -> Plan {
 
     let (mut menus, mut top, mut body, mut bottom, mut over) = (String::new(), String::new(), String::new(), String::new(), String::new());
     let mut grows = false;
+    let mut dialogs = Vec::new();
     for child in kids(root) {
         match child["type"].as_str().unwrap_or("") {
             "menu" => menus += &g.menu(child),
             "toolbar" => top += &g.el(child, 0, 'v', "stretch"),
             "statusbar" => bottom += &g.el(child, 0, 'v', "stretch"),
-            "dialog" => over += &g.dialog(child),
+            "dialog" => {
+                dialogs.push(format!("root.o{}", g.nodes.len()));
+                over += &g.dialog(child);
+            }
             _ => {
                 grows |= grow(child) > 0.0;
                 body += &g.el(child, 0, 'v', "stretch");
@@ -583,8 +676,19 @@ pub fn generate(template: &J, theme: &J, mode: &str) -> Plan {
         g.size
     );
     markup += &format!("    MenuBar {{\n{menus}Menu {{ title: \"?\"; MenuItem {{ title: \"About Slint\"; activated => {{ root.about-slint = true; }} }} }}\n    }}\n");
+    // The window's shortcuts land in ks when no element below it takes the key (a text field
+    // keeps Delete) and no dialog is open; ks gets the focus back when the last dialog closes.
+    if !dialogs.is_empty() {
+        markup += &format!("    property <bool> modal: {};\n    changed modal => {{ if (!root.modal) {{ ks.focus(); }} }}\n", dialogs.join(" || "));
+    }
     markup += &format!(
-        "    VerticalLayout {{\n{top}VerticalLayout {{ vertical-stretch: 1; spacing: {}px; padding: {}px; {}\n{body}}}\n{bottom}    }}\n",
+        "    forward-focus: ks;\n    ks := FocusScope {{\n    key-pressed(event) => {{\n{}{}return reject;\n    }}\n",
+        if dialogs.is_empty() { "" } else { "if (root.modal) { return reject; }\n" },
+        g.keys_of(0)
+    );
+    // the body scrolls when it does not fit; when it fits, grow still fills the free space
+    markup += &format!(
+        "    VerticalLayout {{\n{top}ScrollView {{ vertical-stretch: 1; VerticalLayout {{ spacing: {}px; padding: {}px; {}\n{body}}} }}\n{bottom}    }}\n    }}\n",
         g.m,
         g.space(root, "padding", "none"),
         if grows { "" } else { "alignment: start;" }
@@ -646,6 +750,52 @@ mod tests {
         }
         assert!(plan.markup.contains("if root.c6 : VerticalLayout"));
         assert!(plan.markup.contains("root.ev(7, \"click\", \"\")"));
+    }
+
+    #[test]
+    fn shortcut_tests_only_for_valid_keys() {
+        assert_eq!(
+            key_test("Ctrl+Shift+S").unwrap(),
+            "(event.text == \"S\" || event.text == \"s\") && event.modifiers.control == true && event.modifiers.alt == false && event.modifiers.shift == true"
+        );
+        assert!(key_test("F12").unwrap().starts_with("event.text == Key.F12 &&"));
+        assert!(key_test("Alt+Enter").unwrap().starts_with("event.text == Key.Return &&"));
+        for bad in ["F13", "F01", "Ctrl+s", "Ctrl+\"", "Meta+S", "Ctrl+Escape", ""] {
+            assert_eq!(key_test(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn scroll_errors_shortcuts_and_dialog_keys() {
+        let doc = json!({"uikit": 1, "root": {"type": "window", "title": "T", "children": [
+            {"type": "menu", "items": [{"text": "File", "items": [{"text": "Save", "on_click": "save", "shortcut": "Ctrl+S"}]}]},
+            {"type": "tabs", "children": [{"type": "tab", "title": "A", "children": [
+                {"type": "button", "text": "Del", "on_click": "del", "shortcut": "Delete", "visible": "{sel}", "enabled": "{ok}"}]}]},
+            {"type": "select", "value": "{v}", "options": [], "error": "{err.v}"},
+            {"type": "dialog", "id": "dlg", "title": "D", "open": "{open}", "children": [
+                {"type": "input", "value": "{x}", "error": "{err.x}"},
+                {"type": "button", "text": "OK", "on_click": "ok", "default": true, "shortcut": "F2"}]}
+        ]}});
+        let plan = generate(&doc, &json!({}), "system");
+        let m = &plan.markup;
+        assert_eq!(m.matches('{').count(), m.matches('}').count());
+        assert!(!m.contains('$'));
+        // window, menu, File, Save, tabs, tab, button, select, dialog, input, button
+        assert!(m.contains("ScrollView { vertical-stretch: 1;"));
+        assert!(m.contains("event.modifiers.control == true && event.modifiers.alt == false && event.modifiers.shift == false) { root.ev(3, \"click\", \"\");"));
+        assert!(m.contains("&& root.v4 == 0 && root.c6 && root.d6) { root.ev(6, \"click\", \"\");"), "{m}");
+        assert!(m.contains("if (root.modal) { return reject; }"));
+        assert!(m.contains("property <bool> modal: root.o8;"));
+        assert!(m.contains("if (event.text == Key.Escape) { root.ev(8, \"close\", \"\"); return accept; }"));
+        // the dialog's shortcut sits in the dialog, not in the window
+        let dialog = m.find("if root.o8 : FocusScope").unwrap();
+        assert!(m[dialog..].contains("event.text == Key.F2"));
+        assert!(!m[..dialog].contains("event.text == Key.F2"));
+        assert!(m.contains("(root.e9 != \"\" ? root.e9 : root.x9)"));
+        assert!(m.contains("if root.x7 != \"\" : Text"));
+        let props: Vec<&str> = plan.binds.iter().map(|b| b.prop.as_str()).collect();
+        assert!(props.contains(&"x7") && props.contains(&"x9"), "{props:?}");
+        assert!(m.contains("title: root.t3 + \"   "));
     }
 
     #[test]

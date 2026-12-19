@@ -117,6 +117,17 @@ export function badges(value, map) {
 }
 
 // Markdown subset -> list of blocks, for richtext. Inline parts are [{t, b, i, code, href}].
+// Does a keydown event match a template shortcut like "Ctrl+Shift+S"? Ctrl means Cmd on macOS.
+export function keyMatch(spec, e, mac) {
+  const mods = spec.split('+');
+  const want = mods.pop();
+  if ((mac ? e.metaKey : e.ctrlKey) !== mods.includes('Ctrl') || e.altKey !== mods.includes('Alt') || e.shiftKey !== mods.includes('Shift')) return false;
+  const key = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+  if (key === want) return true;
+  // Shift or Alt (Option) turn letters and digits into other characters: fall back to the key position
+  return !/^[A-Z0-9]$/.test(key) && (e.code === `Key${want}` || e.code === `Digit${want}`);
+}
+
 // shortcut: headings, paragraphs, lists, bold, italic, code, links only; use a Markdown
 // library plus a sanitizer if a project needs tables or images.
 export function markdown(src) {

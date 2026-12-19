@@ -22,6 +22,12 @@
     "event": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$", "description": "Event name sent to the application. The template contains no logic." },
     "binding": { "type": "string", "pattern": "^\\{[A-Za-z_][A-Za-z0-9_.]*\\}$", "description": "Path into the application state, e.g. {filter.text}." },
     "text": { "type": "string", "description": "Literal text, @key for a translation, {path} placeholders allowed in both." },
+    "tooltip": { "$ref": "#/$defs/text", "description": "Hint shown on hover. Web renderer only, the native program ignores it (Slint 1.19 has no tooltip)." },
+    "shortcut": {
+      "type": "string",
+      "description": "Key that triggers the click, e.g. Ctrl+S (Cmd on macOS). Order Ctrl, Alt, Shift; a key without modifier only F1-F12 and Delete; Esc is reserved.",
+      "pattern": "^((Ctrl\\+)?(Alt\\+)?(Shift\\+)?(F([1-9]|1[0-2])|Delete)|(Ctrl\\+(Alt\\+)?|Alt\\+)(Shift\\+)?([A-Z0-9]|Enter|F([1-9]|1[0-2])|Delete))$"
+    },
     "gap": { "enum": ["none", "s", "m", "l"] },
     "grow": { "type": "number", "minimum": 0, "description": "Share of free space inside row/column." },
     "condition": {
@@ -178,6 +184,7 @@
         "visible": { "$ref": "#/$defs/condition" },
         "grow": { "$ref": "#/$defs/grow" },
         "text": { "$ref": "#/$defs/text" },
+        "tooltip": { "$ref": "#/$defs/tooltip" },
         "style": { "enum": ["normal", "heading", "subheading", "muted", "mono"] }
       }
     },
@@ -203,6 +210,8 @@
         "max_length": { "type": "integer", "minimum": 0 },
         "pattern": { "type": "string" },
         "message": { "$ref": "#/$defs/text" },
+        "error": { "$ref": "#/$defs/text", "description": "Error set by the application, e.g. {err.name}; shown under the field when not empty. The field's own validation message wins. Does not block validate buttons." },
+        "tooltip": { "$ref": "#/$defs/tooltip" },
         "suggestions": { "$ref": "#/$defs/binding", "description": "List of strings offered while typing; free text stays allowed. Web renderer only, the native program ignores it." },
         "on_change": { "$ref": "#/$defs/event" },
         "on_submit": { "$ref": "#/$defs/event" }
@@ -238,6 +247,8 @@
             }
           ]
         },
+        "error": { "$ref": "#/$defs/text", "description": "Error set by the application; shown under the field when not empty." },
+        "tooltip": { "$ref": "#/$defs/tooltip" },
         "on_change": { "$ref": "#/$defs/event" }
       }
     },
@@ -253,6 +264,7 @@
         "grow": { "$ref": "#/$defs/grow" },
         "label": { "$ref": "#/$defs/text" },
         "value": { "$ref": "#/$defs/binding" },
+        "tooltip": { "$ref": "#/$defs/tooltip" },
         "on_change": { "$ref": "#/$defs/event" }
       }
     },
@@ -268,6 +280,7 @@
         "grow": { "$ref": "#/$defs/grow" },
         "label": { "$ref": "#/$defs/text" },
         "value": { "$ref": "#/$defs/binding" },
+        "tooltip": { "$ref": "#/$defs/tooltip" },
         "on_change": { "$ref": "#/$defs/event" }
       }
     },
@@ -284,6 +297,9 @@
         "text": { "$ref": "#/$defs/text" },
         "variant": { "enum": ["default", "primary", "danger"] },
         "validate": { "type": "boolean", "description": "Check all inputs of the surrounding window or dialog first; on_click is only sent if they pass." },
+        "default": { "type": "boolean", "description": "In a dialog: Enter in a single-line field of the dialog clicks this button (unless the field has on_submit)." },
+        "shortcut": { "$ref": "#/$defs/shortcut" },
+        "tooltip": { "$ref": "#/$defs/tooltip" },
         "on_click": { "$ref": "#/$defs/event" }
       }
     },
@@ -301,6 +317,7 @@
         "text": { "$ref": "#/$defs/text" },
         "label": { "$ref": "#/$defs/text" },
         "active": { "$ref": "#/$defs/condition", "description": "Marks the tile, e.g. the statistic filter in use. Set by the application only." },
+        "tooltip": { "$ref": "#/$defs/tooltip" },
         "on_click": { "$ref": "#/$defs/event" }
       }
     },
@@ -380,6 +397,7 @@
           "properties": {
             "text": { "$ref": "#/$defs/text" },
             "enabled": { "$ref": "#/$defs/condition" },
+            "shortcut": { "$ref": "#/$defs/shortcut" },
             "on_click": { "$ref": "#/$defs/event" },
             "items": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/menu_item" } }
           }

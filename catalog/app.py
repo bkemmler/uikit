@@ -106,13 +106,22 @@ def main():
     def stat_devices(data):  # a click marks the tile, a second click clears it
         app.set("ui.stat_active", not app.get("ui.stat_active"))
 
+    # shortcut: the application errors below are English only (the library has no translate call), add one when an app needs it
     @app.on("form.save")
-    def save(data):  # only arrives if the renderer found all inputs valid
-        app.notify("@msg.saved", "success")
+    def save(data):  # only arrives if the renderer found all inputs valid; a check only the application can make follows
+        taken = app.get("form.name") == "localhost"
+        app.set("err.name", "localhost is reserved, choose another name." if taken else "")
+        if not taken:
+            app.notify("@msg.saved", "success")
+
+    @app.on("form.kind_changed")
+    def kind_changed(data):
+        printer = app.get("form.kind") == "printer"
+        app.set("err.kind", "Printers are not monitored yet." if printer else "")
 
     @app.on("form.reset")
     def reset(data):
-        app.set("form", copy.deepcopy(initial_form))
+        app.update({"form": copy.deepcopy(initial_form), "err": {"name": "", "kind": ""}})
 
     @app.on("form.delete")
     def delete(data):

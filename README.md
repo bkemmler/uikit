@@ -40,6 +40,7 @@ turns on debug logging.
 | `schema/theme.schema.json` | Theme format, version 1. |
 | `themes/default.theme.json` | Default theme, light and dark. |
 | `docs/protocol.md` | Protocol between application and renderer, version 1. |
+| `docs/gap-check-prompt.md` | Prompt for a Claude session in another project: lists what uikit cannot do yet (`FRAMEWORK-GAPS.md`) before that project is rebuilt. |
 | `catalog/` | Catalog template showing every element once, with test state and DE/EN texts. |
 | `tools/uikit_check.py` | Check command for templates and themes (wrapper around `python/uikit/check.py`). |
 | `tools/uikit_user.py` | Maintains the user file of the login option. |
@@ -83,6 +84,18 @@ Additions from project gap files (NetWatcher, 2026-12-19):
 | `suggestions` | input | `{path}` to a list of strings offered while typing (contains, at most 8); free text stays allowed. Arrow keys, Enter, Escape. | ignored |
 | `stepped` | chart | Line chart drawn as steps. | (web only) |
 | `y_labels` | chart | `{ "0": "@chart.down", "1": "@chart.up" }`: the Y axis shows exactly these values with their text. Keys must be numbers. | (web only) |
+
+Additions from the gap files of clipboard, screenshot and taxme (2026-12-19):
+
+| Property | Where | Meaning | Native |
+|---|---|---|---|
+| `tooltip` | button, input, select, checkbox, switch, stat, text | Text shown on hover (browser `title`). | ignored (Slint 1.19 has no tooltip) |
+| `error` | input, select | Text (usually `{path}`) shown red under the field while it is not empty, e.g. "name already taken". The field's own validation message wins. It does not block `validate` buttons; the application clears it itself. | yes |
+| `default` | button | `true`: Enter in a single-line input of the same window or dialog clicks this button (`validate` included). An `on_submit` on the input wins. | yes |
+| `shortcut` | button, menu entry | `Ctrl`/`Alt`/`Shift` (in this order) plus `A`–`Z`, `0`–`9`, `F1`–`F12`, `Delete` or `Enter`; without a modifier only `F1`–`F12` and `Delete`. Clicks like the mouse, only while the button is visible and enabled. While a dialog is open only its shortcuts work. `Ctrl` is ⌘ on macOS. The check command reports a shortcut used twice in one window or dialog. The menu shows it next to the entry. | yes, see limits |
+
+Dialogs close with Escape (same as ✕, sends `on_close`). Native windows and dialogs scroll when
+their content is taller than the window; `grow` elements still fill the free space otherwise.
 
 `stat` shows text only. Its property is called `text`, not `value`, on purpose: a bound `value`
 (like `selected` and `open`) is writable by the renderer.
@@ -377,7 +390,11 @@ Known limits of version 0.1:
   standard table view has text cells and a fixed column list).
 - Inputs: `suggestions` is ignored (free text still works).
 - `enabled` is ignored on containers and on menus with a submenu; `visible` is ignored on
-  tabs and dialogs; a single `tab` ignores `visible` and `enabled` (Slint's `Tab` has only a title). Dialogs do not close with Escape. One message (toast) at a time.
+  tabs and dialogs; a single `tab` ignores `visible` and `enabled` (Slint's `Tab` has only a title). One message (toast) at a time.
+- Keys: `tooltip` is ignored. A letter or digit `shortcut` is matched by the typed character,
+  so `Shift+digit` and `Alt+letter` on macOS (Option) may not fire. Enter on a `default`
+  button and shortcuts check only the button's own `visible`/`enabled` (and the open tab),
+  not those of its containers.
 - A new `init` (language or mode switch) closes and re-opens the window.
 - The menu always gets a `?` entry with "About Slint"; the royalty-free Slint licence
   requires this attribution.

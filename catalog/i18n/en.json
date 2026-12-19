@@ -66,5 +66,9 @@
   "status.devices": "{status.count} devices",
   "msg.hello": "This is a message from the application.",
   "msg.saved": "{form.name} saved.",
-  "msg.deleted": "{form.name} would be deleted now."
+  "msg.deleted": "{form.name} would be deleted now.",
+  "tip.reload": "Reload the device list (F5)",
+  "tip.show_web": "The Web tab holds the elements only the browser shows",
+  "tip.save": "Enter in a field saves too (Ctrl+S)",
+  "tip.devices": "Click to mark the tile"
 }

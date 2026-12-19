@@ -96,6 +96,20 @@ class BrokenTemplates(unittest.TestCase):
         self.assertProblem(d, "filter.nope", state=STATE)
         self.assertProblem(d, "ui.no_tab_switch", state=STATE)
 
+    def test_shortcuts(self):
+        d = broken()
+        dialog = next(c for c in d["root"]["children"] if c["type"] == "dialog")
+        button = {"type": "button", "text": "x", "on_click": "x", "shortcut": "Ctrl+Alt+Shift+F12"}
+        d["root"]["children"].append(dict(button))
+        dialog["children"].append(dict(button))  # a dialog is its own scope
+        self.assertEqual(check(d), [])
+        d["root"]["children"].append(dict(button))
+        self.assertProblem(d, "root: shortcut Ctrl+Alt+Shift+F12 is used more than once")
+        for bad in ("Q", "Shift+A", "Ctrl+Esc", "Shift+Ctrl+S", "ctrl+s"):
+            d = broken()
+            d["root"]["children"].append(dict(button, shortcut=bad))
+            self.assertProblem(d, "shortcut: ")
+
     def test_bad_binding_syntax(self):
         d = broken()
         d["root"]["children"].append({"type": "input", "value": "form.name"})
