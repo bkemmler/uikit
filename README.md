@@ -335,8 +335,6 @@ Known limits of version 0.1:
   state change. Column `badges` are shown as plain text and column `visible` is ignored (the
   standard table view has text cells and a fixed column list).
 - Inputs: `suggestions` is ignored (free text still works).
-- `stat` tile: written without a Rust toolchain at hand; build and look at it before relying
-  on it.
 - `enabled` is ignored on containers and on menus with a submenu; `visible` is ignored on
   tabs and dialogs. Dialogs do not close with Escape. One message (toast) at a time.
 - A new `init` (language or mode switch) closes and re-opens the window.
