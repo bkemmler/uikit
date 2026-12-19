@@ -72,6 +72,9 @@ def read_users(path):
     try:
         mode = path.stat().st_mode
         data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ValueError(f"{path}: user file not found; create it with "
+                         f"'python3 tools/uikit_user.py add {path} NAME'") from None
     except (OSError, ValueError) as e:
         raise ValueError(f"{path}: cannot read user file: {e}") from None
     if os.name != "nt" and mode & 0o077:

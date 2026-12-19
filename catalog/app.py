@@ -54,8 +54,11 @@ def main():
 
     state = json.loads((HERE / "state.json").read_text(encoding="utf-8"))
     initial_form = copy.deepcopy(state["form"])
-    app = App(HERE / "catalog.ui.json", state=state, port=args.port, renderer="native" if args.native else "web",
-              doc=native_template() if args.native else None, host=args.host, users=args.users, tls=args.tls)
+    try:
+        app = App(HERE / "catalog.ui.json", state=state, port=args.port, renderer="native" if args.native else "web",
+                  doc=native_template() if args.native else None, host=args.host, users=args.users, tls=args.tls)
+    except (ValueError, OSError) as e:  # broken template, user file or certificate: one line, no traceback
+        sys.exit(f"catalog: {e}")
 
     @app.on("about.open")
     def about_open(data):
