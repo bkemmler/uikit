@@ -1,0 +1,41 @@
+{
+  "version": "0.1.0",
+  "ui": { "tab": 0, "device": 2, "log_row": null, "node": "docs", "about_open": false },
+  "form": {
+    "name": "nas01",
+    "port": 443,
+    "mail": "admin@example.org",
+    "password": "",
+    "date": "2026-12-19",
+    "kind": "server",
+    "site": "hq",
+    "notes": "",
+    "active": true,
+    "expert": false
+  },
+  "sites": [
+    { "value": "hq", "label": "Headquarters" },
+    { "value": "branch", "label": "Branch office" }
+  ],
+  "devices": [
+    { "id": 1, "name": "router", "ip": "192.168.1.1", "state": "online", "ms": 1 },
+    { "id": 2, "name": "nas01", "ip": "192.168.1.10", "state": "online", "ms": 3 },
+    { "id": 3, "name": "printer", "ip": "192.168.1.40", "state": "offline", "ms": null },
+    { "id": 4, "name": "laptop", "ip": "192.168.1.57", "state": "online", "ms": 12 }
+  ],
+  "tree": [
+    { "id": "home", "label": "home", "children": [
+      { "id": "docs", "label": "docs", "children": [] },
+      { "id": "music", "label": "music", "children": [] }
+    ] },
+    { "id": "tmp", "label": "tmp", "children": [] }
+  ],
+  "latency": [
+    { "hour": "08:00", "avg": 3, "max": 9 },
+    { "hour": "09:00", "avg": 4, "max": 15 },
+    { "hour": "10:00", "avg": 3, "max": 7 },
+    { "hour": "11:00", "avg": 6, "max": 31 }
+  ],
+  "embed_url": "about:blank",
+  "status": { "count": 4, "message": "ready" }
+}

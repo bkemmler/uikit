@@ -1,0 +1,141 @@
+"""Self-test for tools/uikit_check.py. Run: python3 -m unittest discover tests"""
+import copy
+import json
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import uikit_check as uc  # noqa: E402
+
+CATALOG = ROOT / "catalog"
+SCHEMA = uc.load_schema("template.schema.json")
+DOC = json.loads((CATALOG / "catalog.ui.json").read_text(encoding="utf-8"))
+STATE = json.loads((CATALOG / "state.json").read_text(encoding="utf-8"))
+
+
+def check(doc, **kw):
+    return uc.check_template(doc, CATALOG, SCHEMA, **kw)
+
+
+def broken():
+    return copy.deepcopy(DOC)
+
+
+class Schemas(unittest.TestCase):
+    def test_unknown_keyword_is_refused(self):
+        with self.assertRaises(ValueError):
+            uc.lint_schema({"properties": {"a": {"minLength": 1}}})
+
+    def test_const_is_type_strict(self):
+        self.assertTrue(uc.validate({"const": 1}, True, {}))
+
+
+class Catalog(unittest.TestCase):
+    def test_web_with_state_passes(self):
+        self.assertEqual(check(DOC, state=STATE), [])
+
+    def test_native_lists_exactly_the_web_only_elements(self):
+        errs = check(DOC, target="native")
+        self.assertEqual(sorted(e.split(": ")[1].split()[0] for e in errs), ["chart", "embed", "richtext", "tree"])
+
+    def test_shows_every_element(self):
+        used = {el["type"] for el, _, _ in uc.elements(DOC["root"])}
+        known = {d["properties"]["type"]["const"] for n, d in SCHEMA["$defs"].items() if n.startswith("el_")}
+        self.assertEqual(known - used, set())
+
+    def test_languages_have_the_same_keys(self):
+        de, en = (json.loads((CATALOG / "i18n" / f).read_text(encoding="utf-8")) for f in ("de.json", "en.json"))
+        self.assertEqual(set(de), set(en))
+
+
+class BrokenTemplates(unittest.TestCase):
+    def assertProblem(self, doc, text, **kw):
+        errs = check(doc, **kw)
+        self.assertTrue(any(text in e for e in errs), errs)
+
+    def test_unknown_property(self):
+        d = broken()
+        d["root"]["colour"] = "red"
+        self.assertProblem(d, "unknown property 'colour'")
+
+    def test_unknown_element(self):
+        d = broken()
+        d["root"]["children"].append({"type": "slider"})
+        self.assertProblem(d, 'unknown element type "slider"')
+
+    def test_tab_outside_tabs(self):
+        d = broken()
+        d["root"]["children"].append({"type": "tab", "title": "x", "children": []})
+        self.assertProblem(d, 'unknown element type "tab"')
+
+    def test_missing_required(self):
+        d = broken()
+        d["root"]["children"].append({"type": "button", "text": "x"})
+        self.assertProblem(d, "missing property 'on_click'")
+
+    def test_bad_binding_syntax(self):
+        d = broken()
+        d["root"]["children"].append({"type": "input", "value": "form.name"})
+        self.assertProblem(d, "does not match")
+
+    def test_split_needs_two_children(self):
+        d = broken()
+        d["root"]["children"].append({"type": "split", "children": [{"type": "text", "text": "x"}]})
+        self.assertProblem(d, "at least 2")
+
+    def test_duplicate_id(self):
+        d = broken()
+        d["root"]["children"].append({"type": "text", "id": "devices", "text": "x"})
+        self.assertProblem(d, "id 'devices' already used")
+
+    def test_dialog_must_be_in_window(self):
+        d = broken()
+        dialog = next(c for c in d["root"]["children"] if c["type"] == "dialog")
+        d["root"]["children"].remove(dialog)
+        d["root"]["children"].append({"type": "row", "children": [dialog]})
+        self.assertProblem(d, "dialog is only allowed directly inside the window")
+
+    def test_paged_table_needs_id(self):
+        d = broken()
+        d["root"]["children"].append({"type": "table", "paged": True, "columns": [{"key": "a", "title": "A"}]})
+        self.assertProblem(d, "paged table needs an id")
+
+    def test_table_needs_rows(self):
+        d = broken()
+        d["root"]["children"].append({"type": "table", "columns": [{"key": "a", "title": "A"}]})
+        self.assertProblem(d, "needs rows or paged")
+
+    def test_missing_translation(self):
+        d = broken()
+        d["root"]["title"] = "@no.such.key"
+        errs = check(d)
+        self.assertEqual(len([e for e in errs if "'no.such.key' is missing" in e]), 2)  # de and en
+
+    def test_missing_state_path(self):
+        d = broken()
+        d["root"]["children"].append({"type": "text", "text": "{nope.here}", "visible": {"path": "also.nope", "eq": 1}})
+        errs = check(d, state=STATE)
+        self.assertEqual(len(errs), 2, errs)
+
+    def test_input_pattern_is_not_a_binding(self):
+        d = broken()
+        d["root"]["children"].append({"type": "input", "value": "{form.name}", "pattern": "^{abc}$"})
+        self.assertEqual(check(d, state=STATE), [])
+
+
+class Theme(unittest.TestCase):
+    def test_default_theme_passes(self):
+        self.assertEqual(uc.check_file(ROOT / "themes" / "default.theme.json"), [])
+
+    def test_bad_colour_fails(self):
+        schema = uc.load_schema("theme.schema.json")
+        theme = json.loads((ROOT / "themes" / "default.theme.json").read_text(encoding="utf-8"))
+        theme["dark"]["primary"] = "blue"
+        del theme["light"]["focus"]
+        self.assertEqual(len(uc.validate(schema, theme, schema)), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://uikit.invalid/schema/theme.schema.json",
+  "title": "uikit theme, format version 1",
+  "description": "Shared look for both renderers. Sizes are logical pixels. Only the keywords understood by tools/uikit_check.py may be used in this file.",
+  "type": "object",
+  "required": ["uikit_theme", "name", "font", "radius", "spacing", "row_height", "light", "dark"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "uikit_theme": { "const": 1 },
+    "name": { "type": "string" },
+    "font": {
+      "type": "object",
+      "required": ["family", "mono", "size"],
+      "additionalProperties": false,
+      "properties": {
+        "family": { "type": "string", "description": "Font family list; the first installed one is used." },
+        "mono": { "type": "string" },
+        "size": { "type": "integer", "minimum": 8, "maximum": 32 }
+      }
+    },
+    "radius": { "type": "integer", "minimum": 0, "maximum": 24 },
+    "spacing": {
+      "type": "object",
+      "description": "Pixel values for the gap/padding steps s, m, l.",
+      "required": ["s", "m", "l"],
+      "additionalProperties": false,
+      "properties": {
+        "s": { "type": "integer", "minimum": 0 },
+        "m": { "type": "integer", "minimum": 0 },
+        "l": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "row_height": { "type": "integer", "minimum": 16, "maximum": 64, "description": "Height of table and tree rows." },
+    "light": { "$ref": "#/$defs/colors" },
+    "dark": { "$ref": "#/$defs/colors" }
+  },
+  "$defs": {
+    "color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+    "colors": {
+      "type": "object",
+      "required": ["background", "surface", "surface_alt", "text", "text_muted", "border", "primary", "on_primary", "danger", "on_danger", "success", "warning", "selection", "on_selection", "focus"],
+      "additionalProperties": false,
+      "properties": {
+        "background": { "$ref": "#/$defs/color", "description": "Window background." },
+        "surface": { "$ref": "#/$defs/color", "description": "Inputs, tables, dialogs." },
+        "surface_alt": { "$ref": "#/$defs/color", "description": "Every second table row, toolbar, statusbar." },
+        "text": { "$ref": "#/$defs/color" },
+        "text_muted": { "$ref": "#/$defs/color" },
+        "border": { "$ref": "#/$defs/color" },
+        "primary": { "$ref": "#/$defs/color" },
+        "on_primary": { "$ref": "#/$defs/color", "description": "Text on primary." },
+        "danger": { "$ref": "#/$defs/color" },
+        "on_danger": { "$ref": "#/$defs/color" },
+        "success": { "$ref": "#/$defs/color" },
+        "warning": { "$ref": "#/$defs/color" },
+        "selection": { "$ref": "#/$defs/color", "description": "Selected table/tree row." },
+        "on_selection": { "$ref": "#/$defs/color" },
+        "focus": { "$ref": "#/$defs/color", "description": "Keyboard focus ring." }
+      }
+    }
+  }
+}

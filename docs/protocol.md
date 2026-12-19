@@ -1,0 +1,223 @@
+# uikit protocol, version 1
+
+Language-neutral contract between an **application** (Python, PowerShell, Go, ...) and a
+**renderer** (web page in a browser, or the native display program). Both renderers speak
+exactly this protocol; the application does not need to know which one is connected.
+
+Status: specification. No implementation exists yet (first one: step 3, web renderer + Python).
+
+## Transport
+
+- WebSocket, text frames, one JSON object per frame, UTF-8.
+- The **application is the server**. For the web renderer it also serves the renderer files
+  over HTTP on the same port.
+- Local use: bind to `127.0.0.1` only, random free port, and a random access token (at least
+  128 bits) created at start.
+  - Web: the application opens `http://127.0.0.1:<port>/#token=<token>`. The token is in the
+    URL fragment, so it is never sent in an HTTP request and never appears in server logs.
+  - Native: the application starts the display program and passes URL and token in the
+    environment variables `UIKIT_URL` and `UIKIT_TOKEN` (not on the command line, where other
+    users could read them in the process list).
+- Service use (LXC): bind as configured, no token; TLS and login are the reverse proxy's job.
+  The application must be started with an explicit "no token" setting; the default is local.
+
+## Message envelope
+
+Every message is an object with a string field `type`. Unknown fields must be ignored.
+Unknown message types are answered with `error` (`unknown_type`) and otherwise ignored.
+
+## Session
+
+```
+renderer                         application
+   | -- hello ------------------------> |
+   | <------------------------- init -- |     (or error + close)
+   | <------------------------ patch -- |     state changes, any time
+   | -- change -----------------------> |     user edited a bound value
+   | -- event ------------------------> |     user triggered a named event
+   | -- rows_request -----------------> |     paged table needs rows
+   | <------------------------- rows -- |
+   | <----------------------- notify -- |     toast message
+   | <------------------------ close -- |
+```
+
+The application owns the state. The renderer never changes state on its own except through
+`change`, which the application may accept, correct (by sending a `patch`) or ignore.
+
+## Renderer -> application
+
+### hello
+
+First message after connecting. The application answers with `init` or `error`.
+
+```json
+{ "type": "hello", "protocol": 1, "renderer": "web", "token": "…", "lang": "de" }
+```
+
+| Field | Meaning |
+|---|---|
+| `protocol` | protocol version the renderer speaks |
+| `renderer` | `"web"` or `"native"` |
+| `token` | access token; omitted in service use |
+| `lang` | preferred language code (browser or system setting), optional |
+
+### change
+
+The user changed a value bound with `value`, `selected` or `open`. Sent on every change of a
+checkbox, switch, select, tab, selection or dialog close; for text inputs when the field
+loses focus or Enter is pressed, and before any `event` of the same element.
+
+```json
+{ "type": "change", "path": "filter.text", "value": "192.168" }
+```
+
+### event
+
+A named event from the template (`on_click`, `on_submit`, `on_select`, ...).
+
+```json
+{ "type": "event", "name": "device.open", "source": "devices", "data": { "row_key": 42 } }
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | event name from the template |
+| `source` | `id` of the element, omitted if it has none |
+| `data` | optional details, see below |
+
+| Template property | `data` |
+|---|---|
+| `on_click`, `on_submit`, `on_close` | none |
+| `on_change` | `{ "value": … }` |
+| `on_select`, `on_activate` (table) | `{ "row_key": … }` |
+| `on_select`, `on_activate` (tree) | `{ "node_id": … }` |
+| `on_sort` | `{ "key": "name", "dir": "asc" }`, `dir` is `asc`, `desc` or `none` |
+
+`on_submit` is only sent when all inputs of the surrounding window or dialog pass their
+validation; otherwise the renderer shows the messages and sends nothing.
+
+### rows_request
+
+A table with `paged: true` needs rows. The renderer asks for what it is about to show and
+may ask ahead. Sorting is included so the application can answer in the right order.
+
+```json
+{ "type": "rows_request", "id": "devices", "offset": 200, "count": 100, "sort": { "key": "name", "dir": "asc" } }
+```
+
+## Application -> renderer
+
+### init
+
+Everything the renderer needs. The template is sent inline, so the renderer needs no file access.
+
+```json
+{
+  "type": "init",
+  "protocol": 1,
+  "template": { "uikit": 1, "root": { "type": "window", "title": "@app.title", "children": [] } },
+  "theme": { "uikit_theme": 1, "name": "default" },
+  "mode": "light",
+  "lang": "de",
+  "i18n": { "app.title": "Netwatcher" },
+  "state": { "filter": { "text": "" }, "devices": [] }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `template` | template document (`schema/template.schema.json`) |
+| `theme` | theme document (`schema/theme.schema.json`) |
+| `mode` | `"light"`, `"dark"` or `"system"` |
+| `lang`, `i18n` | chosen language and its flat key -> text table |
+| `state` | complete application state |
+
+`init` may be sent again at any time (template, theme or language changed, e.g. by the
+designer); the renderer then rebuilds the window and keeps the connection.
+
+### patch
+
+Changes to the state after `init`. Operations are applied in order.
+
+```json
+{ "type": "patch", "ops": [
+  { "path": "status.count", "value": 17 },
+  { "path": "devices.3.online", "value": false },
+  { "path": "filter.error", "remove": true }
+] }
+```
+
+- `path` is dot-separated; a numeric segment is a list index.
+- `value` replaces what is at the path (any JSON value, including whole lists or objects).
+  Missing parent objects are created.
+- `remove: true` deletes the key or list item.
+- There are no insert/move operations in version 1: to change the length of a list, send the
+  whole list. Large lists belong in a paged table.
+
+### rows
+
+Answer to `rows_request`, or unsolicited after the data of a paged table changed.
+
+```json
+{ "type": "rows", "id": "devices", "offset": 200, "total": 100000, "rows": [ { "id": 201, "name": "nas" } ] }
+```
+
+A `rows` message with `"reset": true` tells the renderer to drop all cached rows of this
+table and request again (after filter or sort changes on the application side).
+
+### notify
+
+Short message (toast). Not part of the template, because it has no place in the layout.
+
+```json
+{ "type": "notify", "level": "success", "text": "Export saved", "timeout": 4 }
+```
+
+`level`: `info`, `success`, `warning`, `error`. `timeout` in seconds, `0` = until dismissed;
+default 4, errors default to 0. `text` may be an `@key`.
+
+### close
+
+The application ends the session; the renderer closes the window (native) or shows a
+"session ended" notice (web).
+
+```json
+{ "type": "close" }
+```
+
+## Both directions
+
+### error
+
+```json
+{ "type": "error", "code": "protocol_mismatch", "message": "renderer speaks 2, application speaks 1" }
+```
+
+| Code | Sent by | Meaning |
+|---|---|---|
+| `protocol_mismatch` | application | versions differ; connection is closed |
+| `bad_token` | application | token missing or wrong; connection is closed |
+| `bad_message` | both | not JSON, no `type`, or required field missing |
+| `unknown_type` | both | message type not known in this version |
+| `web_only` | renderer (native) | template uses web-only elements; `message` lists them, renderer exits |
+| `template_invalid` | renderer | template does not match the format version it supports |
+
+## Versioning
+
+- `protocol` is an integer. It is raised only for changes an old peer cannot ignore.
+  New optional fields and new message types do not raise it.
+- Template (`uikit`) and theme (`uikit_theme`) carry their own version numbers, independent
+  of the protocol version.
+- A renderer must refuse a template with a higher format version than it knows
+  (`template_invalid`) and must still render lower ones.
+
+## Resolving texts and bindings (renderer rules)
+
+1. A string starting with `@` is replaced by the entry of the `i18n` table; a missing key is
+   shown as the key itself.
+2. In the result, every `{path}` is replaced by the state value at that path (empty string if
+   missing). A property whose schema type is *binding* (`value`, `rows`, `selected`, `open`,
+   `nodes`, `data`, bound `options`) is not text: it refers to the value itself.
+3. Conditions (`visible`, `enabled`): `true`/`false`; `{path}` is true if the value is not
+   `false`, `null`, `0`, `""`, `[]` or missing; `{!path}` is the opposite;
+   `{ "path": p, "eq": v }` / `{ "path": p, "ne": v }` compare with JSON equality.

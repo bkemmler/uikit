@@ -1,0 +1,203 @@
+{
+  "$schema": "../schema/template.schema.json",
+  "uikit": 1,
+  "i18n": { "de": "i18n/de.json", "en": "i18n/en.json" },
+  "default_lang": "en",
+  "root": {
+    "type": "window",
+    "title": "@app.title",
+    "padding": "m",
+    "children": [
+      {
+        "type": "menu",
+        "items": [
+          {
+            "text": "@menu.file",
+            "items": [
+              { "text": "@menu.about", "on_click": "about.open" },
+              { "separator": true },
+              { "text": "@menu.quit", "on_click": "app.quit" }
+            ]
+          },
+          {
+            "text": "@menu.view",
+            "items": [
+              { "text": "@menu.dark", "on_click": "view.toggle_dark" },
+              { "text": "@menu.lang", "items": [
+                { "text": "Deutsch", "on_click": "lang.de" },
+                { "text": "English", "on_click": "lang.en" }
+              ] }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "toolbar",
+        "children": [
+          { "type": "button", "text": "@btn.reload", "on_click": "data.reload" },
+          { "type": "button", "text": "@btn.notify", "on_click": "demo.notify" },
+          { "type": "button", "text": "@menu.about", "on_click": "about.open" }
+        ]
+      },
+      {
+        "type": "tabs",
+        "id": "main_tabs",
+        "grow": 1,
+        "value": "{ui.tab}",
+        "on_change": "tab.changed",
+        "children": [
+          {
+            "type": "tab",
+            "title": "@tab.inputs",
+            "children": [
+              { "type": "text", "text": "@inputs.heading", "style": "heading" },
+              { "type": "text", "text": "@inputs.hint", "style": "muted" },
+              {
+                "type": "grid",
+                "columns": 2,
+                "gap": "m",
+                "children": [
+                  { "type": "input", "id": "name", "label": "@form.name", "value": "{form.name}", "placeholder": "@form.name_hint", "required": true, "min_length": 2, "max_length": 40, "message": "@form.name_error" },
+                  { "type": "input", "id": "port", "label": "@form.port", "value": "{form.port}", "kind": "number", "min": 1, "max": 65535, "message": "@form.port_error" },
+                  { "type": "input", "id": "mail", "label": "@form.mail", "value": "{form.mail}", "pattern": "^[^@ ]+@[^@ ]+$", "message": "@form.mail_error" },
+                  { "type": "input", "id": "secret", "label": "@form.password", "value": "{form.password}", "kind": "password" },
+                  { "type": "input", "id": "since", "label": "@form.date", "value": "{form.date}", "kind": "date" },
+                  { "type": "select", "id": "kind", "label": "@form.kind", "value": "{form.kind}", "on_change": "form.kind_changed", "options": [
+                    { "value": "server", "label": "@kind.server" },
+                    { "value": "client", "label": "@kind.client" },
+                    { "value": "printer", "label": "@kind.printer" }
+                  ] },
+                  { "type": "select", "id": "site", "label": "@form.site", "value": "{form.site}", "options": "{sites}" },
+                  { "type": "input", "id": "notes", "label": "@form.notes", "value": "{form.notes}", "kind": "multiline", "enabled": "{form.active}" }
+                ]
+              },
+              {
+                "type": "row",
+                "gap": "l",
+                "align": "center",
+                "children": [
+                  { "type": "checkbox", "label": "@form.active", "value": "{form.active}" },
+                  { "type": "switch", "label": "@form.expert", "value": "{form.expert}" },
+                  { "type": "text", "text": "@form.expert_on", "style": "mono", "visible": "{form.expert}" },
+                  { "type": "text", "text": "@form.expert_off", "style": "muted", "visible": "{!form.expert}" }
+                ]
+              },
+              {
+                "type": "row",
+                "gap": "s",
+                "children": [
+                  { "type": "button", "text": "@btn.save", "variant": "primary", "on_click": "form.save" },
+                  { "type": "button", "text": "@btn.reset", "on_click": "form.reset" },
+                  { "type": "button", "text": "@btn.delete", "variant": "danger", "on_click": "form.delete", "enabled": { "path": "form.kind", "ne": "server" } }
+                ]
+              },
+              { "type": "text", "text": "@form.summary", "style": "subheading" }
+            ]
+          },
+          {
+            "type": "tab",
+            "title": "@tab.tables",
+            "children": [
+              {
+                "type": "split",
+                "grow": 1,
+                "orientation": "vertical",
+                "ratio": 0.4,
+                "children": [
+                  {
+                    "type": "column",
+                    "gap": "s",
+                    "children": [
+                      { "type": "text", "text": "@tables.small", "style": "subheading" },
+                      {
+                        "type": "table",
+                        "id": "devices",
+                        "grow": 1,
+                        "rows": "{devices}",
+                        "selected": "{ui.device}",
+                        "on_select": "device.selected",
+                        "on_activate": "device.open",
+                        "on_sort": "device.sort",
+                        "columns": [
+                          { "key": "name", "title": "@col.name", "sortable": true },
+                          { "key": "ip", "title": "@col.ip", "width": 140, "sortable": true },
+                          { "key": "state", "title": "@col.state", "width": 100, "align": "center" },
+                          { "key": "ms", "title": "@col.ms", "width": 80, "align": "end", "sortable": true }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "column",
+                    "gap": "s",
+                    "children": [
+                      { "type": "text", "text": "@tables.paged", "style": "subheading" },
+                      {
+                        "type": "table",
+                        "id": "log",
+                        "grow": 1,
+                        "paged": true,
+                        "row_key": "nr",
+                        "selected": "{ui.log_row}",
+                        "on_sort": "log.sort",
+                        "columns": [
+                          { "key": "nr", "title": "@col.nr", "width": 90, "align": "end", "sortable": true },
+                          { "key": "time", "title": "@col.time", "width": 180, "sortable": true },
+                          { "key": "text", "title": "@col.text" }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "tab",
+            "title": "@tab.web",
+            "children": [
+              { "type": "text", "text": "@web.hint", "style": "muted" },
+              {
+                "type": "split",
+                "grow": 1,
+                "orientation": "horizontal",
+                "ratio": 0.3,
+                "children": [
+                  { "type": "tree", "id": "folders", "nodes": "{tree}", "selected": "{ui.node}", "on_select": "node.selected", "on_activate": "node.open" },
+                  {
+                    "type": "column",
+                    "gap": "m",
+                    "children": [
+                      { "type": "chart", "id": "latency", "kind": "line", "data": "{latency}", "x": "hour", "y": [ { "key": "avg", "label": "@chart.avg" }, { "key": "max", "label": "@chart.max" } ] },
+                      { "type": "richtext", "text": "@web.markdown" },
+                      { "type": "embed", "src": "{embed_url}", "height": 200 }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "dialog",
+        "id": "about",
+        "title": "@about.title",
+        "open": "{ui.about_open}",
+        "on_close": "about.closed",
+        "children": [
+          { "type": "text", "text": "@about.text" },
+          { "type": "text", "text": "@about.version", "style": "muted" },
+          { "type": "button", "text": "@btn.close", "variant": "primary", "on_click": "about.close" }
+        ]
+      },
+      {
+        "type": "statusbar",
+        "children": [
+          { "type": "text", "text": "@status.devices" },
+          { "type": "text", "text": "{status.message}", "style": "muted", "grow": 1 }
+        ]
+      }
+    ]
+  }
+}

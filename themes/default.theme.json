@@ -1,0 +1,47 @@
+{
+  "$schema": "../schema/theme.schema.json",
+  "uikit_theme": 1,
+  "name": "default",
+  "font": {
+    "family": "Inter, 'Segoe UI', 'Noto Sans', sans-serif",
+    "mono": "'JetBrains Mono', 'DejaVu Sans Mono', monospace",
+    "size": 14
+  },
+  "radius": 6,
+  "spacing": { "s": 4, "m": 8, "l": 16 },
+  "row_height": 28,
+  "light": {
+    "background": "#f4f4f5",
+    "surface": "#ffffff",
+    "surface_alt": "#f4f4f5",
+    "text": "#18181b",
+    "text_muted": "#52525b",
+    "border": "#d4d4d8",
+    "primary": "#2563eb",
+    "on_primary": "#ffffff",
+    "danger": "#dc2626",
+    "on_danger": "#ffffff",
+    "success": "#15803d",
+    "warning": "#b45309",
+    "selection": "#2563eb",
+    "on_selection": "#ffffff",
+    "focus": "#1d4ed8"
+  },
+  "dark": {
+    "background": "#18181b",
+    "surface": "#27272a",
+    "surface_alt": "#1f1f23",
+    "text": "#f4f4f5",
+    "text_muted": "#a1a1aa",
+    "border": "#3f3f46",
+    "primary": "#3b82f6",
+    "on_primary": "#ffffff",
+    "danger": "#ef4444",
+    "on_danger": "#ffffff",
+    "success": "#4ade80",
+    "warning": "#fbbf24",
+    "selection": "#1d4ed8",
+    "on_selection": "#ffffff",
+    "focus": "#93c5fd"
+  }
+}
