@@ -7,7 +7,7 @@ Requirements and status: [REQUIREMENTS.md](REQUIREMENTS.md) (German).
 **State of the project:** format, protocol, check command, the web renderer and the Python
 library exist. The catalog application runs in the browser. Still missing: native display
 program, PowerShell library, designer stage 2 (drag and drop). The designer (stage 1) is
-built, but its page has not been reviewed in a browser yet. The web renderer has logic tests and was reviewed by
+built and was reviewed in a browser on Linux (2026-12-19). The web renderer has logic tests and was reviewed by
 hand in the browser with the catalog; it has no automated rendering test.
 
 ## Quick start

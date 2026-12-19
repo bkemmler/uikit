@@ -71,10 +71,10 @@ erst, wenn sie auch nativ laufen; die Nur-Web-Elemente sind damit fertig.
 - ⬜ R5.7 Go und Rust zurückgestellt, bis ein Projekt sie braucht.
 
 ## 6 Designer
-- 🔧 R6.1 Designer als Web-Anwendung (läuft unter Linux und macOS). `python3 designer/app.py <template>`; Server getestet (`tests/test_designer.py`, 10 Tests, 2026-12-19), Seite im Browser noch nicht angesehen.
-- 🔧 R6.2 Stufe 1: Texteditor mit Schema-Hilfe, eingebettete Web-Live-Vorschau, Testdaten. Editor: Monaco 0.58.0 lokal (Entscheidung 2026-12-19 statt einfachem Textfeld). Entwurf wird ohne Speichern geprüft und angezeigt; im Browser noch nicht angesehen.
+- ✅ R6.1 Designer als Web-Anwendung (läuft unter Linux und macOS). `python3 designer/app.py <template>`; Server getestet (`tests/test_designer.py`, 10 Tests), Sichtprüfung im Browser unter Linux durch den Nutzer bestanden 2026-12-19. macOS nicht geprüft.
+- ✅ R6.2 Stufe 1: Texteditor mit Schema-Hilfe, eingebettete Web-Live-Vorschau, Testdaten. Editor: Monaco 0.58.0 lokal (Entscheidung 2026-12-19 statt einfachem Textfeld). Entwurf wird ohne Speichern geprüft und angezeigt; Sichtprüfung durch den Nutzer bestanden 2026-12-19.
 - ⬜ R6.3 Stufe 1: native Vorschau als zweites Fenster. Kommt mit Schritt 5, das native Programm fehlt noch.
-- 🔧 R6.4 Designer warnt beim Einfügen von "nur Web"-Elementen. Als Hinweis in der Problemliste und im Text; Server-Teil getestet 2026-12-19.
+- ✅ R6.4 Designer warnt beim Einfügen von "nur Web"-Elementen. Als Hinweis in der Problemliste und im Text; Server-Teil getestet, Sichtprüfung am Katalog durch den Nutzer bestanden 2026-12-19.
 - ⬜ R6.5 Stufe 2: Drag-and-drop mit Eigenschaften-Panel, erst nach zwei laufenden Projekten.
 
 ## 7 Test und Auslieferung
@@ -118,7 +118,7 @@ erst, wenn sie auch nativ laufen; die Nur-Web-Elemente sind damit fertig.
 - ✅ R10.1 Schritt 1: Vorab-Prüfungen (R9).
 - ✅ R10.2 Schritt 2: Format-Schema, Protokoll, Theme-Datei, Katalog-Anwendung. Abgeschlossen 2026-12-19; Katalog besteht die Prüfung für Web, für nativ werden genau die vier Nur-Web-Elemente gemeldet.
 - 🔧 R10.3 Schritt 3: Web-Darstellung und Python-Bibliothek, dann Netwatcher umstellen (Web-Pilot). Darstellung und Bibliothek gebaut 2026-12-19; Sichtprüfung im Browser bestanden 2026-12-19 (nach Fix des Web-Awesome-Basispfads); offen: die Umstellung von Netwatcher (eigene Session im Netwatcher-Ordner).
-- 🔧 R10.4 Schritt 4: Designer Stufe 1. Gebaut 2026-12-19; offen: Sichtprüfung im Browser, native Vorschau (R6.3).
+- 🔧 R10.4 Schritt 4: Designer Stufe 1. Gebaut und im Browser geprüft 2026-12-19; offen: native Vorschau (R6.3).
 - ⬜ R10.5 Schritt 5: natives Anzeigeprogramm, dann ncmd umstellen (nativer Pilot, Python).
 - ⬜ R10.6 Schritt 6: PowerShell-Bibliothek, dann pwshui umstellen.
 - ⬜ R10.7 Schritt 7: Gap-Sammelskript, sobald das zweite Projekt läuft.
