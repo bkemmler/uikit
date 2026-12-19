@@ -9,7 +9,9 @@
   <link rel="stylesheet" href="vendor/webawesome/styles/themes/default.css">
   <link rel="stylesheet" href="vendor/tabulator/tabulator.min.css">
   <link rel="stylesheet" href="uikit.css">
-  <script type="module" src="vendor/webawesome/webawesome.loader.js"></script>
+  <!-- data-webawesome is required: without it the loader imports components by a bare
+       relative path ("vendor/..."), which a browser refuses, and no element gets built. -->
+  <script type="module" src="vendor/webawesome/webawesome.loader.js" data-webawesome="vendor/webawesome"></script>
   <script src="vendor/tabulator/tabulator.min.js"></script>
   <script src="vendor/chart/chart.umd.min.js"></script>
   <script type="module" src="uikit.js"></script>

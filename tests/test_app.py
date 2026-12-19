@@ -199,6 +199,10 @@ class AppTest(unittest.TestCase):
         self.assertEqual((index.status, index.getheader("Content-Type")), (200, "text/html"))
         self.assertEqual(self.http("/core.js").getheader("Content-Type"), "text/javascript")
         self.assertEqual(self.http("/vendor/tabulator/tabulator.min.js").status, 200)
+        # the Web Awesome loader finds its components only through this attribute
+        page = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('data-webawesome="vendor/webawesome"', page)
+        self.assertEqual(self.http("/vendor/webawesome/components/button/button.js").status, 200)
         for path in ("/../python/uikit/app.py", "/../catalog/state.json", "/%2e%2e/README.md", "/nope.js", "/vendor"):
             self.assertEqual(self.http(path).status, 404, path)
 
