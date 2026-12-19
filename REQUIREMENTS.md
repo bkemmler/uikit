@@ -95,6 +95,7 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 - ⬜ R7.3 Ein Git-Repository mit gemeinsamer Versionsnummer für alle Teile.
 - ⬜ R7.4 Projekte binden eine feste Framework-Version ein.
 - 🔧 R7.5 README (Englisch) je Teil: Zweck, Aufruf, Parameter, Voraussetzungen. Bisher eine gemeinsame `README.md` für Format, Prüfbefehl, Python-Bibliothek und Web-Darstellung.
+- ✅ R7.7 Rauchtest der Web-Darstellung: Katalog im unsichtbaren Firefox laden, jeder Konsolenfehler lässt den Test scheitern (`tests/test_browser.py`, ohne Firefox übersprungen). Gelaufen 2026-12-19; Gegenprobe mit dem Fehler aus Paket A schlägt wie erwartet fehl.
 - ⬜ R7.6 Später, bei Bedarf: automatische Klick-Tests, Barrierefreiheit, Druck/PDF.
 
 ## 8 Gap-Datei

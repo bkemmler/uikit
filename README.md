@@ -418,6 +418,8 @@ designer server and the start of the native program (with a stand-in script, so 
 needed). Where `pwsh` is installed it also runs the PowerShell self-test (third command) and
 drives the PowerShell catalog with the Python test client; without `pwsh` these are skipped.
 The second covers the template logic of the web renderer (`web/core.js`) and the
-problem locator of the designer (Node 20 or newer). The pages themselves (`web/uikit.js`,
-`designer/web/designer.js`) have no automated test. The native program has its own unit tests
+problem locator of the designer (Node 20 or newer). Where Firefox is installed, the first
+command also loads the catalog in a headless Firefox and fails on any error in the page's
+console (`tests/test_browser.py`); it does not click anything. `designer/web/designer.js` has no
+automated test. The native program has its own unit tests
 (`cargo test`, see above).
