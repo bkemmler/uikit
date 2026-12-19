@@ -59,6 +59,7 @@
   "stat.devices": "Geräte (anklickbar)",
   "stat.version": "Version",
   "tables.show_ms": "Spalte ms anzeigen",
+  "tabs.show_web": "Tab Web anzeigen",
   "about.title": "Über",
   "about.text": "Zeigt jedes Element des Frameworks einmal.",
   "about.version": "Version {version}",

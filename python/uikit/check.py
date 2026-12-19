@@ -196,7 +196,7 @@ def check_template(doc, base_dir, schema, target="web", state=None):
     texts = [v for k, v in walk(doc["root"]) if isinstance(v, str) and k != "pattern"]
     paths = set()
     for k, v in walk(doc["root"]):
-        if isinstance(v, dict) and k in ("visible", "enabled"):
+        if isinstance(v, dict) and k in ("visible", "enabled", "active"):
             paths.add(v["path"])
 
     keys = sorted({t[1:] for t in texts if t.startswith("@")})

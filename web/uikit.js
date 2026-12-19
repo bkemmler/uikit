@@ -254,7 +254,7 @@ const ELEMENTS = {
 
   tabs(el, scope) {
     const group = h('wa-tab-group');
-    el.children.forEach((tab, i) => {
+    const heads = el.children.map((tab, i) => {
       const head = h('wa-tab', '', { slot: 'nav', panel: `t${i}` });
       bindText(tab.title, (v) => { head.textContent = v; });
       const panel = h('wa-tab-panel', '', { name: `t${i}` });
@@ -262,8 +262,24 @@ const ELEMENTS = {
       kids(tab, body, scope);
       panel.append(body);
       group.append(head, panel);
+      return head;
     });
-    if (el.value) watch([core.bindingPath(el.value)], () => { group.active = `t${read(el.value) ?? 0}`; });
+    // A hidden tab cannot stay open: the first visible one is shown instead (Web Awesome then sends wa-tab-show).
+    const open = (i) => {
+      const head = heads[i] && !heads[i].hidden ? heads[i] : heads.find((t) => !t.hidden);
+      if (head) group.active = head.panel;
+    };
+    el.children.forEach((tab, i) => {
+      if (tab.visible === undefined && tab.enabled === undefined) return;
+      const head = heads[i];
+      watch([...core.condDeps(tab.visible), ...core.condDeps(tab.enabled)], () => {
+        const shown = core.cond(tab.visible, ctx.state);
+        head.hidden = !shown;
+        head.toggleAttribute('disabled', !shown || !core.cond(tab.enabled, ctx.state)); // keeps it out of arrow-key focus
+        if (!shown && (group.active || 't0') === head.panel) open(0);
+      });
+    });
+    if (el.value) watch([core.bindingPath(el.value)], () => open(read(el.value) ?? 0));
     group.addEventListener('wa-tab-show', (e) => {
       if (e.target !== group) return; // a nested tab group
       const index = Number(e.detail.name.slice(1));
@@ -422,6 +438,13 @@ const ELEMENTS = {
     if (el.on_click) {
       node.type = 'button';
       node.addEventListener('click', () => event(el, el.on_click));
+    }
+    if (el.active !== undefined) {
+      watch(core.condDeps(el.active), () => {
+        const on = core.cond(el.active, ctx.state);
+        node.classList.toggle('uk-stat-active', on);
+        if (el.on_click) node.setAttribute('aria-pressed', String(on));
+      });
     }
     return node;
   },

@@ -56,6 +56,8 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 - 🔧 R3.23 Kachel (`stat`) mit großem Text und Beschriftung, optional anklickbar. Aus G11. Web und nativ. Nativ 2026-12-19 durch den Nutzer gebaut, `cargo test` 11 bestanden, Katalog nativ gestartet (Exit-Code 0, das Slint-Markup der Kachel übersetzt also). Sichtprüfung nativ und im Browser noch nicht bestätigt.
 - 🔧 R3.24 Chart: Stufenlinie (`stepped`) und eigene Beschriftung der Y-Achse (`y_labels`). Aus G9. Nur Web. Im Browser noch nicht angesehen.
 - 🔧 R3.25 Eingabefeld mit Vorschlagsliste (`suggestions`), freie Eingabe bleibt erlaubt. Aus G10. Nur Web; nativ ohne Vorschläge. Filterregel getestet 2026-12-19, im Browser noch nicht angesehen.
+- 🔧 R3.26 Kachel (`stat`) als aktiv markieren (`active`, Bedingung wie `visible`; nur lesend, die Anwendung setzt sie). Aus G12. Web und nativ. Check-Test und Rust-Markup-Test geschrieben 2026-12-19; `cargo test` und Sichtprüfung (Katalog: Kachel "Geräte" anklicken) noch offen.
+- 🔧 R3.27 Einzelnen Tab per Bedingung aus-/einblenden oder sperren (`visible`, `enabled` am `tab`). Wird der aktive Tab ausgeblendet, springt die Ansicht auf den ersten sichtbaren. Aus G13. Nur Web; nativ werden beide ignoriert (Slints `Tab` kennt nur `title`). Check-Test 2026-12-19; im Browser noch nicht angesehen (Katalog: Häkchen "Tab Web anzeigen" in der Werkzeugleiste, auch während der Tab Web offen ist).
 
 ## 4 Darstellungen
 - ✅ R4.1 Web-Darstellung läuft im Browser (kein eigenes Webview-Fenster). Katalog vom Nutzer im Browser angesehen 2026-12-19.

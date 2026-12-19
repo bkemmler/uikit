@@ -37,6 +37,7 @@
           { "type": "button", "text": "@btn.reload", "on_click": "data.reload" },
           { "type": "button", "text": "@btn.notify", "on_click": "demo.notify" },
           { "type": "button", "text": "@menu.about", "on_click": "about.open" },
+          { "type": "checkbox", "label": "@tabs.show_web", "value": "{ui.show_web}" },
           { "type": "button", "text": "@btn.logout", "on_click": "uikit.logout", "visible": "{uikit.user}" }
         ]
       },
@@ -114,7 +115,7 @@
                         "type": "row",
                         "gap": "m",
                         "children": [
-                          { "type": "stat", "id": "stat_devices", "text": "{status.count}", "label": "@stat.devices", "on_click": "stat.devices" },
+                          { "type": "stat", "id": "stat_devices", "text": "{status.count}", "label": "@stat.devices", "on_click": "stat.devices", "active": "{ui.stat_active}" },
                           { "type": "stat", "text": "{version}", "label": "@stat.version" },
                           { "type": "checkbox", "label": "@tables.show_ms", "value": "{ui.show_ms}" }
                         ]
@@ -166,6 +167,7 @@
           {
             "type": "tab",
             "title": "@tab.web",
+            "visible": "{ui.show_web}",
             "children": [
               { "type": "text", "text": "@web.hint", "style": "muted" },
               {

@@ -59,6 +59,7 @@
   "stat.devices": "Devices (click me)",
   "stat.version": "Version",
   "tables.show_ms": "Show the ms column",
+  "tabs.show_web": "Show the Web tab",
   "about.title": "About",
   "about.text": "Shows every element of the framework once.",
   "about.version": "Version {version}",

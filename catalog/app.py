@@ -102,6 +102,10 @@ def main():
                          reverse=data.get("dir") == "desc")
         app.set("devices", devices)
 
+    @app.on("stat.devices")
+    def stat_devices(data):  # a click marks the tile, a second click clears it
+        app.set("ui.stat_active", not app.get("ui.stat_active"))
+
     @app.on("form.save")
     def save(data):  # only arrives if the renderer found all inputs valid
         app.notify("@msg.saved", "success")

@@ -78,6 +78,7 @@ button.uk-stat { cursor: pointer; }
 button.uk-stat:hover:not(:disabled) { border-color: var(--uk-primary); }
 button.uk-stat:focus-visible { outline: 2px solid var(--uk-focus); outline-offset: 2px; }
 button.uk-stat:disabled { opacity: 0.5; cursor: default; }
+.uk-stat.uk-stat-active { border-color: var(--uk-primary); box-shadow: inset 0 0 0 1px var(--uk-primary); }
 
 /* --- tabs: let the active panel fill the height ----------------------- */
 wa-tab-group { display: flex; flex-direction: column; }

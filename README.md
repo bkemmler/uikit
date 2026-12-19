@@ -75,7 +75,9 @@ Additions from project gap files (NetWatcher, 2026-12-19):
 
 | Property | Where | Meaning | Native |
 |---|---|---|---|
-| `stat` element | anywhere | Tile with a large `text` and a `label`. With `on_click` the tile is a button (click, Tab, Enter/Space). Marking the "active" tile is not built in. | yes |
+| `stat` element | anywhere | Tile with a large `text` and a `label`. With `on_click` the tile is a button (click, Tab, Enter/Space). | yes |
+| `active` | stat | Condition like `visible`; marks the tile (primary-coloured border, `aria-pressed` on clickable tiles), e.g. the statistic filter in use. Only the application sets it. | yes |
+| `visible`, `enabled` | tab | Conditions on a single tab. If the open tab is hidden, the first visible tab opens (the `tabs` value and `on_change` follow). | ignored, tab always shown |
 | `badges` | table column | `{ "online": "success", "offline": "danger" }`: cell value to colour (`neutral`, `primary`, `success`, `warning`, `danger`). A list cell gives one badge per entry; values without an entry are neutral. | plain text |
 | `visible` | table column | Condition like on elements. A column chooser is built in the template: one checkbox per column, bound to the state path of the condition. | ignored, column always shown |
 | `suggestions` | input | `{path}` to a list of strings offered while typing (contains, at most 8); free text stays allowed. Arrow keys, Enter, Escape. | ignored |
@@ -375,7 +377,7 @@ Known limits of version 0.1:
   standard table view has text cells and a fixed column list).
 - Inputs: `suggestions` is ignored (free text still works).
 - `enabled` is ignored on containers and on menus with a submenu; `visible` is ignored on
-  tabs and dialogs. Dialogs do not close with Escape. One message (toast) at a time.
+  tabs and dialogs; a single `tab` ignores `visible` and `enabled` (Slint's `Tab` has only a title). Dialogs do not close with Escape. One message (toast) at a time.
 - A new `init` (language or mode switch) closes and re-opens the window.
 - The menu always gets a `?` entry with "About Slint"; the royalty-free Slint licence
   requires this attribution.

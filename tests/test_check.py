@@ -88,6 +88,14 @@ class BrokenTemplates(unittest.TestCase):
         self.assertProblem(d, "badges.online: must be one of")
         self.assertProblem(d, "suggestions: 'vendors' does not match")
 
+    def test_stat_active_and_tab_conditions(self):
+        d = broken()
+        by_id = {el.get("id"): el for el, _, _ in uc.elements(d["root"])}
+        by_id["stat_devices"]["active"] = {"path": "filter.nope", "eq": "online"}
+        by_id["main_tabs"]["children"][1]["enabled"] = "{ui.no_tab_switch}"
+        self.assertProblem(d, "filter.nope", state=STATE)
+        self.assertProblem(d, "ui.no_tab_switch", state=STATE)
+
     def test_bad_binding_syntax(self):
         d = broken()
         d["root"]["children"].append({"type": "input", "value": "form.name"})

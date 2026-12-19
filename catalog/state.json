@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "ui": { "tab": 0, "device": 2, "log_row": null, "node": "docs", "about_open": false, "show_ms": true },
+  "ui": { "tab": 0, "device": 2, "log_row": null, "node": "docs", "about_open": false, "show_ms": true, "show_web": true, "stat_active": false },
   "form": {
     "name": "nas01",
     "port": 443,

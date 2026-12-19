@@ -4,7 +4,8 @@
 //! every text, condition and value is a property of the window that main.rs fills (`Bind`).
 //! Only numbers, colours and fixed words are written into the markup itself.
 //! Property names: t = text, p = placeholder, c = visible, d = enabled, v = value, e = error,
-//! m = option labels, r = rows, s = selected row, h = column title, o = dialog open; each
+//! m = option labels, r = rows, s = selected row, h = column title, o = dialog open,
+//! a = active (stat tile); each
 //! followed by the number of the element (position in `Plan::nodes`).
 use crate::rules::binding;
 use serde_json::Value as J;
@@ -426,8 +427,16 @@ impl Gen {
                 } else {
                     ("root.col-border".to_string(), String::new())
                 };
+                // an active tile gets a thicker border in the primary colour
+                let (border, width) = match e.get("active") {
+                    Some(c) => {
+                        let a = self.prop("bool", format!("a{n}"), Some(Src::Cond(c.clone())));
+                        (format!("{a} ? root.col-primary : ({border})"), format!("{a} ? 2px : 1px"))
+                    }
+                    None => (border, "1px".to_string()),
+                };
                 format!(
-                    "Rectangle {{ {x} background: root.col-surface; border-width: 1px; border-color: {border}; border-radius: {radius}px; \
+                    "Rectangle {{ {x} background: root.col-surface; border-width: {width}; border-color: {border}; border-radius: {radius}px; \
                      VerticalLayout {{ padding: {m}px; spacing: {s}px; \
                      Text {{ text: {v}; color: root.col-text; font-size: {big}px; font-weight: 600; }} \
                      Text {{ text: {t}; color: root.col-muted; }} }} {click} }}"
@@ -654,5 +663,8 @@ mod tests {
         let button = tile(json!({"on_click": "filter", "enabled": "{ok}"}));
         assert!(button.markup.contains("root.ev(1, \"click\", \"\")"));
         assert!(button.markup.contains("fs1 := FocusScope { enabled: root.d1;"));
+        let active = tile(json!({"active": "{filter.online}"}));
+        assert!(active.markup.contains("border-width: root.a1 ? 2px : 1px;"), "{}", active.markup);
+        assert!(active.binds.iter().any(|b| b.prop == "a1"));
     }
 }
