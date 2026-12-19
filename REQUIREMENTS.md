@@ -52,7 +52,7 @@ Status: ⬜ offen, 🔧 implementiert, ✅ getestet. Stand: 2026-12-19 (Ergebnis
 - ⬜ R4.1 Web-Darstellung läuft im Browser (kein eigenes Webview-Fenster).
 - ⬜ R4.2 Web-Bausteine: Web Awesome (kostenloser Kern) plus freie Tabellen-Bibliothek, keine Bezahlversion.
 - ⬜ R4.3 Web-Darstellung läuft ohne CDN, alle Dateien lokal ausgeliefert.
-- ⬜ R4.4 Natives Anzeigeprogramm als eigenständiger Prozess; Technik Slint, vorbehaltlich R9.1.
+- ⬜ R4.4 Natives Anzeigeprogramm als eigenständiger Prozess; Technik Slint (durch R9.1 bestätigt).
 - ⬜ R4.5 Natives Programm verweigert den Start bei "nur Web"-Elementen und listet sie auf.
 - ⬜ R4.6 Natives Programm zuerst nur für Linux; Windows/macOS per automatischem Build bei Bedarf.
 - ⬜ R4.7 Web oder nativ wird je Projekt bei der Entwicklung fest verdrahtet (kein Anwender-Schalter).
@@ -88,8 +88,12 @@ Status: ⬜ offen, 🔧 implementiert, ✅ getestet. Stand: 2026-12-19 (Ergebnis
 - ⬜ R8.4 Sammelskript im Framework liest die Gap-Dateien aus einer Liste von Projektpfaden.
 
 ## 9 Vorab-Prüfungen (vor dem Bau)
-- 🔧 R9.1 Messung Web gegen Slint: Liste mit 100.000 Einträgen, Startzeit, Speicher, Scrollen, Tastatur-Reaktion.
-  Messprogramm in `bench/` gebaut; Messlauf steht aus (braucht Bildschirm, läuft nicht in der Sandbox).
+- ✅ R9.1 Messung Web gegen Slint: Liste mit 100.000 Einträgen, Startzeit, Speicher, Scrollen, Tastatur-Reaktion.
+  Gemessen 2026-12-19, je 3 Läufe (`bench/results.json`). Slint besteht, R9.5 entfällt.
+  Start: Web 0,90 bis 1,00 s, Slint 0,26 bis 0,27 s (inkl. Python-Start).
+  Speicher: Web 432 bis 437 MB, Slint 96 MB.
+  Scrollen/Auswahl: Web konstant 60 Bilder/s, Auswahl bis gezeichnet max. 21 ms; Slint längste
+  Stockung 17 ms. Tastaturgefühl von Hand (`--manual`) noch nicht bestätigt.
 - ✅ R9.2 Slint-Lizenz (Royalty-free, Pflichthinweis) auf der Herstellerseite prüfen.
   Befund 2026-12-19: Royalty-free 2.0 deckt proprietäre Desktop-Programme und `slint-interpreter` ab.
   Pflicht: `AboutSlint`-Widget im About-Dialog (oder Badge auf öffentlicher Webseite). Kein Embedded.
@@ -104,7 +108,7 @@ Status: ⬜ offen, 🔧 implementiert, ✅ getestet. Stand: 2026-12-19 (Ergebnis
   Theming über eigenes Stylesheet auf die Web-Awesome-Variablen.
 - ✅ R9.6 Entscheiden: Slint hat kein Baum- und kein Splitter-Element (R3.4, R3.11).
   Entschieden 2026-12-19: Splitter nativ selbst bauen, Baum zunächst "nur Web".
-- ⬜ R9.5 Fällt Slint durch: Qt und egui mit eigener Messung vorlegen; Schritte 2 bis 4 laufen weiter.
+- ✅ R9.5 Fällt Slint durch: Qt und egui mit eigener Messung vorlegen. Entfällt, Slint hat bestanden.
 
 ## 10 Reihenfolge und Piloten
 - ⬜ R10.1 Schritt 1: Vorab-Prüfungen (R9).
