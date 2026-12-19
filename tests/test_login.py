@@ -87,6 +87,8 @@ class LoginTest(unittest.TestCase):
         page = self.request("GET", "/login")
         self.assertEqual(page.status, 200)
         self.assertIn("frame-ancestors 'none'", page.getheader("Content-Security-Policy"))
+        # "no-referrer" makes browsers post the form with "Origin: null", which same_origin refuses
+        self.assertEqual(page.getheader("Referrer-Policy"), "same-origin")
         self.assertIn("<h1>uikit catalog</h1>", page.body)
         self.assertIn('autocomplete="current-password"', page.body)
         html = auth.login_page("<script>", self.app.theme, "dark", "de", "locked").decode()
