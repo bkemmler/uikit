@@ -55,6 +55,30 @@ body {
 .uk-error { color: var(--uk-danger); font-size: 0.9rem; margin-top: var(--uk-s); }
 .uk-invalid { --wa-form-control-border-color: var(--uk-danger); }
 
+.uk-field { position: relative; }
+.uk-suggest {
+  position: absolute; left: 0; right: 0; top: 100%; z-index: 10;
+  max-height: 14rem; overflow: auto;
+  background: var(--uk-surface); border: 1px solid var(--uk-border); border-radius: var(--uk-radius);
+}
+.uk-suggest-item { padding: var(--uk-s) var(--uk-m); cursor: default; }
+.uk-suggest-item:hover, .uk-suggest-item[aria-selected="true"] { background: var(--uk-selection); color: var(--uk-on-selection); }
+
+/* --- stat tile -------------------------------------------------------- */
+.uk-stat {
+  display: flex; flex-direction: column; gap: var(--uk-s); align-items: flex-start;
+  min-width: 8rem; padding: var(--uk-m); box-sizing: border-box;
+  background: var(--uk-surface); color: var(--uk-text);
+  border: 1px solid var(--uk-border); border-radius: var(--uk-radius);
+  font: inherit; text-align: start;
+}
+.uk-stat-value { font-size: 1.6rem; font-weight: 600; }
+.uk-stat-label { color: var(--uk-muted); font-size: 0.9rem; }
+button.uk-stat { cursor: pointer; }
+button.uk-stat:hover:not(:disabled) { border-color: var(--uk-primary); }
+button.uk-stat:focus-visible { outline: 2px solid var(--uk-focus); outline-offset: 2px; }
+button.uk-stat:disabled { opacity: 0.5; cursor: default; }
+
 /* --- tabs: let the active panel fill the height ----------------------- */
 wa-tab-group { display: flex; flex-direction: column; }
 wa-tab-group::part(base) { flex: 1 1 0; min-height: 0; }
@@ -91,6 +115,17 @@ wa-split-panel { min-height: 200px; --min: 10%; --max: 90%; }
 .uk-table .tabulator-row:hover { background: var(--uk-surface-alt); }
 .uk-table .tabulator-row.uk-selected,
 .uk-table .tabulator-row.uk-selected:hover { background: var(--uk-selection); color: var(--uk-on-selection); }
+.uk-badges { display: inline-flex; gap: var(--uk-s); }
+.uk-badge {
+  --c: var(--uk-muted);
+  padding: 0 var(--uk-s); border: 1px solid var(--c); border-radius: var(--uk-radius);
+  background: color-mix(in srgb, var(--c) 18%, transparent); /* text keeps the row colour, so the contrast holds in light and dark */
+  font-size: 0.85rem; line-height: 1.5;
+}
+.uk-badge-primary { --c: var(--uk-primary); }
+.uk-badge-success { --c: var(--uk-success); }
+.uk-badge-warning { --c: var(--uk-warning); }
+.uk-badge-danger { --c: var(--uk-danger); }
 
 /* --- web only --------------------------------------------------------- */
 .uk-chart { position: relative; height: 260px; }

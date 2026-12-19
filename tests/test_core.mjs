@@ -78,6 +78,27 @@ test('valid: required, number range, length, pattern', () => {
   assert.equal(core.valid({ pattern: '(' }, 'x'), false); // broken pattern never lets a value pass
 });
 
+test('suggest: contains what was typed, no exact match, at most 8, no list no hits', () => {
+  const vendors = ['Cisco', 'Dell', 'HP', 'MikroTik'];
+  assert.deepEqual(core.suggest(vendors, 'c'), ['Cisco']);
+  assert.deepEqual(core.suggest(vendors, 'TIK'), ['MikroTik']);
+  assert.deepEqual(core.suggest(vendors, 'dell'), []); // nothing left to offer
+  assert.deepEqual(core.suggest(vendors, ''), vendors);
+  assert.equal(core.suggest(Array.from({ length: 20 }, (_, i) => `v${i}`), 'v').length, 8);
+  assert.deepEqual(core.suggest(undefined, 'x'), []);
+  assert.deepEqual(core.suggest([1, 12], '1'), ['12']); // numbers in the list are offered as text
+});
+
+test('badges: one per list entry, unknown values neutral, empty cell none', () => {
+  const map = { online: 'success', offline: 'danger' };
+  assert.deepEqual(core.badges('online', map), [{ text: 'online', color: 'success' }]);
+  assert.deepEqual(core.badges(['offline', 'lab'], map), [{ text: 'offline', color: 'danger' }, { text: 'lab', color: 'neutral' }]);
+  assert.deepEqual(core.badges(null, map), []);
+  assert.deepEqual(core.badges('', map), []);
+  assert.deepEqual(core.badges(0, { 0: 'warning' }), [{ text: '0', color: 'warning' }]);
+  assert.deepEqual(core.badges('constructor', map), [{ text: 'constructor', color: 'neutral' }]); // no inherited keys
+});
+
 test('markdown: blocks, inline marks, and only http(s) links', () => {
   const blocks = core.markdown('# Title\n\nSome **bold** and *it* and `code`.\nsame paragraph\n\n- one\n- [two](https://example.org)\n');
   assert.deepEqual(blocks.map((b) => b.kind), ['h1', 'p', 'ul']);

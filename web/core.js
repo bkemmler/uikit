@@ -102,6 +102,20 @@ export function valid(el, value) {
   return true;
 }
 
+// Entries of an input's suggestion list that contain what was typed (at most 8, the typed text itself left out).
+export function suggest(list, typed) {
+  const t = String(typed ?? '').toLowerCase();
+  if (!Array.isArray(list)) return [];
+  return list.map(String).filter((s) => s.toLowerCase().includes(t) && s.toLowerCase() !== t).slice(0, 8);
+}
+
+// Badges of a table cell: [{text, color}]. A list cell gives one badge per entry, an empty cell none.
+export function badges(value, map) {
+  const items = Array.isArray(value) ? value : [value];
+  return items.filter((v) => v !== undefined && v !== null && v !== '')
+    .map((v) => ({ text: String(v), color: Object.hasOwn(map, String(v)) ? map[String(v)] : 'neutral' }));
+}
+
 // Markdown subset -> list of blocks, for richtext. Inline parts are [{t, b, i, code, href}].
 // shortcut: headings, paragraphs, lists, bold, italic, code, links only; use a Markdown
 // library plus a sanitizer if a project needs tables or images.

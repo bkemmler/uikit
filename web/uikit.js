@@ -125,6 +125,7 @@ function applyTheme(theme, mode) {
     '--uk-bg': c.background, '--uk-surface': c.surface, '--uk-surface-alt': c.surface_alt,
     '--uk-text': c.text, '--uk-muted': c.text_muted, '--uk-border': c.border,
     '--uk-primary': c.primary, '--uk-danger': c.danger, '--uk-focus': c.focus,
+    '--uk-success': c.success, '--uk-warning': c.warning,
     '--uk-selection': c.selection, '--uk-on-selection': c.on_selection,
     '--uk-font': theme.font.family, '--uk-mono': theme.font.mono, '--uk-radius': px(theme.radius),
     '--uk-s': px(theme.spacing.s), '--uk-m': px(theme.spacing.m), '--uk-l': px(theme.spacing.l),
@@ -310,6 +311,44 @@ const ELEMENTS = {
       check();
       event(el, el.on_change, { value: v });
     };
+    if (el.suggestions && !multi) {
+      // The component keeps its field in a shadow root, where a <datalist> cannot reach it: own list.
+      // shortcut: the list opens inside the field's box, so a scrolling parent can clip it;
+      // move it to a popup layer if a project shows suggestions at the bottom edge of a dialog.
+      const list = h('div', 'uk-suggest', { hidden: true });
+      list.setAttribute('role', 'listbox');
+      wrap.append(list);
+      let hits = [];
+      let active = -1;
+      const mark = () => [...list.children].forEach((o, i) => o.setAttribute('aria-selected', String(i === active)));
+      const pick = (s) => { ctl.value = s; list.hidden = true; active = -1; };
+      const show = () => {
+        hits = core.suggest(read(el.suggestions), ctl.value);
+        active = -1;
+        list.replaceChildren(...hits.map((s) => {
+          const option = h('div', 'uk-suggest-item', { textContent: s });
+          option.setAttribute('role', 'option');
+          // mousedown, not click: the field must not lose the focus first
+          option.addEventListener('mousedown', (e) => { e.preventDefault(); pick(s); commit(); });
+          return option;
+        }));
+        list.hidden = !hits.length;
+      };
+      ctl.addEventListener('input', show);
+      ctl.addEventListener('focusin', show);
+      ctl.addEventListener('focusout', () => { list.hidden = true; });
+      // Registered before the Enter handler below, so a marked suggestion is taken over first.
+      ctl.addEventListener('keydown', (e) => {
+        if (list.hidden) return;
+        const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+        if (step) {
+          e.preventDefault();
+          active = Math.max(0, Math.min(hits.length - 1, active + step));
+          mark();
+        } else if (e.key === 'Escape') list.hidden = true;
+        else if (e.key === 'Enter' && active >= 0) pick(hits[active]);
+      });
+    }
     ctl.addEventListener('change', commit);
     if (!multi) {
       ctl.addEventListener('keydown', (e) => {
@@ -361,6 +400,21 @@ const ELEMENTS = {
     return btn;
   },
 
+  stat(el) {
+    // With an event the tile is a real button: focus, Enter/Space and "disabled" come for free.
+    const node = h(el.on_click ? 'button' : 'div', 'uk-stat');
+    const value = h('div', 'uk-stat-value');
+    const label = h('div', 'uk-stat-label');
+    node.append(value, label);
+    bindText(el.text, (v) => { value.textContent = v; });
+    bindText(el.label, (v) => { label.textContent = v; });
+    if (el.on_click) {
+      node.type = 'button';
+      node.addEventListener('click', () => event(el, el.on_click));
+    }
+    return node;
+  },
+
   table(el) {
     const node = h('div', 'uk-table', { tabIndex: 0 });
     const key = el.row_key ?? 'id';
@@ -384,6 +438,14 @@ const ELEMENTS = {
     };
     if (el.selected) watch([core.bindingPath(el.selected)], () => { selected = read(el.selected) ?? null; paint(); });
     if (el.rows) watch([core.bindingPath(el.rows)], () => ready && tab.replaceData(rows()));
+    const conditional = el.columns.filter((c) => c.visible !== undefined);
+    const showColumns = () => ready && conditional.forEach((c) => (core.cond(c.visible, ctx.state) ? tab.showColumn(c.key) : tab.hideColumn(c.key)));
+    if (conditional.length) watch(conditional.flatMap((c) => core.condDeps(c.visible)), showColumns);
+    const badgeCell = (map) => (cell) => {
+      const box = h('span', 'uk-badges');
+      box.append(...core.badges(cell.getValue(), map).map((b) => h('span', `uk-badge uk-badge-${b.color}`, { textContent: b.text })));
+      return box; // a node, so a cell value is never parsed as HTML
+    };
 
     // shortcut: a paged table loads its pages one after the other while scrolling (no jump to
     // row 80,000 without loading what is before it); replace by a windowed model if a project needs it.
@@ -423,6 +485,7 @@ const ELEMENTS = {
           headerHozAlign: align[c.align],
           headerSort: !!c.sortable,
           sorter: () => 0, // the application sorts; this only keeps the arrow in the header
+          ...(c.badges ? { formatter: badgeCell(c.badges) } : {}),
         })),
         rowFormatter: (row) => {
           const on = selected !== null && keyOf(row) === selected;
@@ -435,6 +498,7 @@ const ELEMENTS = {
       });
       tab.on('tableBuilt', () => {
         ready = true;
+        showColumns();
         if (el.rows) tab.replaceData(rows());
       });
       tab.on('rowClick', (_e, row) => select(keyOf(row)));
@@ -576,10 +640,17 @@ const ELEMENTS = {
           data: list.map((r) => r[series.key]),
           borderColor: pie ? c.surface : palette[i % palette.length],
           backgroundColor: pie ? list.map((_, j) => palette[j % palette.length]) : palette[i % palette.length],
+          stepped: !!el.stepped,
         })),
       };
     };
     const axis = { ticks: { color: c.text_muted }, grid: { color: c.border } };
+    // y_labels: the axis shows exactly the named values, with their text instead of the number.
+    const yAxis = !el.y_labels ? axis : {
+      ...axis,
+      afterBuildTicks: (scale) => { scale.ticks = Object.keys(el.y_labels).map((v) => ({ value: Number(v) })); },
+      ticks: { ...axis.ticks, callback: (v) => T(el.y_labels[v] ?? '') },
+    };
     let chart;
     ctx.after.push(() => {
       chart = new Chart(canvas, {
@@ -589,7 +660,7 @@ const ELEMENTS = {
           responsive: true,
           maintainAspectRatio: false,
           animation: false,
-          scales: pie ? {} : { x: axis, y: axis },
+          scales: pie ? {} : { x: axis, y: yAxis },
           plugins: { legend: { labels: { color: c.text } } },
         },
       });

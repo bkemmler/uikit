@@ -68,6 +68,7 @@
                     { "value": "printer", "label": "@kind.printer" }
                   ] },
                   { "type": "select", "id": "site", "label": "@form.site", "value": "{form.site}", "options": "{sites}" },
+                  { "type": "input", "id": "vendor", "label": "@form.vendor", "value": "{form.vendor}", "placeholder": "@form.vendor_hint", "suggestions": "{vendors}" },
                   { "type": "input", "id": "notes", "label": "@form.notes", "value": "{form.notes}", "kind": "multiline", "enabled": "{form.active}" }
                 ]
               },
@@ -108,6 +109,15 @@
                     "type": "column",
                     "gap": "s",
                     "children": [
+                      {
+                        "type": "row",
+                        "gap": "m",
+                        "children": [
+                          { "type": "stat", "id": "stat_devices", "text": "{status.count}", "label": "@stat.devices", "on_click": "stat.devices" },
+                          { "type": "stat", "text": "{version}", "label": "@stat.version" },
+                          { "type": "checkbox", "label": "@tables.show_ms", "value": "{ui.show_ms}" }
+                        ]
+                      },
                       { "type": "text", "text": "@tables.small", "style": "subheading" },
                       {
                         "type": "table",
@@ -121,8 +131,8 @@
                         "columns": [
                           { "key": "name", "title": "@col.name", "sortable": true },
                           { "key": "ip", "title": "@col.ip", "width": 140, "sortable": true },
-                          { "key": "state", "title": "@col.state", "width": 100, "align": "center" },
-                          { "key": "ms", "title": "@col.ms", "width": 80, "align": "end", "sortable": true }
+                          { "key": "state", "title": "@col.state", "width": 100, "align": "center", "badges": { "online": "success", "offline": "danger" } },
+                          { "key": "ms", "title": "@col.ms", "width": 80, "align": "end", "sortable": true, "visible": "{ui.show_ms}" }
                         ]
                       }
                     ]
@@ -169,6 +179,7 @@
                     "gap": "m",
                     "children": [
                       { "type": "chart", "id": "latency", "kind": "line", "data": "{latency}", "x": "hour", "y": [ { "key": "avg", "label": "@chart.avg" }, { "key": "max", "label": "@chart.max" } ] },
+                      { "type": "chart", "id": "uptime", "kind": "line", "stepped": true, "data": "{uptime}", "x": "hour", "y": [ { "key": "up", "label": "@chart.state" } ], "y_labels": { "0": "@chart.down", "1": "@chart.up" } },
                       { "type": "richtext", "text": "@web.markdown" },
                       { "type": "embed", "src": "{embed_url}", "height": 200 }
                     ]

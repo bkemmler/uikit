@@ -184,6 +184,11 @@ def check_template(doc, base_dir, schema, target="web", state=None):
                 errs.append(f"{path}: a paged table needs an id")
             if not el.get("paged") and "rows" not in el:
                 errs.append(f"{path}: a table needs rows or paged: true")
+        for value in el.get("y_labels", {}) if kind == "chart" else ():
+            try:
+                float(value)
+            except ValueError:
+                errs.append(f"{path}: y_labels key '{value}' is not a number")
         if target == "native" and kind in web_only:
             errs.append(f"{path}: {kind} is web only" + (f" (id '{el['id']}')" if "id" in el else ""))
 

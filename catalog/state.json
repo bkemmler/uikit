@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "ui": { "tab": 0, "device": 2, "log_row": null, "node": "docs", "about_open": false },
+  "ui": { "tab": 0, "device": 2, "log_row": null, "node": "docs", "about_open": false, "show_ms": true },
   "form": {
     "name": "nas01",
     "port": 443,
@@ -9,6 +9,7 @@
     "date": "2026-12-19",
     "kind": "server",
     "site": "hq",
+    "vendor": "",
     "notes": "",
     "active": true,
     "expert": false
@@ -35,6 +36,13 @@
     { "hour": "09:00", "avg": 4, "max": 15 },
     { "hour": "10:00", "avg": 3, "max": 7 },
     { "hour": "11:00", "avg": 6, "max": 31 }
+  ],
+  "vendors": ["Cisco", "Dell", "HP", "Lenovo", "MikroTik", "Synology", "Ubiquiti"],
+  "uptime": [
+    { "hour": "08:00", "up": 1 },
+    { "hour": "09:00", "up": 1 },
+    { "hour": "10:00", "up": 0 },
+    { "hour": "11:00", "up": 1 }
   ],
   "embed_url": "about:blank",
   "status": { "count": 4, "message": "ready" }

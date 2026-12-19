@@ -412,7 +412,7 @@ impl Rt {
                     self.event(&el["on_submit"], &node.source, None);
                 }
             }
-            ("button", "click") => {
+            ("button" | "stat", "click") => {
                 if el["validate"] != true || self.validate(&nodes, node.scope) {
                     self.event(&el["on_click"], &node.source, None);
                 }

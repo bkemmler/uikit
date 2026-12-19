@@ -38,7 +38,7 @@ class Catalog(unittest.TestCase):
 
     def test_native_lists_exactly_the_web_only_elements(self):
         errs = check(DOC, target="native")
-        self.assertEqual(sorted(e.split(": ")[1].split()[0] for e in errs), ["chart", "embed", "richtext", "tree"])
+        self.assertEqual(sorted(e.split(": ")[1].split()[0] for e in errs), ["chart", "chart", "embed", "richtext", "tree"])
 
     def test_shows_every_element(self):
         used = {el["type"] for el, _, _ in uc.elements(DOC["root"])}
@@ -74,6 +74,19 @@ class BrokenTemplates(unittest.TestCase):
         d = broken()
         d["root"]["children"].append({"type": "button", "text": "x"})
         self.assertProblem(d, "missing property 'on_click'")
+
+    def test_table_and_chart_additions(self):
+        d = broken()
+        by_id = {el.get("id"): el for el, _, _ in uc.elements(d["root"])}
+        by_id["devices"]["columns"][3]["visible"] = "{ui.no_such_switch}"
+        by_id["uptime"]["y_labels"]["high"] = "x"
+        self.assertProblem(d, "ui.no_such_switch", state=STATE)
+        self.assertProblem(d, "y_labels key 'high' is not a number")
+        # schema problems end the check, so they get their own run
+        by_id["devices"]["columns"][2]["badges"]["online"] = "pink"
+        by_id["vendor"]["suggestions"] = "vendors"
+        self.assertProblem(d, "badges.online: must be one of")
+        self.assertProblem(d, "suggestions: 'vendors' does not match")
 
     def test_bad_binding_syntax(self):
         d = broken()

@@ -55,6 +55,7 @@
         { "$ref": "#/$defs/el_checkbox" },
         { "$ref": "#/$defs/el_switch" },
         { "$ref": "#/$defs/el_button" },
+        { "$ref": "#/$defs/el_stat" },
         { "$ref": "#/$defs/el_table" },
         { "$ref": "#/$defs/el_tree" },
         { "$ref": "#/$defs/el_menu" },
@@ -200,6 +201,7 @@
         "max_length": { "type": "integer", "minimum": 0 },
         "pattern": { "type": "string" },
         "message": { "$ref": "#/$defs/text" },
+        "suggestions": { "$ref": "#/$defs/binding", "description": "List of strings offered while typing; free text stays allowed. Web renderer only, the native program ignores it." },
         "on_change": { "$ref": "#/$defs/event" },
         "on_submit": { "$ref": "#/$defs/event" }
       }
@@ -283,9 +285,25 @@
         "on_click": { "$ref": "#/$defs/event" }
       }
     },
+    "el_stat": {
+      "type": "object",
+      "description": "Tile with a large text (usually a number) and a label below it. With on_click the whole tile is a button. Display only: the property is called text, not value, because a bound value is writable by the renderer.",
+      "required": ["type", "text", "label"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "stat" },
+        "id": { "$ref": "#/$defs/id" },
+        "visible": { "$ref": "#/$defs/condition" },
+        "enabled": { "$ref": "#/$defs/condition" },
+        "grow": { "$ref": "#/$defs/grow" },
+        "text": { "$ref": "#/$defs/text" },
+        "label": { "$ref": "#/$defs/text" },
+        "on_click": { "$ref": "#/$defs/event" }
+      }
+    },
     "el_table": {
       "type": "object",
-      "description": "Text cells, single row selection. With paged: true the renderer fetches rows on demand (protocol: rows_request/rows) and the element needs an id; rows is then not used.",
+      "description": "Text cells (web: optionally coloured badges), single row selection. With paged: true the renderer fetches rows on demand (protocol: rows_request/rows) and the element needs an id; rows is then not used.",
       "required": ["type", "columns"],
       "additionalProperties": false,
       "properties": {
@@ -310,7 +328,13 @@
               "title": { "$ref": "#/$defs/text" },
               "width": { "type": "integer", "minimum": 20 },
               "align": { "enum": ["start", "center", "end"] },
-              "sortable": { "type": "boolean" }
+              "sortable": { "type": "boolean" },
+              "visible": { "$ref": "#/$defs/condition", "description": "Shows or hides the column. Web renderer only, the native program always shows it." },
+              "badges": {
+                "type": "object",
+                "description": "Cell value -> colour. The cell is shown as a badge; a list cell gives one badge per entry, values without an entry are neutral. Web renderer only, the native program shows plain text.",
+                "additionalProperties": { "enum": ["neutral", "primary", "success", "warning", "danger"] }
+              }
             }
           }
         },
@@ -428,6 +452,12 @@
             "additionalProperties": false,
             "properties": { "key": { "type": "string" }, "label": { "$ref": "#/$defs/text" } }
           }
+        },
+        "stepped": { "type": "boolean", "description": "Line chart: draw steps instead of slopes (for states that jump)." },
+        "y_labels": {
+          "type": "object",
+          "description": "Y value -> text. The Y axis then shows exactly these values with their text, e.g. { \"0\": \"down\", \"1\": \"up\" }.",
+          "additionalProperties": { "$ref": "#/$defs/text" }
         }
       }
     },

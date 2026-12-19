@@ -70,6 +70,20 @@ turns on debug logging.
 Elements: run `python3 tools/uikit_check.py --list-elements`. Elements listed as `web only`
 (tree, chart, richtext, embed) are refused by the native renderer.
 
+Additions from project gap files (NetWatcher, 2026-12-19):
+
+| Property | Where | Meaning | Native |
+|---|---|---|---|
+| `stat` element | anywhere | Tile with a large `text` and a `label`. With `on_click` the tile is a button (click, Tab, Enter/Space). Marking the "active" tile is not built in. | yes |
+| `badges` | table column | `{ "online": "success", "offline": "danger" }`: cell value to colour (`neutral`, `primary`, `success`, `warning`, `danger`). A list cell gives one badge per entry; values without an entry are neutral. | plain text |
+| `visible` | table column | Condition like on elements. A column chooser is built in the template: one checkbox per column, bound to the state path of the condition. | ignored, column always shown |
+| `suggestions` | input | `{path}` to a list of strings offered while typing (contains, at most 8); free text stays allowed. Arrow keys, Enter, Escape. | ignored |
+| `stepped` | chart | Line chart drawn as steps. | (web only) |
+| `y_labels` | chart | `{ "0": "@chart.down", "1": "@chart.up" }`: the Y axis shows exactly these values with their text. Keys must be numbers. | (web only) |
+
+`stat` shows text only. Its property is called `text`, not `value`, on purpose: a bound `value`
+(like `selected` and `open`) is writable by the renderer.
+
 ## Check command
 
 Prerequisite: Python 3.9 or newer, no packages.
@@ -318,7 +332,11 @@ Known limits of version 0.1:
 - Inputs: `date` is a plain text field; `pattern` uses Rust regex syntax, not JavaScript's.
 - Tables: no keyboard activation (Enter, arrow keys); in paged tables the selection goes only
   from user to state; visited pages stay in memory; non-paged tables are rebuilt on every
-  state change.
+  state change. Column `badges` are shown as plain text and column `visible` is ignored (the
+  standard table view has text cells and a fixed column list).
+- Inputs: `suggestions` is ignored (free text still works).
+- `stat` tile: written without a Rust toolchain at hand; build and look at it before relying
+  on it.
 - `enabled` is ignored on containers and on menus with a submenu; `visible` is ignored on
   tabs and dialogs. Dialogs do not close with Escape. One message (toast) at a time.
 - A new `init` (language or mode switch) closes and re-opens the window.

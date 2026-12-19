@@ -13,7 +13,7 @@ use std::rc::Rc;
 /// Element types this renderer can show. Everything else is refused (protocol: web_only).
 pub const TYPES: &[&str] = &[
     "window", "row", "column", "grid", "tabs", "tab", "split", "text", "input", "select", "checkbox",
-    "switch", "button", "table", "menu", "toolbar", "dialog", "statusbar",
+    "switch", "button", "stat", "table", "menu", "toolbar", "dialog", "statusbar",
 ];
 
 /// One element of the template, or one menu entry.
@@ -409,6 +409,30 @@ impl Gen {
                 let primary = if e["variant"] == "primary" { "primary: true;" } else { "" };
                 format!("Button {{ {x} text: {t}; {primary} {enabled} clicked => {{ root.ev({n}, \"click\", \"\"); }} }}")
             }
+            "stat" => {
+                let v = self.text(format!("t{n}"), &e["text"]);
+                let t = self.text(format!("p{n}"), &e["label"]);
+                let enabled = self.enabled(e, n);
+                let (radius, big) = (self.radius, self.size * 1.6);
+                // with an event the tile works like a button: click, Tab focus, Enter or Space
+                let (border, click) = if e["on_click"].is_string() {
+                    (
+                        format!("fs{n}.has-focus ? root.col-primary : root.col-border"),
+                        format!(
+                            "fs{n} := FocusScope {{ {enabled} key-pressed(event) => {{ if (event.text == Key.Return || event.text == \" \") {{ root.ev({n}, \"click\", \"\"); return accept; }} return reject; }} \
+                             TouchArea {{ {enabled} mouse-cursor: pointer; clicked => {{ fs{n}.focus(); root.ev({n}, \"click\", \"\"); }} }} }}"
+                        ),
+                    )
+                } else {
+                    ("root.col-border".to_string(), String::new())
+                };
+                format!(
+                    "Rectangle {{ {x} background: root.col-surface; border-width: 1px; border-color: {border}; border-radius: {radius}px; \
+                     VerticalLayout {{ padding: {m}px; spacing: {s}px; \
+                     Text {{ text: {v}; color: root.col-text; font-size: {big}px; font-weight: 600; }} \
+                     Text {{ text: {t}; color: root.col-muted; }} }} {click} }}"
+                )
+            }
             "table" => {
                 let mut columns = Vec::new();
                 for (i, c) in e["columns"].as_array().map(Vec::as_slice).unwrap_or(&[]).iter().enumerate() {
@@ -613,5 +637,22 @@ mod tests {
         }
         assert!(plan.markup.contains("if root.c6 : VerticalLayout"));
         assert!(plan.markup.contains("root.ev(7, \"click\", \"\")"));
+    }
+
+    #[test]
+    fn stat_tile_is_clickable_only_with_an_event() {
+        let tile = |extra: J| {
+            let mut el = json!({"type": "stat", "text": "{count}", "label": "Devices"});
+            el.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            generate(&json!({"uikit": 1, "root": {"type": "window", "title": "T", "children": [el]}}), &json!({}), "system")
+        };
+        let plain = tile(json!({}));
+        assert!(unsupported(&plain.nodes[1].el).is_empty());
+        assert!(!plain.markup.contains("root.ev(1,"));
+        let props: Vec<&str> = plain.binds.iter().map(|b| b.prop.as_str()).collect();
+        assert!(props.contains(&"t1") && props.contains(&"p1"), "{props:?}");
+        let button = tile(json!({"on_click": "filter", "enabled": "{ok}"}));
+        assert!(button.markup.contains("root.ev(1, \"click\", \"\")"));
+        assert!(button.markup.contains("fs1 := FocusScope { enabled: root.d1;"));
     }
 }

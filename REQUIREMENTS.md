@@ -51,6 +51,11 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 - ✅ R3.18 Nur Web: Einschub-Element für Sonderfälle (iframe mit Sandbox, nur http/https). Angesehen 2026-12-19.
 - ✅ R3.19 Jedes Element ist im Katalog als "beide" oder "nur Web" markiert. Markierung `x-target` im Schema; `uikit_check.py --list-elements`, Selbsttest gelaufen 2026-12-19.
 - ⬜ R3.20 Weitere Elemente nur, wenn ein Projekt sie braucht (über Gap-Datei, R8).
+- 🔧 R3.21 Tabelle: farbige Marken je Zelle (`badges`, auch für Listen-Zellen). Aus NetWatcher-Lücke G5. Nur Web; nativ bleibt es Klartext. Regeln getestet (`tests/test_core.mjs`, `tests/test_check.py`) 2026-12-19, im Browser noch nicht angesehen.
+- 🔧 R3.22 Tabelle: Spalten per Bedingung ein-/ausblenden (`visible` je Spalte), Spaltenwähler baut das Projekt aus Checkboxen. Aus G4. Nur Web; nativ wird die Spalte immer gezeigt. Im Browser noch nicht angesehen.
+- 🔧 R3.23 Kachel (`stat`) mit großem Text und Beschriftung, optional anklickbar. Aus G11. Web und nativ. Nativ ohne Rust geschrieben: Build, `cargo test` und Sichtprüfung durch den Nutzer offen; Web im Browser noch nicht angesehen.
+- 🔧 R3.24 Chart: Stufenlinie (`stepped`) und eigene Beschriftung der Y-Achse (`y_labels`). Aus G9. Nur Web. Im Browser noch nicht angesehen.
+- 🔧 R3.25 Eingabefeld mit Vorschlagsliste (`suggestions`), freie Eingabe bleibt erlaubt. Aus G10. Nur Web; nativ ohne Vorschläge. Filterregel getestet 2026-12-19, im Browser noch nicht angesehen.
 
 ## 4 Darstellungen
 - ✅ R4.1 Web-Darstellung läuft im Browser (kein eigenes Webview-Fenster). Katalog vom Nutzer im Browser angesehen 2026-12-19.
