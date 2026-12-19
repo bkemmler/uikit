@@ -36,12 +36,17 @@ def main(argv=None, ask=getpass.getpass):
         if exists != (args.action == "passwd"):
             raise ValueError(f"user {args.name!r} " + ("already exists; use passwd" if exists else "does not exist; use add"))
         password = ask(f"Password (at least {auth.MIN_PASSWORD} characters): ")
+        if len(password) < auth.MIN_PASSWORD:  # say so before asking a second time
+            raise ValueError(f"password has {len(password)} characters, needs at least {auth.MIN_PASSWORD}")
         if ask("Repeat: ") != password:
             raise ValueError("the two passwords differ")
         auth.set_user(args.file, args.name, password)
         return 0
     except ValueError as e:
         print(f"uikit_user: {e}", file=sys.stderr)
+        return 1
+    except (KeyboardInterrupt, EOFError):
+        print("\nuikit_user: cancelled, nothing changed", file=sys.stderr)
         return 1
 
 
