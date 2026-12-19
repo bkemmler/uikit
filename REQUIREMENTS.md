@@ -30,14 +30,14 @@ Status: ⬜ offen, 🔧 implementiert, ✅ getestet. Stand: 2026-12-19 (Ergebnis
 - ⬜ R3.1 Fenster/Seite
 - ⬜ R3.2 Layout: Zeile, Spalte, Raster
 - ⬜ R3.3 Tabs
-- ⬜ R3.4 Geteilte Fläche (Splitter)
+- ⬜ R3.4 Geteilte Fläche (Splitter); nativ Eigenbau, da in Slint nicht vorhanden
 - ⬜ R3.5 Text
 - ⬜ R3.6 Eingabefeld
 - ⬜ R3.7 Auswahlliste
 - ⬜ R3.8 Checkbox/Schalter
 - ⬜ R3.9 Knopf
 - ⬜ R3.10 Tabelle, virtuell (100.000 Zeilen), sortierbar, seitenweises Nachladen
-- ⬜ R3.11 Baum
+- ⬜ R3.11 Baum; zunächst "nur Web", nativ erst, wenn ncmd ihn verlangt (dann über Gap-Datei)
 - ⬜ R3.12 Menü/Werkzeugleiste
 - ⬜ R3.13 Dialog
 - ⬜ R3.14 Statuszeile
@@ -102,8 +102,8 @@ Status: ⬜ offen, 🔧 implementiert, ✅ getestet. Stand: 2026-12-19 (Ergebnis
 - ✅ R9.4 Tabellen-Bibliothek auswählen (frei, virtuell, lokal auslieferbar).
   Befund 2026-12-19: Tabulator (MIT, 6.7.1), Nachladen beim Scrollen und Remote-Sortierung eingebaut.
   Theming über eigenes Stylesheet auf die Web-Awesome-Variablen.
-- ⬜ R9.6 Entscheiden: Slint hat kein Baum- und kein Splitter-Element (R3.4, R3.11). Nativ selbst bauen
-  oder als "nur Web" markieren?
+- ✅ R9.6 Entscheiden: Slint hat kein Baum- und kein Splitter-Element (R3.4, R3.11).
+  Entschieden 2026-12-19: Splitter nativ selbst bauen, Baum zunächst "nur Web".
 - ⬜ R9.5 Fällt Slint durch: Qt und egui mit eigener Messung vorlegen; Schritte 2 bis 4 laufen weiter.
 
 ## 10 Reihenfolge und Piloten
