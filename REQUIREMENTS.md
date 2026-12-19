@@ -28,9 +28,9 @@ Status: ⬜ offen, 🔧 implementiert, ✅ getestet. Stand: 2026-12-19 (Ergebnis
 
 ## 3 Elemente (Version 1)
 Alle Elemente sind im Template-Format beschrieben (Schritt 2). Stand 2026-12-19: 🔧 heißt hier
-"in der Web-Darstellung gebaut" (`web/uikit.js`), nativ fehlt alles. Geprüft ist nur die Logik
-gegen nachgebildete Bibliotheken; ✅ erst, wenn das Element im echten Browser angesehen wurde
-(`python3 catalog/app.py`) und nativ läuft.
+"in der Web-Darstellung gebaut" (`web/uikit.js`) und vom Nutzer am 2026-12-19 im Browser am
+Katalog angesehen ("alles passt"), nativ fehlt noch. ✅ bei Elementen für beide Darstellungen
+erst, wenn sie auch nativ laufen; die Nur-Web-Elemente sind damit fertig.
 - 🔧 R3.1 Fenster/Seite
 - 🔧 R3.2 Layout: Zeile, Spalte, Raster
 - 🔧 R3.3 Tabs
@@ -41,20 +41,20 @@ gegen nachgebildete Bibliotheken; ✅ erst, wenn das Element im echten Browser a
 - 🔧 R3.8 Checkbox/Schalter
 - 🔧 R3.9 Knopf; mit `validate: true` löst er nur aus, wenn alle Eingaben gültig sind.
 - 🔧 R3.10 Tabelle, virtuell (100.000 Zeilen), sortierbar, seitenweises Nachladen. Web: Tabulator, Seiten zu 100 Zeilen nacheinander beim Scrollen; Sprung ans Ende dauert entsprechend.
-- 🔧 R3.11 Baum; zunächst "nur Web", nativ erst, wenn ncmd ihn verlangt (dann über Gap-Datei)
+- ✅ R3.11 Baum (Web, angesehen 2026-12-19); zunächst "nur Web", nativ erst, wenn ncmd ihn verlangt (dann über Gap-Datei)
 - 🔧 R3.12 Menü/Werkzeugleiste
 - 🔧 R3.13 Dialog
 - 🔧 R3.14 Statuszeile
 - 🔧 R3.15 Meldung (Toast) Als Protokoll-Nachricht `notify`, kein Template-Element. Python: `app.notify`.
-- 🔧 R3.16 Nur Web: Chart (Chart.js 4.6.3, MIT)
-- 🔧 R3.17 Nur Web: formatierter Text (eigene kleine Markdown-Teilmenge, keine Bibliothek)
-- 🔧 R3.18 Nur Web: Einschub-Element für Sonderfälle (iframe mit Sandbox, nur http/https)
+- ✅ R3.16 Nur Web: Chart (Chart.js 4.6.3, MIT). Angesehen 2026-12-19.
+- ✅ R3.17 Nur Web: formatierter Text (eigene kleine Markdown-Teilmenge, keine Bibliothek). Angesehen 2026-12-19.
+- ✅ R3.18 Nur Web: Einschub-Element für Sonderfälle (iframe mit Sandbox, nur http/https). Angesehen 2026-12-19.
 - ✅ R3.19 Jedes Element ist im Katalog als "beide" oder "nur Web" markiert. Markierung `x-target` im Schema; `uikit_check.py --list-elements`, Selbsttest gelaufen 2026-12-19.
 - ⬜ R3.20 Weitere Elemente nur, wenn ein Projekt sie braucht (über Gap-Datei, R8).
 
 ## 4 Darstellungen
-- 🔧 R4.1 Web-Darstellung läuft im Browser (kein eigenes Webview-Fenster). Gebaut (`web/`), im echten Browser noch nicht angesehen.
-- 🔧 R4.2 Web-Bausteine: Web Awesome (kostenloser Kern) plus freie Tabellen-Bibliothek, keine Bezahlversion. Web Awesome 3.16.0, Tabulator 6.7.1, Chart.js 4.6.3, alle MIT.
+- ✅ R4.1 Web-Darstellung läuft im Browser (kein eigenes Webview-Fenster). Katalog vom Nutzer im Browser angesehen 2026-12-19.
+- ✅ R4.2 Web-Bausteine: Web Awesome (kostenloser Kern) plus freie Tabellen-Bibliothek, keine Bezahlversion. Web Awesome 3.16.0, Tabulator 6.7.1, Chart.js 4.6.3, alle MIT. Angesehen 2026-12-19.
 - 🔧 R4.3 Web-Darstellung läuft ohne CDN, alle Dateien lokal ausgeliefert. Bibliotheken liegen unter `web/vendor/`; im Browser (Netzwerk-Ansicht) noch nicht gegengeprüft.
 - ⬜ R4.4 Natives Anzeigeprogramm als eigenständiger Prozess; Technik Slint (durch R9.1 bestätigt).
 - ⬜ R4.5 Natives Programm verweigert den Start bei "nur Web"-Elementen und listet sie auf.
@@ -78,7 +78,7 @@ gegen nachgebildete Bibliotheken; ✅ erst, wenn das Element im echten Browser a
 - ⬜ R6.5 Stufe 2: Drag-and-drop mit Eigenschaften-Panel, erst nach zwei laufenden Projekten.
 
 ## 7 Test und Auslieferung
-- 🔧 R7.1 Katalog-Anwendung zeigt jedes Element einmal, in beiden Darstellungen. Web: `python3 catalog/app.py`, Abläufe über `tests/test_catalog.py` geprüft, Aussehen noch nicht angesehen. Nativ mit Schritt 5.
+- 🔧 R7.1 Katalog-Anwendung zeigt jedes Element einmal, in beiden Darstellungen. Web: `python3 catalog/app.py`, Abläufe über `tests/test_catalog.py` geprüft, im Browser angesehen 2026-12-19. Nativ mit Schritt 5.
 - ✅ R7.2 Prüfbefehl: Template gegen Schema und "nur Web"-Markierung prüfen. `tools/uikit_check.py`, Selbsttest `tests/test_check.py` (21 Tests) gelaufen 2026-12-19.
 - ⬜ R7.3 Ein Git-Repository mit gemeinsamer Versionsnummer für alle Teile.
 - ⬜ R7.4 Projekte binden eine feste Framework-Version ein.
@@ -117,7 +117,7 @@ gegen nachgebildete Bibliotheken; ✅ erst, wenn das Element im echten Browser a
 ## 10 Reihenfolge und Piloten
 - ✅ R10.1 Schritt 1: Vorab-Prüfungen (R9).
 - ✅ R10.2 Schritt 2: Format-Schema, Protokoll, Theme-Datei, Katalog-Anwendung. Abgeschlossen 2026-12-19; Katalog besteht die Prüfung für Web, für nativ werden genau die vier Nur-Web-Elemente gemeldet.
-- 🔧 R10.3 Schritt 3: Web-Darstellung und Python-Bibliothek, dann Netwatcher umstellen (Web-Pilot). Darstellung und Bibliothek gebaut 2026-12-19; offen: Sichtprüfung im Browser und die Umstellung von Netwatcher (eigene Session im Netwatcher-Ordner).
+- 🔧 R10.3 Schritt 3: Web-Darstellung und Python-Bibliothek, dann Netwatcher umstellen (Web-Pilot). Darstellung und Bibliothek gebaut 2026-12-19; Sichtprüfung im Browser bestanden 2026-12-19 (nach Fix des Web-Awesome-Basispfads); offen: die Umstellung von Netwatcher (eigene Session im Netwatcher-Ordner).
 - ⬜ R10.4 Schritt 4: Designer Stufe 1.
 - ⬜ R10.5 Schritt 5: natives Anzeigeprogramm, dann ncmd umstellen (nativer Pilot, Python).
 - ⬜ R10.6 Schritt 6: PowerShell-Bibliothek, dann pwshui umstellen.
