@@ -22,13 +22,15 @@ STATE = json.loads((CATALOG / "state.json").read_text(encoding="utf-8"))
 class Client:
     """Just enough of RFC 6455 to talk to the server: masked text frames out, text frames in."""
 
-    def __init__(self, port, origin=None):
+    def __init__(self, port, origin=None, cookie=None):
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
         key = base64.b64encode(os.urandom(16)).decode()
         lines = ["GET /ws HTTP/1.1", f"Host: 127.0.0.1:{port}", "Upgrade: websocket", "Connection: Upgrade",
                  f"Sec-WebSocket-Key: {key}", "Sec-WebSocket-Version: 13"]
         if origin:
             lines.append(f"Origin: {origin}")
+        if cookie:
+            lines.append(f"Cookie: {cookie}")
         self.sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
         self.file = self.sock.makefile("rb")
         self.status = int(self.file.readline().split()[1])
@@ -144,12 +146,12 @@ class AppTest(unittest.TestCase):
         @self.app.on("*")
         def other(name, data):
             seen.append(name)
+            self.app.remove("form.notes")  # from the handler, so the reply proves that it ran
 
         c, _ = self.connected()
         c.send({"type": "event", "name": "device.open", "source": "devices", "data": {"row_key": 2}})
         self.assertEqual(c.recv(), {"type": "patch", "ops": [{"path": "status.message", "value": "opened"}]})
         c.send({"type": "event", "name": "tab.changed"})
-        self.app.remove("form.notes")
         self.assertEqual(c.recv()["ops"], [{"path": "form.notes", "remove": True}])
         self.assertEqual(seen, [{"row_key": 2}, "tab.changed"])
 

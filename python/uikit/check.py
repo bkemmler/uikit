@@ -225,7 +225,7 @@ def check_template(doc, base_dir, schema, target="web", state=None):
         for t in texts:
             paths.update(PLACEHOLDER.findall(t))
         for p in sorted(paths):
-            if not lookup(state, p):
+            if not p.startswith("uikit.") and not lookup(state, p):  # uikit.*: filled by the library
                 errs.append(f"state: binding {{{p}}} not found in the state file")
     return errs
 

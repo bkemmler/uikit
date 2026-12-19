@@ -11,7 +11,7 @@ Status: ⬜ offen, 🔧 implementiert, ✅ getestet. Stand: 2026-12-19 (Ergebnis
 - ⬜ R1.3 Anwendungen sind datenzentriert (Formulare, Tabellen, Bäume, Dialoge, Dashboards).
 - ⬜ R1.4 Mobil nur als Web im WebView; MyChecker und Kochen bleiben unverändert.
 - ⬜ R1.5 Betrieb als lokales Einzelplatz-Werkzeug und als Dienst im LXC.
-- ⬜ R1.6 Keine eigene Benutzerverwaltung; Anmeldung und TLS macht der Reverse-Proxy.
+- ⬜ R1.6 Standard: keine eigene Benutzerverwaltung; Anmeldung und TLS macht der Reverse-Proxy. Ausnahme als Option: Abschnitt 11.
 
 ## 2 Template und Theme
 - 🔧 R2.1 Template beschreibt die Oberfläche als JSON-Datei, zur Laufzeit geladen, ohne Neukompilieren. Format steht (`schema/template.schema.json`); Web-Darstellung lädt es zur Laufzeit (`web/uikit.js`), im echten Browser noch nicht angesehen.
@@ -128,6 +128,22 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 - 🔧 R10.6 Schritt 6: PowerShell-Bibliothek, dann pwshui umstellen. Bibliothek gebaut und auf Linux getestet 2026-12-19; offen: Umstellung von pwshui (eigene Session im pwshui-Ordner).
 - ⬜ R10.7 Schritt 7: Gap-Sammelskript, sobald das zweite Projekt läuft.
 - ⬜ R10.8 Übrige Projekte (z. B. MyTasks) erst bei der nächsten größeren Überarbeitung.
+
+## 11 Anmeldung als Option (aus NetWatcher-Lücke G1, Grill-Session 2026-12-19)
+Für interne Systeme ohne Reverse-Proxy. Nur Web-Darstellung, nur Python-Bibliothek.
+Gebaut 2026-12-19: `python/uikit/auth.py`, `tools/uikit_user.py`, Anpassungen in `python/uikit/app.py` und `web/uikit.js`, Test `tests/test_login.py` (16 Tests, mit selbst signiertem Zertifikat über `openssl`). ✅ heißt hier: durch diese Tests auf Linux geprüft; im echten Browser ist die Anmeldung noch nicht gesehen.
+- ✅ R11.1 Option, Standard unverändert: ohne den Parameter `users` bleibt es bei localhost und Token. Eingeschaltet wird im Code der Anwendung, nicht im Template. Alle bisherigen Tests laufen unverändert.
+- ✅ R11.2 Lokale Benutzerdatei (JSON: Name, `scrypt`-Hash, Salt, Parameter); unter Linux/macOS nur mit Rechten `0600` akzeptiert. Kein LDAP/Entra/OIDC.
+- ✅ R11.3 Keine Rollen; die Anwendung erfährt den Benutzernamen des auslösenden Nutzers (`app.user`).
+- ✅ R11.4 Sitzungs-Cookie (`HttpOnly`, `SameSite=Strict`, mit TLS `Secure`), Sitzungen nur im Speicher, Ende nach 8 Stunden ohne Aktivität (einstellbar). Mehrere Sitzungen je Nutzer erlaubt.
+- ✅ R11.5 Bei aktiver Anmeldung gibt es kein Token für den Browser; Herkunftsprüfung für WebSocket und Anmeldeformular.
+- ✅ R11.6 Sperre nach 5 Fehlversuchen je Name: 1 Minute, verdoppelt bis 15 Minuten. An-/Abmeldung und Fehlversuche stehen mit Name und Adresse im Log.
+- 🔧 R11.7 Feste Anmeldeseite des Frameworks (Theme-Farben, Deutsch/Englisch, Titel der Anwendung). Inhalt und Escaping getestet, im Browser noch nicht angesehen.
+- 🔧 R11.8 Reserviert im Template: Ereignis `uikit.logout` (beendet die eigene Sitzung) und Zustandspfad `{uikit.user}` (nur lesbar, je Browser). Server-Seite getestet; Weiterleitung des Browsers zur Anmeldeseite noch nicht gesehen. Im Katalog: Knopf "Abmelden" und Name in der Statuszeile; nativ nicht geprüft (Knopf muss dort unsichtbar bleiben).
+- ✅ R11.9 Benutzerpflege über `tools/uikit_user.py` (`add`, `passwd`, `remove`, `list`), Mindestlänge 12 Zeichen. Geänderte oder gelöschte Nutzer verlieren ihre Sitzungen.
+- ✅ R11.10 Optional HTTPS mit übergebenem Zertifikat und Schlüssel (`tls`); ohne TLS bei aktiver Anmeldung Warnung beim Start. Das Framework erzeugt keine Zertifikate.
+- 🔧 R11.11 Localhost bleibt Standard auch mit Anmeldung; die Adresse fürs LAN gibt die Anwendung ausdrücklich an. Standardwert unverändert, kein eigener Test.
+- ⬜ R11.12 Bewusst nicht dabei: Passwort selbst ändern, Verwaltungsseite, PowerShell-Bibliothek, Zustand je Nutzer (G2).
 
 ## Bewusst akzeptiert
 - Aufwand von Wochen bis Monaten und dauerhafte Pflege zweier Darstellungen.

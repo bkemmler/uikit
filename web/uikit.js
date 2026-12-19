@@ -50,13 +50,23 @@ function connect() {
   ws.onclose = () => {
     if (ended) return;
     show(MSG.lost);
-    setTimeout(connect, 2000);
+    setTimeout(async () => {
+      // login option: without a valid login the server answers the page with a redirect
+      const page = await fetch('/', { redirect: 'manual', cache: 'no-store' }).catch(() => null);
+      if (page?.type === 'opaqueredirect') return toLogin();
+      return connect();
+    }, 2000);
   };
 }
 
 function show(text) {
   overlay.textContent = text;
   overlay.hidden = false;
+}
+
+function toLogin() {
+  ended = true;
+  location.replace('/login');
 }
 
 function stop(text) {
@@ -78,6 +88,7 @@ function handle(msg) {
     case 'close':
       return stop(MSG.ended);
     case 'error':
+      if (msg.code === 'logged_out') return toLogin();
       console.error('uikit:', msg.code, msg.message);
       if (FATAL.includes(msg.code)) stop(`${MSG.error}: ${msg.message}`);
       return undefined;

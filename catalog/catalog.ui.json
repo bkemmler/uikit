@@ -36,7 +36,8 @@
         "children": [
           { "type": "button", "text": "@btn.reload", "on_click": "data.reload" },
           { "type": "button", "text": "@btn.notify", "on_click": "demo.notify" },
-          { "type": "button", "text": "@menu.about", "on_click": "about.open" }
+          { "type": "button", "text": "@menu.about", "on_click": "about.open" },
+          { "type": "button", "text": "@btn.logout", "on_click": "uikit.logout", "visible": "{uikit.user}" }
         ]
       },
       {
@@ -206,7 +207,8 @@
         "type": "statusbar",
         "children": [
           { "type": "text", "text": "@status.devices" },
-          { "type": "text", "text": "{status.message}", "style": "muted", "grow": 1 }
+          { "type": "text", "text": "{status.message}", "style": "muted", "grow": 1 },
+          { "type": "text", "text": "{uikit.user}", "style": "muted" }
         ]
       }
     ]

@@ -29,7 +29,7 @@ turns on debug logging.
 
 | Path | Content |
 |---|---|
-| `python/uikit/` | Python library: WebSocket server, state, events (`app.py`) and the check command (`check.py`). |
+| `python/uikit/` | Python library: WebSocket server, state, events (`app.py`), the check command (`check.py`) and the optional login (`auth.py`). |
 | `powershell/uikit/` | PowerShell 7 library (`uikit.psm1`), same protocol and behaviour as the Python library. |
 | `powershell/Start-UikitCatalog.ps1` | The catalog application driven by the PowerShell library; example of its use. |
 | `web/` | Web renderer (`index.html`, `uikit.js`, `uikit.css`, `core.js`) and vendored libraries (`vendor/`). |
@@ -42,6 +42,7 @@ turns on debug logging.
 | `docs/protocol.md` | Protocol between application and renderer, version 1. |
 | `catalog/` | Catalog template showing every element once, with test state and DE/EN texts. |
 | `tools/uikit_check.py` | Check command for templates and themes (wrapper around `python/uikit/check.py`). |
+| `tools/uikit_user.py` | Maintains the user file of the login option. |
 | `tests/` | Self-tests: check command, Python library, PowerShell library, catalog application, web logic. |
 | `bench/` | Measurement web vs. Slint (see `bench/README.md`). |
 
@@ -132,7 +133,8 @@ app.run()                            # blocks; opens the browser
 
 | Call | Meaning |
 |---|---|
-| `App(template, state=None, theme=None, mode="system", lang=None, host="127.0.0.1", port=0, token=True)` | `template`/`theme` are file paths; the template is checked on load (`ValueError` on problems). `mode`: `light`, `dark`, `system`. `port=0` picks a free port. `token=False` only behind a reverse proxy that authenticates. |
+| `App(template, state=None, theme=None, mode="system", lang=None, host="127.0.0.1", port=0, token=True, users=None, tls=None, session_idle=28800)` | `template`/`theme` are file paths; the template is checked on load (`ValueError` on problems). `mode`: `light`, `dark`, `system`. `port=0` picks a free port. `token=False` only behind a reverse proxy that authenticates. `users`, `tls`, `session_idle`: see "Login option". |
+| `user` | Inside a handler or row provider: login name of the user who caused the call (`None` without the login option). |
 | `get(path)`, `set(path, value)`, `update({path: value})`, `remove(path)` | Read and change the state; changes go to all connected renderers as `patch`. |
 | `on(name)` | Decorator for an event handler `handler(data)`. `on("*")` catches every event without its own handler: `handler(name, data)`. |
 | `rows(table_id)` | Decorator for the row provider of a paged table; at most 1000 rows per request. |
@@ -152,6 +154,43 @@ Behaviour worth knowing:
   written to the log. The renderer removes it from the address bar after reading it.
 - Requests with a foreign `Origin` header are refused (403). Behind a reverse proxy the proxy
   must pass the original `Host` header through, and it does TLS and login.
+
+### Login option
+
+For internal systems that need a login and have no reverse proxy. Off by default; the default
+stays "this computer only, access token". Web renderer and Python library only.
+
+```bash
+python3 tools/uikit_user.py add users.json anna        # asks for the password twice
+```
+
+```python
+app = App("my.ui.json", state=state, users="users.json",
+          host="0.0.0.0", port=8443, tls=("server.crt", "server.key"))
+
+@app.on("device.delete")
+def delete(data):
+    log.info("%s deletes %s", app.user, data)          # who clicked
+```
+
+| Part | Behaviour |
+|---|---|
+| `users=FILE` | Switches the login on. The browser gets a login page (theme colours, German or English by browser language, title of the window). No access token exists then. |
+| `tls=(cert, key)` | Serves `https`/`wss` with these files. Without it the start logs a warning: passwords and session cookies cross the network unencrypted. The framework does not create certificates; a self-signed one: `openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=HOST -addext subjectAltName=DNS:HOST -keyout server.key -out server.crt`. |
+| `host` | Still `127.0.0.1` by default. Name the address explicitly to open the application to the network. |
+| `session_idle` | Seconds without activity after which a login ends (default 8 hours). Sessions live in memory: a restart logs everybody out. One user may be logged in from several browsers. |
+| Template | Event `uikit.logout` on any button or menu item ends the own session. `{uikit.user}` shows the login name. Both are inert without the login option, so one template runs both ways: `{ "type": "button", "text": "@btn.logout", "on_click": "uikit.logout", "visible": "{uikit.user}" }`. `uikit` is a reserved top-level state key. |
+| Failed logins | After 5 wrong passwords for a name it is locked for 1 minute, doubling up to 15 minutes. Login, logout and failures are logged with name and address (logger `uikit`). |
+| `tools/uikit_user.py` | `add`, `passwd`, `remove`, `list`. Passwords need 12 characters. The running application notices changes; `passwd` and `remove` end that user's sessions at their next request or message. |
+| User file | JSON with `scrypt` hashes, no plain passwords. Must be readable by its owner only (`chmod 600`, checked on Linux and macOS; not on Windows). Keep it and the key file out of Git, e.g. `users.json` and `*.key` in `.gitignore`. |
+
+Limits: no roles (every logged-in user may do everything; the application can decide by
+`app.user`), the state is still shared by all users, users cannot change their own password,
+no LDAP/Entra/OIDC, no login in the PowerShell library. Anybody who can reach the login page
+can lock a known name by wrong attempts. An idle window keeps its last picture after its
+session ended, until the next change or click.
+
+Try it with the catalog: `python3 catalog/app.py --users users.json`.
 
 ## PowerShell library
 

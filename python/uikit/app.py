@@ -19,17 +19,19 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import secrets
 import shutil
+import ssl
 import struct
 import subprocess
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
-from . import check
+from . import auth, check
 
 log = logging.getLogger("uikit")
 
@@ -112,6 +114,7 @@ class _Connection:
         self.lock = threading.Lock()
         self.lang = None
         self.ready = False  # hello accepted
+        self.sid = self.user = None  # login option: session id and user name
 
     def _frame(self, opcode, payload):
         n = len(payload)
@@ -187,20 +190,35 @@ class App:
     host/port where to listen; port 0 = any free port
     token     True = random access token (local use); False = none (behind a reverse proxy
               that does TLS and login)
+    users     path of a user file (tools/uikit_user.py): switches the login option on. Web
+              renderer only; the access token is off then. Handlers read the name of the
+              user who caused the event from app.user.
+    tls       (certificate file, key file): serve https/wss instead of http/ws
+    session_idle  seconds without activity after which a login ends (default 8 hours)
     """
 
     def __init__(self, template, state=None, theme=None, mode="system", lang=None,
-                 host="127.0.0.1", port=0, token=True, renderer="web", doc=None):
+                 host="127.0.0.1", port=0, token=True, renderer="web", doc=None,
+                 users=None, tls=None, session_idle=8 * 3600):
         if renderer not in ("web", "native"):
             raise ValueError(f"renderer must be 'web' or 'native', not {renderer!r}")
+        if renderer == "native" and (users or tls):
+            raise ValueError("users and tls are for the web renderer only")
         self.renderer = renderer
         self.template_path = Path(template)
         self.theme_path = Path(theme) if theme else DEFAULT_THEME
         self.state = state if state is not None else {}
         self.mode, self.lang = mode, lang
         self.host, self.port = host, port
+        self.tls = tls
+        self.login = auth.Login(users, session_idle) if users else None
+        self._local = threading.local()
+        if self.login:
+            token = False  # a token in the address would be a way around the login
+            if not tls:
+                log.warning("login without TLS: passwords and session cookies cross the network unencrypted")
         self.token = secrets.token_urlsafe(32) if token else None
-        if not token and host in ("127.0.0.1", "localhost", "::1"):
+        if not token and not self.login and host in ("127.0.0.1", "localhost", "::1"):
             log.warning("running without access token on %s", host)
         self._handlers, self._rows = {}, {}
         self._conns = set()
@@ -245,8 +263,10 @@ class App:
 
     def _init_message(self, conn):
         lang = self._lang_for(conn)
+        # {uikit.user} differs per connection, so it is added here and never part of self.state
+        state = {**self.state, "uikit": {"user": conn.user}} if conn.user else self.state
         return {"type": "init", "protocol": PROTOCOL, "template": self.template, "theme": self.theme,
-                "mode": self.mode, "lang": lang, "i18n": self.i18n.get(lang, {}), "state": self.state}
+                "mode": self.mode, "lang": lang, "i18n": self.i18n.get(lang, {}), "state": state}
 
     def _reinit(self):
         with self._lock:
@@ -319,7 +339,28 @@ class App:
 
     # ---- connections ----------------------------------------------------------------
 
+    @property
+    def user(self):
+        """Inside a handler or rows provider: name of the logged-in user who caused the call.
+        None without the login option or outside a handler."""
+        return getattr(self._local, "user", None)
+
+    def _alive(self, conn, touch=False):
+        return not self.login or self.login.user(conn.sid, touch) is not None
+
+    def _kick(self, conn):
+        """The login behind this connection ended: tell the renderer and stop serving it."""
+        self._conns.discard(conn)
+        try:
+            conn.send({"type": "error", "code": "logged_out", "message": "login ended"})
+        except OSError:
+            pass
+
     def _send(self, conn, msg):
+        # shortcut: an ended login is noticed at the next message in either direction, so an
+        # idle window keeps its last picture; add a timer if that picture must disappear.
+        if not self._alive(conn):
+            return self._kick(conn)
         try:
             conn.send(msg)
         except OSError as e:
@@ -359,6 +400,13 @@ class App:
         elif kind == "event":
             name = msg.get("name")
             data = msg.get("data") if isinstance(msg.get("data"), dict) else {}
+            if name == "uikit.logout":  # reserved: ends the own login, in all its windows
+                if self.login:
+                    self.login.logout(conn.sid)
+                    with self._lock:
+                        for c in [c for c in self._conns if c.sid == conn.sid]:
+                            self._kick(c)
+                return
             handler = self._handlers.get(name)
             try:
                 if handler:
@@ -391,12 +439,15 @@ class App:
             self._send(conn, {"type": "error", "code": "unknown_type", "message": f"unknown message type {kind!r}"})
 
     def _serve_connection(self, conn):
+        self._local.user = conn.user  # one thread per connection
         try:
             while True:
                 try:
                     msg = conn.receive()
                     if msg is None:
                         return
+                    if not self._alive(conn, touch=True):
+                        return self._kick(conn)
                     if conn.ready:
                         self._dispatch(conn, msg)
                     else:
@@ -425,10 +476,62 @@ class App:
             def log_message(self, fmt, *args):
                 log.debug("http %s", fmt % args)
 
+            def same_origin(self):
+                # a page from another site must not be able to talk to this application
+                origin = self.headers.get("Origin")
+                if origin and urlsplit(origin).netloc != self.headers.get("Host"):
+                    log.warning("request refused: origin %s does not match host %s", origin, self.headers.get("Host"))
+                    return False
+                return True
+
+            def reply(self, status, body=b"", headers=()):
+                self.send_response(status)
+                for name, value in headers:
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def login_page(self, status=200, problem=None):
+                lang = app.lang or ("de" if self.headers.get("Accept-Language", "").lower().startswith("de") else "en")
+                title = str(app.template["root"].get("title", "uikit"))
+                if title.startswith("@"):
+                    title = app.i18n.get(lang, {}).get(title[1:], title[1:])
+                self.reply(status, auth.login_page(title, app.theme, app.mode, lang, problem), [
+                    ("Content-Type", "text/html; charset=utf-8"),
+                    ("Content-Security-Policy",
+                     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")])
+
+            def do_POST(self):
+                if not app.login or urlsplit(self.path).path != "/login":
+                    return self.send_error(404)
+                length = self.headers.get("Content-Length", "")
+                if not self.same_origin() or not length.isdigit() or int(length) > 4096:
+                    self.close_connection = True  # the body stays unread
+                    return self.send_error(403)
+                form = parse_qs(self.rfile.read(int(length)).decode("utf-8", "replace"))
+                sid, problem = app.login.login(form.get("name", [""])[0], form.get("password", [""])[0],
+                                               self.client_address[0])
+                if not sid:
+                    return self.login_page(429 if problem == "locked" else 401, problem)
+                cookie = f"{cookie_name}={sid}; Path=/; HttpOnly; SameSite=Strict" + ("; Secure" if app.tls else "")
+                self.reply(303, headers=[("Location", "/"), ("Set-Cookie", cookie)])
+
             def do_GET(self):
                 path = urlsplit(self.path).path
+                sid = None
+                if app.login:
+                    if path == "/login":
+                        return self.login_page()
+                    found = re.search(rf"(?:^|;\s*){cookie_name}=([\w-]+)", self.headers.get("Cookie", ""))
+                    sid = found.group(1) if found else None
+                    if not app.login.user(sid):
+                        return self.send_error(401) if path == "/ws" else self.reply(303, headers=[("Location", "/login")])
                 if path == "/ws":
-                    return self.websocket()
+                    return self.websocket(sid)
                 rel = "index.html" if path == "/" else path.lstrip("/")
                 file = (WEB_DIR / rel).resolve()
                 if WEB_DIR.resolve() not in file.parents or not file.is_file():
@@ -443,12 +546,9 @@ class App:
                 self.end_headers()
                 self.wfile.write(body)
 
-            def websocket(self):
+            def websocket(self, sid):
                 key = self.headers.get("Sec-WebSocket-Key")
-                origin = self.headers.get("Origin")
-                # a page from another site must not be able to talk to this application
-                if origin and urlsplit(origin).netloc != self.headers.get("Host"):
-                    log.warning("websocket refused: origin %s does not match host %s", origin, self.headers.get("Host"))
+                if not self.same_origin():
                     return self.send_error(403)
                 if not key or self.headers.get("Upgrade", "").lower() != "websocket":
                     return self.send_error(400)
@@ -459,12 +559,23 @@ class App:
                 self.send_header("Sec-WebSocket-Accept", accept)
                 self.end_headers()
                 self.close_connection = True
-                app._serve_connection(_Connection(self.rfile, self.wfile))
+                conn = _Connection(self.rfile, self.wfile)
+                if sid:
+                    conn.sid, conn.user = sid, app.login.user(sid)
+                app._serve_connection(conn)
 
         mimetypes.add_type("text/javascript", ".js")
         self._server = ThreadingHTTPServer((self.host, self.port), Handler)
         self._server.daemon_threads = True
         self.port = self._server.server_address[1]
+        # cookies ignore the port: the name keeps two applications on one host apart
+        cookie_name = f"uikit_session_{self.port}"
+        if self.tls:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(*self.tls)
+            # handshake in the connection's thread, so a slow client cannot block the others
+            self._server.socket = context.wrap_socket(self._server.socket, server_side=True,
+                                                      do_handshake_on_connect=False)
         threading.Thread(target=self._server.serve_forever, daemon=True, name="uikit-server").start()
         log.info("listening on %s", self.url)
         return self.url
@@ -472,7 +583,7 @@ class App:
     @property
     def url(self):
         host = f"[{self.host}]" if ":" in self.host else self.host
-        return f"http://{host}:{self.port}/"
+        return f"{'https' if self.tls else 'http'}://{host}:{self.port}/"
 
     def open_native(self, on_exit=None):
         """Open this application in the native display program (start() must have run).
@@ -501,7 +612,7 @@ class App:
         full = self.url + (f"#token={self.token}" if self.token else "")
         if self.renderer == "native":
             self.open_native(on_exit=self._stop.set)
-        elif not (open_browser and self.token and webbrowser.open(full)):
+        elif not (open_browser and (self.token or self.login) and webbrowser.open(full)):
             print(f"Open in the browser: {full}", flush=True)  # not via logging: contains the token
         try:
             self._stop.wait()

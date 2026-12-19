@@ -22,6 +22,17 @@ Status: implemented by the Python library (`python/uikit/app.py`), the PowerShel
     users could read them in the process list).
 - Service use (LXC): bind as configured, no token; TLS and login are the reverse proxy's job.
   The application must be started with an explicit "no token" setting; the default is local.
+- Login option (web renderer only, optional per library; implemented in Python): the
+  application serves a login page at `/login` and identifies the browser by a session cookie
+  (`HttpOnly`, `SameSite=Strict`, `Secure` with TLS). There is no token then. Without a valid
+  session every page request is answered with a redirect to `/login` and `/ws` with HTTP 401.
+  - `hello` carries no token; the session of the WebSocket request counts.
+  - `init.state` gets the extra read-only entry `uikit.user` (login name) for this connection.
+    `uikit` is a reserved top-level state key.
+  - The reserved event name `uikit.logout` ends the session of the sending renderer. It is
+    handled by the library and never reaches a handler; without the login option it does nothing.
+  - When a session ends (logout, idle timeout, user removed or password changed) the
+    application sends `error` with code `logged_out`; the renderer goes to `/login`.
 
 ## Message envelope
 
@@ -200,6 +211,7 @@ The application ends the session; the renderer closes the window (native) or sho
 |---|---|---|
 | `protocol_mismatch` | application | versions differ; connection is closed |
 | `bad_token` | application | token missing or wrong; connection is closed |
+| `logged_out` | application | login option: the session ended; the web renderer opens `/login` |
 | `bad_message` | both | not JSON, no `type`, or required field missing |
 | `unknown_type` | both | message type not known in this version |
 | `web_only` | renderer (native) | template uses web-only elements; `message` lists them, renderer exits |

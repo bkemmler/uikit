@@ -12,6 +12,7 @@
   "btn.reset": "Zurücksetzen",
   "btn.delete": "Löschen",
   "btn.close": "Schließen",
+  "btn.logout": "Abmelden",
   "tab.inputs": "Eingaben",
   "tab.tables": "Tabellen",
   "tab.web": "Nur Web",

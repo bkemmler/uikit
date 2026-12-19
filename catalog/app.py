@@ -6,6 +6,7 @@
     python3 catalog/app.py --port 8765  fixed port instead of a free one
     python3 catalog/app.py --native     open it in the native display program instead
                                         (without the tab of web-only elements)
+    python3 catalog/app.py --users FILE with the login option (README, "Login option")
 
 Doubles as the reference for how an application uses the Python library.
 """
@@ -43,6 +44,9 @@ def main():
     parser.add_argument("--no-browser", action="store_true", help="print the address instead of opening the browser")
     parser.add_argument("--port", type=int, default=0, help="port to listen on (default: a free one)")
     parser.add_argument("--native", action="store_true", help="open the native display program instead of the browser")
+    parser.add_argument("--users", type=Path, help="user file: switch the login option on (tools/uikit_user.py)")
+    parser.add_argument("--host", default="127.0.0.1", help="address to listen on (default: this computer only)")
+    parser.add_argument("--tls", nargs=2, metavar=("CERT", "KEY"), help="certificate and key file: serve https")
     parser.add_argument("--verbose", action="store_true", help="debug log")
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -51,7 +55,7 @@ def main():
     state = json.loads((HERE / "state.json").read_text(encoding="utf-8"))
     initial_form = copy.deepcopy(state["form"])
     app = App(HERE / "catalog.ui.json", state=state, port=args.port, renderer="native" if args.native else "web",
-              doc=native_template() if args.native else None)
+              doc=native_template() if args.native else None, host=args.host, users=args.users, tls=args.tls)
 
     @app.on("about.open")
     def about_open(data):
