@@ -56,7 +56,7 @@ erst, wenn sie auch nativ laufen; die Nur-Web-Elemente sind damit fertig.
 - ✅ R4.1 Web-Darstellung läuft im Browser (kein eigenes Webview-Fenster). Katalog vom Nutzer im Browser angesehen 2026-12-19.
 - ✅ R4.2 Web-Bausteine: Web Awesome (kostenloser Kern) plus freie Tabellen-Bibliothek, keine Bezahlversion. Web Awesome 3.16.0, Tabulator 6.7.1, Chart.js 4.6.3, alle MIT. Angesehen 2026-12-19.
 - 🔧 R4.3 Web-Darstellung läuft ohne CDN, alle Dateien lokal ausgeliefert. Bibliotheken liegen unter `web/vendor/`; im Browser (Netzwerk-Ansicht) noch nicht gegengeprüft.
-- 🔧 R4.4 Natives Anzeigeprogramm als eigenständiger Prozess; Technik Slint (durch R9.1 bestätigt). Rust + Slint (Entscheidung 2026-12-19), `native/`. Erster Build durch den Nutzer 2026-12-19 (cargo 1.100.1) ohne Änderung am Quelltext durchgelaufen; `uikit-native --help` läuft. Offen: Ergebnis von `cargo test` und Sichtprüfung des Fensters festhalten.
+- ✅ R4.4 Natives Anzeigeprogramm als eigenständiger Prozess; Technik Slint (durch R9.1 bestätigt). Katalog nativ gelaufen 2026-12-19 (verbunden, Exit-Code 0), Reiter "Eingaben" per Screenshot gesehen. Rust + Slint (Entscheidung 2026-12-19), `native/`. Erster Build durch den Nutzer 2026-12-19 (cargo 1.100.1) ohne Änderung am Quelltext durchgelaufen; `uikit-native --help` läuft. `cargo test` 2026-12-19: 10 Tests bestanden.
 - 🔧 R4.5 Natives Programm verweigert den Start bei "nur Web"-Elementen und listet sie auf. Python-Seite getestet (`tests/test_native.py`, 2026-12-19); Rust-Seite (Exit-Code 2) nicht gelaufen.
 - 🔧 R4.6 Natives Programm zuerst nur für Linux; Windows/macOS per automatischem Build bei Bedarf. Kein automatischer Build eingerichtet.
 - ⬜ R4.7 Web oder nativ wird je Projekt bei der Entwicklung fest verdrahtet (kein Anwender-Schalter).
@@ -78,7 +78,7 @@ erst, wenn sie auch nativ laufen; die Nur-Web-Elemente sind damit fertig.
 - ⬜ R6.5 Stufe 2: Drag-and-drop mit Eigenschaften-Panel, erst nach zwei laufenden Projekten.
 
 ## 7 Test und Auslieferung
-- 🔧 R7.1 Katalog-Anwendung zeigt jedes Element einmal, in beiden Darstellungen. Web: `python3 catalog/app.py`, Abläufe über `tests/test_catalog.py` geprüft, im Browser angesehen 2026-12-19. Nativ: `python3 catalog/app.py --native` (ohne den Nur-Web-Reiter), Start getestet, Fenster nicht gesehen (R4.4).
+- 🔧 R7.1 Katalog-Anwendung zeigt jedes Element einmal, in beiden Darstellungen. Web: `python3 catalog/app.py`, Abläufe über `tests/test_catalog.py` geprüft, im Browser angesehen 2026-12-19. Nativ: `python3 catalog/app.py --native` (ohne den Nur-Web-Reiter), gelaufen 2026-12-19; Reiter "Eingaben" mit Menü, Werkzeugleiste und Statuszeile per Screenshot gesehen, Reiter "Tabellen", Dialog und Trenner noch nicht.
 - ✅ R7.2 Prüfbefehl: Template gegen Schema und "nur Web"-Markierung prüfen. `tools/uikit_check.py`, Selbsttest `tests/test_check.py` (21 Tests) gelaufen 2026-12-19.
 - ⬜ R7.3 Ein Git-Repository mit gemeinsamer Versionsnummer für alle Teile.
 - ⬜ R7.4 Projekte binden eine feste Framework-Version ein.
