@@ -1,0 +1,39 @@
+/* Designer chrome. Plain HTML on purpose: the designer must also open when a template is broken. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f4f5f7, #1b1c1f);
+  --panel: light-dark(#ffffff, #24262b);
+  --border: light-dark(#c9ccd3, #3d4048);
+  --text: light-dark(#1c1e22, #e8e9ec);
+  --muted: light-dark(#5b606b, #a3a7b0);
+  --accent: light-dark(#0b5cad, #6cb0f5);
+  --error: light-dark(#b3261e, #ff8a80);
+  --warning: light-dark(#8a5a00, #f2c14e);
+  font: 14px/1.4 system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: grid; grid-template-rows: auto 1fr auto; background: var(--bg); color: var(--text); }
+
+header { display: flex; align-items: center; gap: 12px; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--panel); }
+header .grow { flex: 1; }
+header label { color: var(--muted); }
+button, select { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 4px 10px; }
+button:not(:disabled) { cursor: pointer; }
+button:disabled { color: var(--muted); }
+button:focus-visible, select:focus-visible, #problems button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+[role="tab"][aria-selected="true"] { border-color: var(--accent); color: var(--accent); }
+#save:not(:disabled) { background: var(--accent); border-color: var(--accent); color: light-dark(#ffffff, #10131a); }
+
+main { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; }
+#editor { min-width: 0; min-height: 0; border-right: 1px solid var(--border); }
+#preview { width: 100%; height: 100%; border: 0; background: var(--panel); }
+
+footer { max-height: 30vh; overflow: auto; border-top: 1px solid var(--border); background: var(--panel); padding: 4px 10px; }
+#status { margin: 2px 0; color: var(--muted); }
+#status.error { color: var(--error); }
+#problems { list-style: none; margin: 0; padding: 0; }
+#problems button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 2px 0; font-family: ui-monospace, monospace; font-size: 13px; }
+#problems .error::before { content: "error  "; color: var(--error); }
+#problems .warning::before { content: "warning  "; color: var(--warning); }
+#problems .info::before { content: "note  "; color: var(--muted); }

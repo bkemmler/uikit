@@ -188,10 +188,13 @@ class App:
 
     # ---- template, theme, languages -------------------------------------------------
 
-    def load(self):
-        """(Re)read template, theme and language files; raises ValueError if they are invalid."""
+    def load(self, doc=None):
+        """(Re)read template, theme and language files; raises ValueError if they are invalid.
+        doc: use this template (dict) instead of the file, e.g. an unsaved draft; language
+        files are still found relative to the template path."""
         schema = check.load_schema("template.schema.json")
-        doc = json.loads(self.template_path.read_text(encoding="utf-8"))
+        if doc is None:
+            doc = json.loads(self.template_path.read_text(encoding="utf-8"))
         problems = check.check_template(doc, self.template_path.parent, schema, "web", self.state)
         errors = [p for p in problems if not p.startswith("state:")]
         if errors:

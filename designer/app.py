@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""uikit designer, stage 1: text editor with schema help next to a live web preview.
+
+    python3 designer/app.py my.ui.json                    edit a template (created on first save)
+    python3 designer/app.py my.ui.json --state test.json  test data file (default: my.state.json)
+    python3 designer/app.py my.ui.json --no-browser       print the address (contains the access token)
+
+Every change in the editor is checked; a draft without errors is shown in the preview at once,
+without saving. Events of the preview appear there as messages. Only "Save" writes files, and
+only the template file and the test data file named on the command line.
+"""
+import argparse
+import hmac
+import json
+import logging
+import mimetypes
+import os
+import secrets
+import sys
+import threading
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "python"))
+
+from uikit import App, check  # noqa: E402
+
+log = logging.getLogger("uikit.designer")
+WEB_DIR = HERE / "web"
+BLANK = HERE / "blank.ui.json"
+MAX_BODY = 5_000_000
+SAMPLE_ROWS = 1000
+
+
+class Conflict(Exception):
+    """A file was changed on disk after the designer read it."""
+
+
+class Designer:
+    def __init__(self, template, state=None, theme=None):
+        self.template_path = Path(template).resolve()
+        name = self.template_path.name
+        stem = name[:-len(".ui.json")] if name.endswith(".ui.json") else self.template_path.stem
+        self.state_path = Path(state).resolve() if state else self.template_path.with_name(stem + ".state.json")
+        self.token = secrets.token_urlsafe(32)
+        self.schema = check.load_schema("template.schema.json")
+        self._lock = threading.Lock()
+        self._mtime = {}
+        self._state_text = None
+        # The preview starts on a blank template, so that the designer also opens files that
+        # are missing or broken; the real draft follows with the first draft() call.
+        self.preview = App(BLANK, theme=theme, token=True)
+        self.preview.template_path = self.template_path  # language files relative to the real file
+
+        @self.preview.on("*")
+        def show_event(name, data):
+            self.preview.notify(f"event {name} {json.dumps(data, ensure_ascii=False)}", timeout=3)
+
+    # ---- files ------------------------------------------------------------------------
+
+    def _read(self, path, default):
+        try:
+            text = path.read_text(encoding="utf-8")
+            self._mtime[path] = path.stat().st_mtime_ns
+            return text
+        except FileNotFoundError:
+            self._mtime[path] = None
+            return default
+
+    def _write(self, path, text, force):
+        try:
+            now = path.stat().st_mtime_ns
+        except FileNotFoundError:
+            now = None
+        if now != self._mtime.get(path) and not force:
+            raise Conflict(f"{path.name} was changed on disk since the designer read it")
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
+        os.replace(tmp, path)  # atomic: a crash never leaves a half-written file
+        self._mtime[path] = path.stat().st_mtime_ns
+
+    def _starter(self):
+        doc = json.loads(BLANK.read_text(encoding="utf-8"))
+        rel = os.path.relpath(check.SCHEMA_DIR / "template.schema.json", self.template_path.parent)
+        return json.dumps({"$schema": Path(rel).as_posix(), **doc}, indent=2) + "\n"
+
+    # ---- operations called by the page --------------------------------------------------
+
+    def doc(self):
+        """Everything the page needs to start."""
+        with self._lock:
+            return {
+                "name": self.template_path.name,
+                "state_name": self.state_path.name,
+                "template": self._read(self.template_path, self._starter()),
+                "state": self._read(self.state_path, "{}\n"),
+                "schema": self.schema,
+                "preview": f"{self.preview.url}#token={self.preview.token}",
+                "mode": self.preview.mode,
+            }
+
+    def draft(self, template_text, state_text):
+        """Check a draft; if it has no errors, show it in the preview.
+        Returns {"problems": [{file, path, message, level}], "langs": [...], "shown": bool}."""
+        problems = []
+
+        def add(file, level, text):
+            path, sep, message = text.partition(": ")
+            problems.append({"file": file, "level": level, "path": path if sep else "", "message": message if sep else text})
+
+        doc = state = None
+        try:
+            doc = json.loads(template_text)
+        except ValueError as e:
+            add("template", "error", f"not valid JSON: {e}")
+        try:
+            state = json.loads(state_text) if state_text.strip() else {}
+            if not isinstance(state, dict):
+                state = None
+                add("state", "error", "test data must be a JSON object")
+        except ValueError as e:
+            add("state", "error", f"not valid JSON: {e}")
+        if doc is None:
+            return {"problems": problems, "langs": [], "shown": False}
+
+        found = check.check_template(doc, self.template_path.parent, self.schema, "web", state)
+        for text in found:
+            # a binding without test data is no reason to hide the preview
+            add("template", "warning" if text.startswith("state:") else "error", text)
+        errors = [p for p in problems if p["level"] == "error"]
+        if not any(p["file"] == "template" for p in errors):
+            web_only = check.web_only_types(self.schema)
+            for el, path, _parent in check.elements(doc["root"]):
+                if el["type"] in web_only:
+                    add("template", "info", f"{path}: {el['type']} is web only; the native renderer refuses this template")
+        shown = False
+        if not errors:
+            with self._lock:
+                if state_text != self._state_text:  # keep what was typed in the preview otherwise
+                    self.preview.state = state
+                    self._state_text = state_text
+                for el, _path, _parent in check.elements(doc["root"]):
+                    if el["type"] == "table" and el.get("paged"):
+                        self.preview._rows[el["id"]] = self._sample_rows(el)
+                try:
+                    self.preview.load(doc)
+                    shown = True
+                except (ValueError, OSError) as e:
+                    add("template", "error", str(e))
+        langs = sorted(doc.get("i18n", {})) if isinstance(doc, dict) and isinstance(doc.get("i18n"), dict) else []
+        return {"problems": problems, "langs": langs, "shown": shown}
+
+    @staticmethod
+    def _sample_rows(table):
+        keys = [c["key"] for c in table["columns"]]
+        row_key = table.get("row_key", "id")
+
+        def provider(offset, count, sort):
+            numbers = range(offset, min(offset + count, SAMPLE_ROWS))
+            if sort and sort.get("dir") == "desc":
+                numbers = [SAMPLE_ROWS - 1 - n for n in numbers]
+            return SAMPLE_ROWS, [{**{k: f"{k} {n + 1}" for k in keys}, row_key: n + 1} for n in numbers]
+        return provider
+
+    def save(self, template_text, state_text, force=False):
+        """Write both files (the test data file only if it exists or has content)."""
+        with self._lock:
+            self._write(self.template_path, template_text, force)
+            if self.state_path.exists() or state_text.strip() not in ("", "{}"):
+                self._write(self.state_path, state_text, force)
+        log.info("saved %s", self.template_path)
+
+    def view(self, lang=None, mode=None):
+        if mode:
+            self.preview.set_mode(mode)
+        if lang:
+            self.preview.set_lang(lang)
+
+    # ---- server -----------------------------------------------------------------------
+
+    def start(self, host="127.0.0.1", port=0):
+        designer = self
+        self.preview.start()
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, fmt, *args):
+                log.debug("http %s", fmt % args)
+
+            def reply(self, status, body, content_type="application/json"):
+                if not isinstance(body, bytes):
+                    body = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def allowed(self):
+                """API calls need the token; a page from another site is refused."""
+                origin = self.headers.get("Origin")
+                if origin and urlsplit(origin).netloc != self.headers.get("Host"):
+                    log.warning("request refused: origin %s does not match host %s", origin, self.headers.get("Host"))
+                    self.reply(403, {"error": "foreign origin"})
+                    return False
+                if not hmac.compare_digest(self.headers.get("X-Uikit-Token", ""), designer.token):
+                    self.reply(403, {"error": "access token missing or wrong"})
+                    return False
+                return True
+
+            def do_GET(self):
+                path = urlsplit(self.path).path
+                if path == "/api/doc":
+                    return self.allowed() and self.reply(200, designer.doc())
+                if path.endswith("/template.schema.json"):
+                    # the editor asks for the schema under whatever path "$schema" points to
+                    return self.reply(200, designer.schema)
+                rel = "index.html" if path == "/" else path.lstrip("/")
+                file = (WEB_DIR / rel).resolve()
+                if WEB_DIR.resolve() not in file.parents or not file.is_file():
+                    return self.reply(404, {"error": "not found"})
+                self.reply(200, file.read_bytes(), mimetypes.guess_type(file.name)[0] or "application/octet-stream")
+
+            def do_POST(self):
+                if not self.allowed():
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", ""))
+                    if not 0 <= length <= MAX_BODY:
+                        return self.reply(413, {"error": "request too large"})
+                    body = json.loads(self.rfile.read(length))
+                    path = urlsplit(self.path).path
+                    if path in ("/api/draft", "/api/save"):
+                        template, state = body["template"], body["state"]
+                        if not isinstance(template, str) or not isinstance(state, str):
+                            raise ValueError("template and state must be strings")
+                        if path == "/api/save":
+                            designer.save(template, state, body.get("force") is True)
+                        return self.reply(200, designer.draft(template, state))
+                    if path == "/api/view":
+                        designer.view(body.get("lang"), body.get("mode"))
+                        return self.reply(200, {})
+                    self.reply(404, {"error": "not found"})
+                except Conflict as e:
+                    self.reply(409, {"error": str(e)})
+                except (ValueError, KeyError, TypeError) as e:
+                    self.reply(400, {"error": f"bad request: {e}"})
+                except OSError as e:
+                    log.exception("request %s failed", self.path)
+                    self.reply(500, {"error": f"{type(e).__name__}: {e}"})
+
+        mimetypes.add_type("text/javascript", ".js")
+        self._server = ThreadingHTTPServer((host, port), Handler)
+        self._server.daemon_threads = True
+        self.url = f"http://{host}:{self._server.server_address[1]}/"
+        threading.Thread(target=self._server.serve_forever, daemon=True, name="designer-server").start()
+        log.info("designer on %s, preview on %s", self.url, self.preview.url)
+        return self.url
+
+    def close(self):
+        self.preview.close()
+        self._server.shutdown()
+        self._server.server_close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("template", type=Path, help="template file (*.ui.json); created on first save if missing")
+    parser.add_argument("--state", type=Path, help="test data file (default: <name>.state.json next to the template)")
+    parser.add_argument("--theme", type=Path, help="theme file (default: the framework's default theme)")
+    parser.add_argument("--port", type=int, default=0, help="port of the designer (default: a free one)")
+    parser.add_argument("--no-browser", action="store_true", help="print the address instead of opening the browser")
+    parser.add_argument("--verbose", action="store_true", help="debug log")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    if not args.template.parent.is_dir():
+        parser.error(f"folder {args.template.parent} does not exist")
+    try:
+        designer = Designer(args.template, args.state, args.theme)
+    except (ValueError, OSError) as e:
+        parser.error(str(e))
+    full = designer.start(port=args.port) + f"#token={designer.token}"
+    if args.no_browser or not webbrowser.open(full):
+        print(f"Open in the browser: {full}", flush=True)  # not via logging: contains the token
+    try:
+        threading.Event().wait()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        designer.close()
+
+
+if __name__ == "__main__":
+    main()

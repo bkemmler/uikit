@@ -1,0 +1,11 @@
+{
+  "uikit": 1,
+  "root": {
+    "type": "window",
+    "title": "New window",
+    "padding": "m",
+    "children": [
+      { "type": "text", "text": "Hello", "style": "heading" }
+    ]
+  }
+}
