@@ -6,8 +6,7 @@ Requirements and status: [REQUIREMENTS.md](REQUIREMENTS.md) (German).
 
 **State of the project:** format, protocol, check command, the web renderer and the Python
 library exist. The catalog application runs in the browser. The native display program
-(Rust + Slint, `native/`) is written but **has not been compiled or run yet**; expect compiler
-errors on the first build. Still missing: PowerShell library, designer stage 2 (drag and
+(Rust + Slint, `native/`) builds on Linux (first build 2026-12-19, cargo 1.100.1). Still missing: PowerShell library, designer stage 2 (drag and
 drop). The designer (stage 1) is
 built and was reviewed in a browser on Linux (2026-12-19). The web renderer has logic tests and was reviewed by
 hand in the browser with the catalog; it has no automated rendering test.
@@ -201,8 +200,8 @@ between editor and preview.
 style `fluent`). It contains no application logic: the application starts it, and it
 connects back over the same WebSocket protocol the browser uses.
 
-**State: written without a Rust toolchain, never compiled, never run.** Only the generated
-Slint markup was checked (through a throwaway Python port, for the catalog, light and dark).
+State: version 0.1, built on Linux with cargo 1.100.1 (2026-12-19). No automated test opens a
+window; the limits below come from the design, not from systematic testing.
 
 Prerequisites: Rust (stable, via rustup) and on Debian/Ubuntu roughly these packages (list
 not verified): `build-essential pkg-config libfontconfig-dev libxkbcommon-dev

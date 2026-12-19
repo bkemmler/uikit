@@ -56,7 +56,7 @@ erst, wenn sie auch nativ laufen; die Nur-Web-Elemente sind damit fertig.
 - ✅ R4.1 Web-Darstellung läuft im Browser (kein eigenes Webview-Fenster). Katalog vom Nutzer im Browser angesehen 2026-12-19.
 - ✅ R4.2 Web-Bausteine: Web Awesome (kostenloser Kern) plus freie Tabellen-Bibliothek, keine Bezahlversion. Web Awesome 3.16.0, Tabulator 6.7.1, Chart.js 4.6.3, alle MIT. Angesehen 2026-12-19.
 - 🔧 R4.3 Web-Darstellung läuft ohne CDN, alle Dateien lokal ausgeliefert. Bibliotheken liegen unter `web/vendor/`; im Browser (Netzwerk-Ansicht) noch nicht gegengeprüft.
-- 🔧 R4.4 Natives Anzeigeprogramm als eigenständiger Prozess; Technik Slint (durch R9.1 bestätigt). Rust + Slint (Entscheidung 2026-12-19), `native/`. Ohne Rust-Werkzeuge geschrieben: nie übersetzt, nie gelaufen. Nur das erzeugte Slint-Markup für den Katalog wurde über eine Python-Nachbildung geprüft.
+- 🔧 R4.4 Natives Anzeigeprogramm als eigenständiger Prozess; Technik Slint (durch R9.1 bestätigt). Rust + Slint (Entscheidung 2026-12-19), `native/`. Erster Build durch den Nutzer 2026-12-19 (cargo 1.100.1) ohne Änderung am Quelltext durchgelaufen; `uikit-native --help` läuft. Offen: Ergebnis von `cargo test` und Sichtprüfung des Fensters festhalten.
 - 🔧 R4.5 Natives Programm verweigert den Start bei "nur Web"-Elementen und listet sie auf. Python-Seite getestet (`tests/test_native.py`, 2026-12-19); Rust-Seite (Exit-Code 2) nicht gelaufen.
 - 🔧 R4.6 Natives Programm zuerst nur für Linux; Windows/macOS per automatischem Build bei Bedarf. Kein automatischer Build eingerichtet.
 - ⬜ R4.7 Web oder nativ wird je Projekt bei der Entwicklung fest verdrahtet (kein Anwender-Schalter).
@@ -119,7 +119,7 @@ erst, wenn sie auch nativ laufen; die Nur-Web-Elemente sind damit fertig.
 - ✅ R10.2 Schritt 2: Format-Schema, Protokoll, Theme-Datei, Katalog-Anwendung. Abgeschlossen 2026-12-19; Katalog besteht die Prüfung für Web, für nativ werden genau die vier Nur-Web-Elemente gemeldet.
 - 🔧 R10.3 Schritt 3: Web-Darstellung und Python-Bibliothek, dann Netwatcher umstellen (Web-Pilot). Darstellung und Bibliothek gebaut 2026-12-19; Sichtprüfung im Browser bestanden 2026-12-19 (nach Fix des Web-Awesome-Basispfads); offen: die Umstellung von Netwatcher (eigene Session im Netwatcher-Ordner).
 - 🔧 R10.4 Schritt 4: Designer Stufe 1. Gebaut und im Browser geprüft 2026-12-19; native Vorschau gebaut, nicht gesehen (R6.3).
-- 🔧 R10.5 Schritt 5: natives Anzeigeprogramm, dann ncmd umstellen (nativer Pilot, Python). Programm geschrieben 2026-12-19, noch nicht übersetzt; offen: erster Build mit Fehlerkorrektur, Sichtprüfung, Umstellung von ncmd (eigene Session im ncmd-Ordner).
+- 🔧 R10.5 Schritt 5: natives Anzeigeprogramm, dann ncmd umstellen (nativer Pilot, Python). Programm geschrieben und gebaut 2026-12-19; offen: Sichtprüfung festhalten, Umstellung von ncmd (eigene Session im ncmd-Ordner).
 - ⬜ R10.6 Schritt 6: PowerShell-Bibliothek, dann pwshui umstellen.
 - ⬜ R10.7 Schritt 7: Gap-Sammelskript, sobald das zweite Projekt läuft.
 - ⬜ R10.8 Übrige Projekte (z. B. MyTasks) erst bei der nächsten größeren Überarbeitung.

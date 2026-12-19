@@ -5,7 +5,7 @@ Language-neutral contract between an **application** (Python, PowerShell, Go, ..
 exactly this protocol; the application does not need to know which one is connected.
 
 Status: implemented by the Python library (`python/uikit/app.py`), the web renderer (`web/`)
-and the native display program (`native/`, not compiled or run yet).
+and the native display program (`native/`).
 
 ## Transport
 
