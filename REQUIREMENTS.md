@@ -1,0 +1,110 @@
+# Requirements: uikit (Arbeitsname)
+
+UI-Framework für alle künftigen Projekte mit grafischer Oberfläche. Ein Template, zwei
+Darstellungen (Web und nativ), sprachneutrales Protokoll.
+
+Status: ⬜ offen, 🔧 implementiert, ✅ getestet. Stand: 2026-12-19 (Ergebnis der Grill-Session).
+
+## 1 Ziel und Umfang
+- ⬜ R1.1 Standard für alle neuen Projekte mit grafischer Oberfläche, privat und beruflich.
+- ⬜ R1.2 Ausgenommen: Terminal-/SSH-Werkzeuge und frei gezeichnete Oberflächen (3D, Video).
+- ⬜ R1.3 Anwendungen sind datenzentriert (Formulare, Tabellen, Bäume, Dialoge, Dashboards).
+- ⬜ R1.4 Mobil nur als Web im WebView; MyChecker und Kochen bleiben unverändert.
+- ⬜ R1.5 Betrieb als lokales Einzelplatz-Werkzeug und als Dienst im LXC.
+- ⬜ R1.6 Keine eigene Benutzerverwaltung; Anmeldung und TLS macht der Reverse-Proxy.
+
+## 2 Template und Theme
+- ⬜ R2.1 Template beschreibt die Oberfläche als JSON-Datei, zur Laufzeit geladen, ohne Neukompilieren.
+- ⬜ R2.2 JSON-Schema für das Template-Format (Prüfung und Eingabehilfe im Editor).
+- ⬜ R2.3 Template-Format trägt eine eigene Versionsnummer; ältere Templates bleiben ladbar.
+- ⬜ R2.4 Keine Logik im Template: nur Datenfelder und Ereignisnamen.
+- ⬜ R2.5 Ausnahme zu R2.4: einfache Bedingungen für Sichtbar/Gesperrt.
+- ⬜ R2.6 Eingabeprüfung (Pflichtfeld, Bereich, Muster) wird im Template beschrieben.
+- ⬜ R2.7 Gemeinsame Theme-Datei (Farben, Schriften, Abstände, Rundungen) für beide Darstellungen.
+- ⬜ R2.8 Hell- und Dunkel-Theme.
+- ⬜ R2.9 Grundlook beider Darstellungen sichtbar verwandt, nicht pixelgleich.
+- ⬜ R2.10 Mehrsprachigkeit DE/EN.
+- ⬜ R2.11 Templates ändert nur der Entwickler (kein Endanwender-Editor, keine Rechteverwaltung).
+
+## 3 Elemente (Version 1)
+- ⬜ R3.1 Fenster/Seite
+- ⬜ R3.2 Layout: Zeile, Spalte, Raster
+- ⬜ R3.3 Tabs
+- ⬜ R3.4 Geteilte Fläche (Splitter)
+- ⬜ R3.5 Text
+- ⬜ R3.6 Eingabefeld
+- ⬜ R3.7 Auswahlliste
+- ⬜ R3.8 Checkbox/Schalter
+- ⬜ R3.9 Knopf
+- ⬜ R3.10 Tabelle, virtuell (100.000 Zeilen), sortierbar, seitenweises Nachladen
+- ⬜ R3.11 Baum
+- ⬜ R3.12 Menü/Werkzeugleiste
+- ⬜ R3.13 Dialog
+- ⬜ R3.14 Statuszeile
+- ⬜ R3.15 Meldung (Toast)
+- ⬜ R3.16 Nur Web: Chart
+- ⬜ R3.17 Nur Web: formatierter Text
+- ⬜ R3.18 Nur Web: Einschub-Element für Sonderfälle
+- ⬜ R3.19 Jedes Element ist im Katalog als "beide" oder "nur Web" markiert.
+- ⬜ R3.20 Weitere Elemente nur, wenn ein Projekt sie braucht (über Gap-Datei, R8).
+
+## 4 Darstellungen
+- ⬜ R4.1 Web-Darstellung läuft im Browser (kein eigenes Webview-Fenster).
+- ⬜ R4.2 Web-Bausteine: Web Awesome (kostenloser Kern) plus freie Tabellen-Bibliothek, keine Bezahlversion.
+- ⬜ R4.3 Web-Darstellung läuft ohne CDN, alle Dateien lokal ausgeliefert.
+- ⬜ R4.4 Natives Anzeigeprogramm als eigenständiger Prozess; Technik Slint, vorbehaltlich R9.1.
+- ⬜ R4.5 Natives Programm verweigert den Start bei "nur Web"-Elementen und listet sie auf.
+- ⬜ R4.6 Natives Programm zuerst nur für Linux; Windows/macOS per automatischem Build bei Bedarf.
+- ⬜ R4.7 Web oder nativ wird je Projekt bei der Entwicklung fest verdrahtet (kein Anwender-Schalter).
+
+## 5 Protokoll und Sprachbibliotheken
+- ⬜ R5.1 Ein JSON-Protokoll über WebSocket für beide Darstellungen: Zustand hin, Ereignisse zurück.
+- ⬜ R5.2 Nach dem Erstzustand werden nur Änderungen übertragen.
+- ⬜ R5.3 Protokoll trägt eine Versionsnummer und ist dokumentiert (sprachneutral).
+- ⬜ R5.4 Lokal: Bindung an localhost plus Zugriffstoken.
+- ⬜ R5.5 Bibliothek für Python.
+- ⬜ R5.6 Bibliothek für PowerShell 7.
+- ⬜ R5.7 Go und Rust zurückgestellt, bis ein Projekt sie braucht.
+
+## 6 Designer
+- ⬜ R6.1 Designer als Web-Anwendung (läuft unter Linux und macOS).
+- ⬜ R6.2 Stufe 1: Texteditor mit Schema-Hilfe, eingebettete Web-Live-Vorschau, Testdaten.
+- ⬜ R6.3 Stufe 1: native Vorschau als zweites Fenster.
+- ⬜ R6.4 Designer warnt beim Einfügen von "nur Web"-Elementen.
+- ⬜ R6.5 Stufe 2: Drag-and-drop mit Eigenschaften-Panel, erst nach zwei laufenden Projekten.
+
+## 7 Test und Auslieferung
+- ⬜ R7.1 Katalog-Anwendung zeigt jedes Element einmal, in beiden Darstellungen.
+- ⬜ R7.2 Prüfbefehl: Template gegen Schema und "nur Web"-Markierung prüfen.
+- ⬜ R7.3 Ein Git-Repository mit gemeinsamer Versionsnummer für alle Teile.
+- ⬜ R7.4 Projekte binden eine feste Framework-Version ein.
+- ⬜ R7.5 README (Englisch) je Teil: Zweck, Aufruf, Parameter, Voraussetzungen.
+- ⬜ R7.6 Später, bei Bedarf: automatische Klick-Tests, Barrierefreiheit, Druck/PDF.
+
+## 8 Gap-Datei
+- ⬜ R8.1 Projekte führen `FRAMEWORK-GAPS.md`: Datum, Darstellung, gewünschte Funktion, Anlass, Zwischenlösung.
+- ⬜ R8.2 Status je Lücke: ⬜ offen, 🔧 im Framework umgesetzt, ✅ im Projekt übernommen.
+- ⬜ R8.3 Regel für die Projekt-`CLAUDE.md`: Lücke eintragen und Zwischenlösung bauen, Framework nicht aus dem Projekt heraus ändern.
+- ⬜ R8.4 Sammelskript im Framework liest die Gap-Dateien aus einer Liste von Projektpfaden.
+
+## 9 Vorab-Prüfungen (vor dem Bau)
+- ⬜ R9.1 Messung Web gegen Slint: Liste mit 100.000 Einträgen, Startzeit, Speicher, Scrollen, Tastatur-Reaktion.
+- ⬜ R9.2 Slint-Lizenz (Royalty-free, Pflichthinweis) auf der Herstellerseite prüfen.
+- ⬜ R9.3 Umfang des kostenlosen Web-Awesome-Kerns prüfen (Auswahlliste, Baum).
+- ⬜ R9.4 Tabellen-Bibliothek auswählen (frei, virtuell, lokal auslieferbar).
+- ⬜ R9.5 Fällt Slint durch: Qt und egui mit eigener Messung vorlegen; Schritte 2 bis 4 laufen weiter.
+
+## 10 Reihenfolge und Piloten
+- ⬜ R10.1 Schritt 1: Vorab-Prüfungen (R9).
+- ⬜ R10.2 Schritt 2: Format-Schema, Protokoll, Theme-Datei, Katalog-Anwendung.
+- ⬜ R10.3 Schritt 3: Web-Darstellung und Python-Bibliothek, dann Netwatcher umstellen (Web-Pilot).
+- ⬜ R10.4 Schritt 4: Designer Stufe 1.
+- ⬜ R10.5 Schritt 5: natives Anzeigeprogramm, dann ncmd umstellen (nativer Pilot, Python).
+- ⬜ R10.6 Schritt 6: PowerShell-Bibliothek, dann pwshui umstellen.
+- ⬜ R10.7 Schritt 7: Gap-Sammelskript, sobald das zweite Projekt läuft.
+- ⬜ R10.8 Übrige Projekte (z. B. MyTasks) erst bei der nächsten größeren Überarbeitung.
+
+## Bewusst akzeptiert
+- Aufwand von Wochen bis Monaten und dauerhafte Pflege zweier Darstellungen.
+- Slint-Lizenz mit Pflichthinweis als einzige Ausnahme von "nur freizügige Lizenzen" (MIT/Apache/BSD).
+- Name `uikit` ist ein Arbeitsname.
