@@ -6,8 +6,10 @@ Requirements and status: [REQUIREMENTS.md](REQUIREMENTS.md) (German).
 
 **State of the project:** format, protocol, check command, the web renderer and the Python
 library exist. The catalog application runs in the browser. The native display program
-(Rust + Slint, `native/`) builds on Linux (first build 2026-12-19, cargo 1.100.1). Still missing: PowerShell library, designer stage 2 (drag and
-drop). The designer (stage 1) is
+(Rust + Slint, `native/`) builds on Linux (first build 2026-12-19, cargo 1.100.1). The
+PowerShell library (`powershell/uikit/`) passes its self-test on Linux; it has not been run on
+Windows or macOS and not yet been looked at in a real browser. Still missing: designer stage 2
+(drag and drop). The designer (stage 1) is
 built and was reviewed in a browser on Linux (2026-12-19). The web renderer has logic tests and was reviewed by
 hand in the browser with the catalog; it has no automated rendering test.
 
@@ -28,6 +30,8 @@ turns on debug logging.
 | Path | Content |
 |---|---|
 | `python/uikit/` | Python library: WebSocket server, state, events (`app.py`) and the check command (`check.py`). |
+| `powershell/uikit/` | PowerShell 7 library (`uikit.psm1`), same protocol and behaviour as the Python library. |
+| `powershell/Start-UikitCatalog.ps1` | The catalog application driven by the PowerShell library; example of its use. |
 | `web/` | Web renderer (`index.html`, `uikit.js`, `uikit.css`, `core.js`) and vendored libraries (`vendor/`). |
 | `catalog/app.py` | Catalog application: example for every part of the Python library. |
 | `designer/` | Designer, stage 1: text editor with schema help and live preview (`app.py`, `web/`). |
@@ -38,7 +42,7 @@ turns on debug logging.
 | `docs/protocol.md` | Protocol between application and renderer, version 1. |
 | `catalog/` | Catalog template showing every element once, with test state and DE/EN texts. |
 | `tools/uikit_check.py` | Check command for templates and themes (wrapper around `python/uikit/check.py`). |
-| `tests/` | Self-tests: check command, Python library, catalog application, web logic. |
+| `tests/` | Self-tests: check command, Python library, PowerShell library, catalog application, web logic. |
 | `bench/` | Measurement web vs. Slint (see `bench/README.md`). |
 
 ## Template in short
@@ -134,6 +138,74 @@ Behaviour worth knowing:
   written to the log. The renderer removes it from the address bar after reading it.
 - Requests with a foreign `Origin` header are refused (403). Behind a reverse proxy the proxy
   must pass the original `Host` header through, and it does TLS and login.
+
+## PowerShell library
+
+Prerequisite: PowerShell 7 (`pwsh`), no further modules. Developed and tested on Linux.
+
+```powershell
+Import-Module ./powershell/uikit
+
+$app = New-UikitApp -Template my.ui.json -State @{ form = @{ name = '' }; status = '' } -LogPath (Join-Path (Get-Location) 'my.log')
+
+$app.On('form.save', { param($data, $app)          # event name from the template
+    $app.Set('status', 'saved ' + $app.Get('form.name'))
+    $app.Notify('@msg.saved', 'success')
+})
+
+$app.Rows('log', { param($offset, $count, $sort)   # sort: @{ key; dir } or $null
+    @{ total = $all.Count; rows = @($all | Select-Object -Skip $offset -First $count) }
+})
+
+$app.Run()                                         # blocks; opens the browser
+```
+
+Try it with the catalog (`-Native` opens the native display program, `-NoBrowser` prints the
+address, `-Port N`, `-LogPath FILE`; exit codes `0` closed, `2` native program missing, `1` error):
+
+```bash
+pwsh -NoProfile -File powershell/Start-UikitCatalog.ps1
+```
+
+| `New-UikitApp` parameter | Meaning |
+|---|---|
+| `-Template` | Template file; checked on load, problems end in an error listing them. |
+| `-State` | Start state: nested hashtables and arrays (not `PSCustomObject`). |
+| `-Theme` | Theme file. Default: `themes/default.theme.json`. |
+| `-Mode` | `light`, `dark` or `system` (default). |
+| `-Lang` | Fixed language; default is the language of the renderer, then `default_lang`. |
+| `-Address`, `-Port` | Default `127.0.0.1` and `0` (a free port). |
+| `-NoToken` | No access token; only behind a reverse proxy that authenticates. |
+| `-Renderer` | `web` (default) or `native`; `native` refuses templates with web-only elements. |
+| `-Document` | Template as hashtable instead of the file content (the file path still locates the language files). |
+| `-LogPath` | Log file. Without it the library logs to the console only. |
+
+| Method | Meaning |
+|---|---|
+| `Get(path[, default])`, `Set(path, value)`, `Update(@{ path = value })`, `Remove(path)` | Read and change the state; changes go to all connected renderers as `patch`. |
+| `On(name, { param($data, $app) })` | Event handler. `On('*', { param($name, $data, $app) })` catches every event without its own handler. |
+| `Rows(id, { param($offset, $count, $sort) })` | Row provider of a paged table; returns `@{ total; rows }`, at most 1000 rows per request. |
+| `RefreshRows(id)`, `Notify(text[, level[, timeout]])` | As in the Python library. |
+| `SetLang(lang)`, `SetMode(mode)`, `Load()`, `Load(doc)` | Switch language or light/dark, or re-read template, theme and texts. |
+| `Start()`, `Url`, `Step(timeoutMs)`, `Run()`, `Run($false)`, `Close()` | `Run` blocks until `Close()` or until the native window ends; `Run($false)` prints the address instead of opening the browser. |
+
+`Find-UikitNative` returns the path of the native display program or `$null`. Full help:
+`Get-Help New-UikitApp -Full`.
+
+Everything under "Behaviour worth knowing" above also holds here. Differences and limits:
+
+- One thread: handlers run inside `Run()` (or your own loop around `Start()` and `Step()`), so
+  a slow handler holds up every renderer. There is no background server as in Python.
+- The template is checked against the schema only. Unique ids, table rules, translation keys
+  and bindings are checked by `tools/uikit_check.py`, which needs Python.
+- The schema check is a port of the one in `python/uikit/check.py` (PowerShell's `Test-Json`
+  needs about 30 seconds for the template schema). Extend both together.
+- The server is .NET `HttpListener`. If Windows refuses `127.0.0.1` without admin rights the
+  library falls back to `localhost`; this fallback, Windows, macOS and addresses other than
+  `127.0.0.1` are untested.
+- With `-Port 0` the free port is looked up and then opened in a second step; in rare cases
+  another program can take it in between and `Start()` fails.
+- No module manifest (`.psd1`); import the folder or `uikit.psm1` by path.
 
 ## Web renderer
 
@@ -263,9 +335,15 @@ python3 -m unittest discover tests
 node --test tests/test_core.mjs tests/test_locate.mjs
 ```
 
+```bash
+pwsh -NoProfile -File tests/Test-UikitPowerShell.ps1
+```
+
 The first covers check command, Python library (own WebSocket client), catalog application,
 designer server and the start of the native program (with a stand-in script, so no Rust is
-needed); the second the template logic of the web renderer (`web/core.js`) and the
+needed). Where `pwsh` is installed it also runs the PowerShell self-test (third command) and
+drives the PowerShell catalog with the Python test client; without `pwsh` these are skipped.
+The second covers the template logic of the web renderer (`web/core.js`) and the
 problem locator of the designer (Node 20 or newer). The pages themselves (`web/uikit.js`,
 `designer/web/designer.js`) have no automated test. The native program has its own unit tests
 (`cargo test`, see above).

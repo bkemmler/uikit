@@ -1,0 +1,267 @@
+#Requires -Version 7.0
+
+<#
+.SYNOPSIS
+Self-test of the PowerShell library (powershell/uikit): round trip with a WebSocket client.
+.DESCRIPTION
+Runs in one process without a browser: the application is stepped in this thread, the test
+client (.NET ClientWebSocket, raw TCP for HTTP) waits in between. Needs nothing but PowerShell 7.
+Exit code 0: all checks passed; 1: at least one failed.
+.EXAMPLE
+pwsh -NoProfile -File tests/Test-UikitPowerShell.ps1
+.NOTES
+Version 0.1.0
+0.1.0 - first version
+#>
+param()
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$root = Split-Path $PSScriptRoot -Parent
+Import-Module (Join-Path $root 'powershell' 'uikit') -Force
+$catalog = Join-Path $root 'catalog'
+$template = Join-Path $catalog 'catalog.ui.json'
+$tmp = if ($env:TMPDIR) { $env:TMPDIR } else { [System.IO.Path]::GetTempPath() }
+$logFile = Join-Path $tmp 'uikit_ps_test.log'
+$none = [System.Threading.CancellationToken]::None
+$script:failed = 0
+$script:checks = 0
+$script:app = $null
+
+function Assert-Equal {
+    param($Actual, $Expected, [string]$Name)
+    $script:checks++
+    $a = ConvertTo-Json -InputObject $Actual -Depth 20 -Compress
+    $e = ConvertTo-Json -InputObject $Expected -Depth 20 -Compress
+    if ($a -cne $e) {
+        $script:failed++
+        Write-Host "FAIL $Name`n     got      $a`n     expected $e" -ForegroundColor Red
+    }
+}
+
+function Wait-Task {
+    # Step the application until the client's task is done.
+    param([System.Threading.Tasks.Task]$Task)
+    $end = [DateTime]::UtcNow.AddSeconds(10)
+    while (-not $Task.IsCompleted) {
+        if ([DateTime]::UtcNow -gt $end) { throw 'timeout while waiting for the application' }
+        $script:app.Step(20)
+    }
+}
+
+function New-State {
+    ConvertFrom-Json -InputObject (Get-Content -LiteralPath (Join-Path $catalog 'state.json') -Raw) -AsHashtable -DateKind String
+}
+
+function Start-TestApp {
+    if ($script:app) { $script:app.Close() }
+    if (Test-Path -LiteralPath $logFile) { Remove-Item -LiteralPath $logFile }
+    $script:app = New-UikitApp -Template $template -State (New-State) -LogPath $logFile
+    $null = $script:app.Start()
+}
+
+function Connect-Client {
+    # Returns the client socket; .State is not Open if the application refused it.
+    param([string]$Origin)
+    $client = [System.Net.WebSockets.ClientWebSocket]::new()
+    if ($Origin) { $client.Options.SetRequestHeader('Origin', $Origin) }
+    Wait-Task ($client.ConnectAsync([uri]"ws://127.0.0.1:$($script:app.Port)/ws", $none))
+    $client
+}
+
+function Send-Message {
+    param($Client, $Message)
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $Message -Depth 20 -Compress))
+    Wait-Task ($Client.SendAsync([System.ArraySegment[byte]]::new($bytes), 'Text', $true, $none))
+}
+
+function Receive-Message {
+    param($Client)
+    $buffer = [byte[]]::new(65536)
+    $data = [System.IO.MemoryStream]::new()
+    while ($true) {
+        $task = $Client.ReceiveAsync([System.ArraySegment[byte]]::new($buffer), $none)
+        Wait-Task $task
+        if (-not $task.IsCompletedSuccessfully -or $task.Result.MessageType -ne 'Text') { return @{ type = '_closed' } }
+        $data.Write($buffer, 0, $task.Result.Count)
+        if ($task.Result.EndOfMessage) { break }
+    }
+    ConvertFrom-Json -InputObject ([System.Text.Encoding]::UTF8.GetString($data.ToArray())) -AsHashtable -DateKind String -NoEnumerate
+}
+
+function Connect-Renderer {
+    # A client that said hello; returns client and init message.
+    param([hashtable]$Extra = @{})
+    $client = Connect-Client
+    Send-Message $client (@{ type = 'hello'; protocol = 1; renderer = 'web'; token = $script:app.Token } + $Extra)
+    $init = Receive-Message $client
+    Assert-Equal $init['type'] 'init' 'hello is answered with init'
+    @{ Client = $client; Init = $init }
+}
+
+function Get-Http {
+    # Raw request, so that '..' in the path reaches the application as written.
+    param([string]$Path)
+    $tcp = [System.Net.Sockets.TcpClient]::new('127.0.0.1', $script:app.Port)
+    try {
+        $stream = $tcp.GetStream()
+        $request = [System.Text.Encoding]::ASCII.GetBytes("GET $Path HTTP/1.1`r`nHost: 127.0.0.1:$($script:app.Port)`r`nConnection: close`r`n`r`n")
+        $stream.Write($request, 0, $request.Length)
+        $buffer = [byte[]]::new(8192)
+        $task = $stream.ReadAsync($buffer, 0, $buffer.Length)
+        Wait-Task $task
+        $head = [System.Text.Encoding]::ASCII.GetString($buffer, 0, $task.Result)
+        $type = if ($head -match '(?im)^Content-Type: *(\S+)') { $Matches[1] } else { '' }
+        @{ Status = [int]($head -split ' ')[1]; Type = $type; Head = $head }
+    } finally { $tcp.Dispose() }
+}
+
+try {
+    # ---- hello ------------------------------------------------------------------------
+    Start-TestApp
+    $r = Connect-Renderer
+    $init = $r.Init
+    Assert-Equal @($init['protocol'], $init['template']['uikit'], $init['mode'], $init['lang']) @(1, 1, 'system', 'en') 'init carries protocol, template, mode, language'
+    Assert-Equal $init['state']['form']['name'] 'nas01' 'init carries the state'
+    Assert-Equal $init['state']['form']['date'] '2026-12-19' 'a date in the state stays text'
+    Assert-Equal ($init['theme'] -is [System.Collections.IDictionary]) $true 'init carries the theme'
+    Assert-Equal ($init['i18n'].Count -gt 0) $true 'init carries the texts'
+    Assert-Equal $init['state']['sites'].Count 2 'arrays in the state stay arrays'
+    Assert-Equal (Connect-Renderer @{ lang = 'de' }).Init['lang'] 'de' 'language of the renderer is used'
+    Assert-Equal (Connect-Renderer @{ lang = 'xx' }).Init['lang'] 'en' 'unknown language falls back to the default'
+
+    foreach ($token in 'wrong', $null) {
+        $c = Connect-Client
+        Send-Message $c @{ type = 'hello'; protocol = 1; token = $token }
+        Assert-Equal (Receive-Message $c)['code'] 'bad_token' "token '$token' is refused"
+        Assert-Equal (Receive-Message $c)['type'] '_closed' 'connection is closed after a bad token'
+    }
+    $c = Connect-Client
+    Send-Message $c @{ type = 'hello'; protocol = 2; token = $script:app.Token }
+    Assert-Equal (Receive-Message $c)['code'] 'protocol_mismatch' 'other protocol version is refused'
+    $c = Connect-Client
+    Send-Message $c @{ type = 'event'; name = 'form.save' }
+    Assert-Equal (Receive-Message $c)['code'] 'bad_message' 'nothing works before hello'
+    Assert-Equal (Receive-Message $c)['type'] '_closed' 'connection is closed after a wrong first message'
+    $c = Connect-Client
+    Wait-Task ($c.SendAsync([System.ArraySegment[byte]]::new([System.Text.Encoding]::UTF8.GetBytes('{nope')), 'Text', $true, $none))
+    Assert-Equal (Receive-Message $c)['code'] 'bad_message' 'broken JSON is refused'
+    Assert-Equal (Get-Content -LiteralPath $logFile -Raw).Contains($script:app.Token) $false 'the token is not in the log'
+    Assert-Equal ((Get-Content -LiteralPath $logFile -Raw) -match 'renderer connected \(web\)') $true 'connections are in the log'
+
+    # ---- change -----------------------------------------------------------------------
+    Start-TestApp
+    $a = (Connect-Renderer).Client
+    $b = (Connect-Renderer).Client
+    Send-Message $a @{ type = 'change'; path = 'form.name'; value = 'nas02' }
+    $msg = Receive-Message $b
+    Assert-Equal @($msg['type'], $msg['ops'].Count, $msg['ops'][0]['path'], $msg['ops'][0]['value']) @('patch', 1, 'form.name', 'nas02') 'a change reaches the other renderer'
+    Assert-Equal $script:app.Get('form.name') 'nas02' 'a change updates the state'
+    Send-Message $a @{ type = 'change'; path = 'version'; value = 'x' }
+    Assert-Equal (Receive-Message $a)['code'] 'bad_message' 'a change outside the input bindings is refused (and the sender got no patch before)'
+    Assert-Equal $script:app.Get('version') '0.1.0' 'the refused change did not touch the state'
+    Send-Message $a @{ type = 'blink' }
+    Assert-Equal (Receive-Message $a)['code'] 'unknown_type' 'unknown message type is reported, connection stays'
+
+    # ---- events -----------------------------------------------------------------------
+    Start-TestApp
+    $seen = [System.Collections.Generic.List[object]]::new()
+    $script:app.On('device.open', { param($data, $app) $seen.Add($data['row_key']); $app.Set('status.message', 'opened') })
+    $script:app.On('*', { param($name, $data, $app) $seen.Add($name) })
+    $script:app.On('form.save', { param($data, $app) throw 'secret detail' })
+    $c = (Connect-Renderer).Client
+    Send-Message $c @{ type = 'event'; name = 'device.open'; source = 'devices'; data = @{ row_key = 2 } }
+    $op = (Receive-Message $c)['ops'][0]
+    Assert-Equal @($op['path'], $op['value']) @('status.message', 'opened') 'handler runs and Set sends a patch'
+    Send-Message $c @{ type = 'event'; name = 'tab.changed' }
+    Send-Message $c @{ type = 'event'; name = 'form.save' }
+    $msg = Receive-Message $c
+    Assert-Equal @($msg['type'], $msg['level']) @('notify', 'error') 'a failing handler is reported to the renderer'
+    Assert-Equal $msg['text'].Contains('secret') $false 'the renderer gets no details of the failure'
+    Assert-Equal (Get-Content -LiteralPath $logFile -Raw).Contains('secret detail') $true 'the log has the details of the failure'
+    Assert-Equal $seen.ToArray() @(2, 'tab.changed') 'named handler and * handler were called'
+    $script:app.Remove('form.notes')
+    $op = (Receive-Message $c)['ops'][0]
+    Assert-Equal @($op['path'], $op['remove']) @('form.notes', $true) 'Remove sends a patch'
+    $script:app.Update([ordered]@{ 'form.port' = 22; 'a.b.c' = @(1) })
+    $ops = (Receive-Message $c)['ops']
+    Assert-Equal @($ops[0]['path'], $ops[0]['value'], $ops[1]['path'], ($ops[1]['value'] -is [array])) @('form.port', 22, 'a.b.c', $true) 'Update sends one patch, a one-element array stays an array'
+    Assert-Equal $script:app.Get('a.b.c.0') 1 'Update creates missing parents'
+    $script:app.Remove('devices.0')
+    Assert-Equal @($script:app.Get('devices').Count, $script:app.Get('devices.0.id')) @(3, 2) 'Remove takes an entry out of an array'
+    Assert-Equal $script:app.Get('nope.x', 'fallback') 'fallback' 'Get returns the default for a missing path'
+
+    # ---- rows -------------------------------------------------------------------------
+    $null = Receive-Message $c   # patch of Remove
+    $calls = [System.Collections.Generic.List[object]]::new()
+    $script:app.Rows('log', {
+            param($offset, $count, $sort)
+            $calls.Add(@($offset, $count, $sort))
+            $rows = [System.Collections.Generic.List[object]]::new()
+            for ($i = 0; $i -lt $count; $i++) { $rows.Add(@{ nr = $offset + $i }) }
+            @{ total = 5000; rows = $rows }
+        })
+    Send-Message $c @{ type = 'rows_request'; id = 'log'; offset = 200; count = 3; sort = @{ key = 'nr'; dir = 'desc' } }
+    $msg = Receive-Message $c
+    Assert-Equal @($msg['type'], $msg['id'], $msg['offset'], $msg['total'], $msg['rows'].Count, $msg['rows'][2]['nr']) @('rows', 'log', 200, 5000, 3, 202) 'rows_request is answered by the provider'
+    Assert-Equal @($calls[0][0], $calls[0][1], $calls[0][2]['dir']) @(200, 3, 'desc') 'the provider gets offset, count and sort'
+    Send-Message $c @{ type = 'rows_request'; id = 'log'; offset = 0; count = 1000000000 }
+    Assert-Equal (Receive-Message $c)['rows'].Count 1000 'a renderer cannot ask for everything at once'
+    Send-Message $c @{ type = 'rows_request'; id = 'log'; offset = 0; count = 1 }
+    Assert-Equal ((Receive-Message $c)['rows'] -is [array]) $true 'one row is still a list'
+    Send-Message $c @{ type = 'rows_request'; id = 'nope'; offset = 0; count = 1 }
+    Assert-Equal (Receive-Message $c)['code'] 'bad_message' 'rows_request for an unknown table is refused'
+
+    # ---- notify, language, mode, close ------------------------------------------------
+    $script:app.Notify('@msg.hello', 'success', 2)
+    $msg = Receive-Message $c
+    Assert-Equal @($msg['type'], $msg['level'], $msg['text'], $msg['timeout']) @('notify', 'success', '@msg.hello', 2.0) 'Notify reaches the renderer'
+    $script:app.SetLang('de')
+    Assert-Equal (Receive-Message $c)['lang'] 'de' 'SetLang sends init again'
+    $script:app.SetMode('dark')
+    Assert-Equal (Receive-Message $c)['mode'] 'dark' 'SetMode sends init again'
+    $script:app.RefreshRows('log')
+    Assert-Equal (Receive-Message $c)['reset'] $true 'RefreshRows reaches the renderer'
+    $script:app.Close()
+    Assert-Equal (Receive-Message $c)['type'] 'close' 'Close tells the renderer'
+
+    # ---- web files and origin ---------------------------------------------------------
+    Start-TestApp
+    $index = Get-Http '/'
+    Assert-Equal @($index.Status, $index.Type) @(200, 'text/html') 'the start page is served'
+    Assert-Equal ($index.Head -match '(?im)^X-Content-Type-Options: *nosniff') $true 'answers carry the security headers'
+    Assert-Equal (Get-Http '/core.js').Type 'text/javascript' 'scripts have the right type'
+    Assert-Equal (Get-Http '/vendor/webawesome/components/button/button.js').Status 200 'vendor files are served'
+    foreach ($path in '/../python/uikit/app.py', '/../catalog/state.json', '/%2e%2e/README.md', '/..%2fREADME.md', '/nope.js', '/vendor') {
+        Assert-Equal ((Get-Http $path).Status -in 400, 404) $true "nothing outside web/ is served: $path"
+    }
+    Assert-Equal (Connect-Client -Origin 'http://evil.example').State.ToString() 'Closed' 'websocket from another site is refused'
+    Assert-Equal (Connect-Client -Origin "http://127.0.0.1:$($script:app.Port)").State.ToString() 'Open' 'websocket from the own page is accepted'
+    $script:app.Close()
+
+    # ---- templates --------------------------------------------------------------------
+    $doc = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $template -Raw) -AsHashtable -DateKind String
+    $problem = ''
+    try { $null = New-UikitApp -Template $template -Renderer native } catch { $problem = $_.Exception.Message }
+    Assert-Equal ($problem -match "element 'chart' is web only") $true 'native refuses web-only elements'
+    $doc['root']['children'] += @{ type = 'blink' }
+    $problem = ''
+    try { $null = New-UikitApp -Template $template -Document $doc } catch { $problem = $_.Exception.Message }
+    Assert-Equal ($problem.Length -gt 0) $true 'an invalid template is refused at start'
+    $small = @{ uikit = 1; root = @{ type = 'window'; title = 'Small'; children = @(@{ type = 'input'; id = 'n'; label = 'Name'; value = '{name}' }) } }
+    $script:app = New-UikitApp -Template (Join-Path $tmp 'not-there.ui.json') -Document $small -State @{ name = 'x' } -Renderer native -NoToken
+    $null = $script:app.Start()
+    $c = Connect-Client
+    Send-Message $c @{ type = 'hello'; protocol = 1; renderer = 'native' }
+    Assert-Equal (Receive-Message $c)['template']['root']['title'] 'Small' 'a template built at run time works, also without token'
+    Send-Message $c @{ type = 'change'; path = 'name'; value = 'y' }
+    Send-Message $c @{ type = 'blink' }
+    $null = Receive-Message $c
+    Assert-Equal $script:app.Get('name') 'y' 'its input binding is writable'
+} finally {
+    if ($script:app) { $script:app.Close() }
+}
+
+Write-Host "$($script:checks) checks, $($script:failed) failed"
+if ($script:failed -gt 0) { exit 1 }
+exit 0

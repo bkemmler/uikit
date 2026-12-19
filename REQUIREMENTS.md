@@ -67,7 +67,7 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 - ✅ R5.3 Protokoll trägt eine Versionsnummer und ist dokumentiert (sprachneutral). `docs/protocol.md`, Version 1; falsche Version wird abgelehnt (Test gelaufen 2026-12-19).
 - ✅ R5.4 Lokal: Bindung an localhost plus Zugriffstoken. Zusätzlich Origin-Prüfung; Token steht nie im Log. `tests/test_app.py` gelaufen 2026-12-19.
 - ✅ R5.5 Bibliothek für Python. `python/uikit/app.py`, nur Standardbibliothek; `tests/test_app.py` (15 Tests) und `tests/test_catalog.py` (3 Tests) gelaufen 2026-12-19.
-- ⬜ R5.6 Bibliothek für PowerShell 7.
+- 🔧 R5.6 Bibliothek für PowerShell 7. `powershell/uikit/uikit.psm1`, nur .NET-Bordmittel (HttpListener); `tests/Test-UikitPowerShell.ps1` (65 Prüfungen) und `tests/test_powershell.py` (3 Tests, Katalog über PowerShell mit dem Python-Testclient) gelaufen 2026-12-19 auf Linux. Offen: Windows, macOS, Sichtprüfung im Browser und mit dem nativen Programm.
 - ⬜ R5.7 Go und Rust zurückgestellt, bis ein Projekt sie braucht.
 
 ## 6 Designer
@@ -120,7 +120,7 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 - 🔧 R10.3 Schritt 3: Web-Darstellung und Python-Bibliothek, dann Netwatcher umstellen (Web-Pilot). Darstellung und Bibliothek gebaut 2026-12-19; Sichtprüfung im Browser bestanden 2026-12-19 (nach Fix des Web-Awesome-Basispfads); offen: die Umstellung von Netwatcher (eigene Session im Netwatcher-Ordner).
 - 🔧 R10.4 Schritt 4: Designer Stufe 1. Gebaut und im Browser geprüft 2026-12-19; native Vorschau gebaut, Fenster aus dem Designer noch nicht gesehen (R6.3).
 - 🔧 R10.5 Schritt 5: natives Anzeigeprogramm, dann ncmd umstellen (nativer Pilot, Python). Programm gebaut, getestet und am Katalog geprüft 2026-12-19; offen: Umstellung von ncmd (eigene Session im ncmd-Ordner).
-- ⬜ R10.6 Schritt 6: PowerShell-Bibliothek, dann pwshui umstellen.
+- 🔧 R10.6 Schritt 6: PowerShell-Bibliothek, dann pwshui umstellen. Bibliothek gebaut und auf Linux getestet 2026-12-19; offen: Umstellung von pwshui (eigene Session im pwshui-Ordner).
 - ⬜ R10.7 Schritt 7: Gap-Sammelskript, sobald das zweite Projekt läuft.
 - ⬜ R10.8 Übrige Projekte (z. B. MyTasks) erst bei der nächsten größeren Überarbeitung.
 
