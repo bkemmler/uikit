@@ -279,6 +279,7 @@
         "grow": { "$ref": "#/$defs/grow" },
         "text": { "$ref": "#/$defs/text" },
         "variant": { "enum": ["default", "primary", "danger"] },
+        "validate": { "type": "boolean", "description": "Check all inputs of the surrounding window or dialog first; on_click is only sent if they pass." },
         "on_click": { "$ref": "#/$defs/event" }
       }
     },

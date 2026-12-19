@@ -1,0 +1,56 @@
+"""Starts the catalog application as a user would and talks to it.
+Run: python3 -m unittest discover tests"""
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+from test_app import Client
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class CatalogTest(unittest.TestCase):
+    def setUp(self):
+        self.proc = subprocess.Popen([sys.executable, str(ROOT / "catalog" / "app.py"), "--no-browser"],
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        address = self.proc.stdout.readline().strip().rsplit(" ", 1)[-1]  # "Open in the browser: <url>#token=<t>"
+        url, self.token = address.split("#token=")
+        self.client = Client(int(url.rstrip("/").rsplit(":", 1)[-1]))
+        self.assertEqual(self.client.hello(self.token)["type"], "init")
+
+    def tearDown(self):
+        self.client.close()
+        self.proc.kill()
+        self.proc.wait()
+        self.proc.stdout.close()
+
+    def event(self, name, **data):
+        self.client.send({"type": "event", "name": name, "data": data})
+        return self.client.recv()
+
+    def test_every_kind_of_answer(self):
+        self.assertEqual(self.event("about.open")["ops"], [{"path": "ui.about_open", "value": True}])
+        self.assertEqual(self.event("demo.notify")["text"], "@msg.hello")
+        self.assertEqual(self.event("view.toggle_dark")["mode"], "dark")
+        self.assertEqual(self.event("lang.de")["lang"], "de")
+        by_ms = self.event("device.sort", key="ms", dir="desc")["ops"][0]["value"]
+        self.assertEqual([d["ms"] for d in by_ms], [None, 12, 3, 1])
+        by_id = self.event("device.sort", key="ms", dir="none")["ops"][0]["value"]
+        self.assertEqual([d["id"] for d in by_id], [1, 2, 3, 4])
+        self.assertEqual(self.event("node.selected", node_id="tmp")["ops"][0]["value"], 'node.selected {"node_id": "tmp"}')
+
+    def test_paged_log_in_both_directions(self):
+        self.client.send({"type": "rows_request", "id": "log", "offset": 99_990, "count": 100})
+        rows = self.client.recv()
+        self.assertEqual((rows["total"], len(rows["rows"]), rows["rows"][-1]["nr"]), (100_000, 10, 100_000))
+        self.client.send({"type": "rows_request", "id": "log", "offset": 0, "count": 2, "sort": {"key": "nr", "dir": "desc"}})
+        self.assertEqual([r["nr"] for r in self.client.recv()["rows"]], [100_000, 99_999])
+
+    def test_quit_ends_session_and_process(self):
+        self.assertEqual(self.event("app.quit")["type"], "close")
+        self.assertEqual(self.proc.wait(timeout=10), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

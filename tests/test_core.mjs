@@ -1,0 +1,90 @@
+// Renderer rules of web/core.js. Run: node --test tests/
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as core from '../web/core.js';
+
+const state = () => ({ form: { name: 'nas01', port: 443, active: true, tags: [] }, devices: [{ id: 1 }, { id: 2 }], n: 0 });
+
+test('get follows dots and list indexes, missing is undefined', () => {
+  assert.equal(core.get(state(), 'form.name'), 'nas01');
+  assert.equal(core.get(state(), 'devices.1.id'), 2);
+  assert.equal(core.get(state(), 'form.nope.deeper'), undefined);
+  assert.equal(core.get(state(), 'form.name.length'), undefined); // no reaching into strings
+});
+
+test('applyPatch sets, creates parents, removes keys and list items', () => {
+  const s = state();
+  const changed = core.applyPatch(s, [
+    { path: 'form.port', value: 22 },
+    { path: 'ui.dialog.open', value: true },
+    { path: 'form.name', remove: true },
+    { path: 'devices.0', remove: true },
+  ]);
+  assert.deepEqual(changed, ['form.port', 'ui.dialog.open', 'form.name', 'devices.0']);
+  assert.equal(s.form.port, 22);
+  assert.equal(s.ui.dialog.open, true);
+  assert.equal('name' in s.form, false);
+  assert.deepEqual(s.devices, [{ id: 2 }]);
+});
+
+test('text: @key, placeholders in both, missing key shows the key', () => {
+  const i18n = { title: '{form.name} on port {form.port}' };
+  assert.equal(core.text('@title', i18n, state()), 'nas01 on port 443');
+  assert.equal(core.text('Host: {form.name}{form.nope}', i18n, state()), 'Host: nas01');
+  assert.equal(core.text('@nope', i18n, state()), 'nope');
+  assert.deepEqual(core.textDeps('@title', i18n), ['form.name', 'form.port']);
+  assert.deepEqual(core.textDeps('plain', i18n), []);
+});
+
+test('conditions follow the protocol rules', () => {
+  const s = state();
+  assert.equal(core.cond(undefined, s), true);
+  assert.equal(core.cond(false, s), false);
+  assert.equal(core.cond('{form.active}', s), true);
+  assert.equal(core.cond('{!form.active}', s), false);
+  for (const falsy of ['{n}', '{form.tags}', '{form.nope}']) assert.equal(core.cond(falsy, s), false, falsy);
+  assert.equal(core.cond({ path: 'form.port', eq: 443 }, s), true);
+  assert.equal(core.cond({ path: 'form.port', eq: '443' }, s), false);
+  assert.equal(core.cond({ path: 'form.name', ne: 'nas01' }, s), false);
+  assert.equal(core.cond({ path: 'form.nope', eq: null }, s), true);
+  assert.deepEqual(core.condDeps('{!form.active}'), ['form.active']);
+  assert.deepEqual(core.condDeps({ path: 'form.port', eq: 1 }), ['form.port']);
+  assert.deepEqual(core.condDeps(true), []);
+});
+
+test('affects: same path, parent or child, but not a sibling with the same prefix', () => {
+  assert.equal(core.affects('form.name', 'form.name'), true);
+  assert.equal(core.affects('form', 'form.name'), true);
+  assert.equal(core.affects('devices.3.ms', 'devices'), true);
+  assert.equal(core.affects('form.name', 'form.name2'), false);
+  assert.equal(core.affects('form.port', 'form.name'), false);
+});
+
+test('valid: required, number range, length, pattern', () => {
+  assert.equal(core.valid({ required: true }, ''), false);
+  assert.equal(core.valid({ required: true }, null), false);
+  assert.equal(core.valid({ min_length: 2 }, ''), true); // empty and not required passes
+  assert.equal(core.valid({ min_length: 2, max_length: 4 }, 'a'), false);
+  assert.equal(core.valid({ min_length: 2, max_length: 4 }, 'abcde'), false);
+  assert.equal(core.valid({ min_length: 2, max_length: 4 }, 'abc'), true);
+  const port = { kind: 'number', min: 1, max: 65535 };
+  assert.equal(core.valid(port, 443), true);
+  assert.equal(core.valid(port, 0), false);
+  assert.equal(core.valid(port, 70000), false);
+  assert.equal(core.valid(port, NaN), false);
+  assert.equal(core.valid(port, '443'), false);
+  assert.equal(core.valid({ pattern: '^[^@ ]+@[^@ ]+$' }, 'a@b'), true);
+  assert.equal(core.valid({ pattern: '^[^@ ]+@[^@ ]+$' }, 'a b'), false);
+  assert.equal(core.valid({ pattern: '(' }, 'x'), false); // broken pattern never lets a value pass
+});
+
+test('markdown: blocks, inline marks, and only http(s) links', () => {
+  const blocks = core.markdown('# Title\n\nSome **bold** and *it* and `code`.\nsame paragraph\n\n- one\n- [two](https://example.org)\n');
+  assert.deepEqual(blocks.map((b) => b.kind), ['h1', 'p', 'ul']);
+  assert.deepEqual(blocks[1].parts, [
+    { t: 'Some ' }, { t: 'bold', b: true }, { t: ' and ' }, { t: 'it', i: true }, { t: ' and ' }, { t: 'code', code: true }, { t: '. same paragraph' },
+  ]);
+  assert.deepEqual(blocks[2].items, [[{ t: 'one' }], [{ t: 'two', href: 'https://example.org' }]]);
+  const evil = core.markdown('[x](javascript:alert(1)) <img src=x onerror=alert(1)>');
+  assert.equal(JSON.stringify(evil).includes('href'), false); // stays plain text
+});

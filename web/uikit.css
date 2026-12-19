@@ -1,0 +1,101 @@
+/* Layout and the parts the component library does not cover.
+   Colours and sizes come from the theme file; uikit.js sets them as --uk-* variables. */
+
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--uk-bg);
+  color: var(--uk-text);
+  font-family: var(--uk-font);
+  overflow: hidden;
+}
+[hidden] { display: none !important; }
+#app { height: 100%; }
+
+#overlay {
+  position: fixed; inset: 0; z-index: 1000;
+  display: flex; align-items: center; justify-content: center;
+  padding: var(--uk-l);
+  background: color-mix(in srgb, var(--uk-bg, #18181b) 85%, transparent);
+  color: var(--uk-text, #f4f4f5);
+  font: 1.2rem var(--uk-font, sans-serif);
+  text-align: center;
+}
+
+/* --- layout ----------------------------------------------------------- */
+.uk-window { display: flex; flex-direction: column; height: 100%; }
+.uk-body { flex: 1 1 0; min-height: 0; overflow: auto; }
+.uk-row { display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; }
+.uk-column { display: flex; flex-direction: column; }
+.uk-row > *, .uk-column > * { flex: none; min-width: 0; min-height: 0; }
+.uk-grid { display: grid; align-items: start; }
+.uk-gap-s { gap: var(--uk-s); }
+.uk-gap-m { gap: var(--uk-m); }
+.uk-gap-l { gap: var(--uk-l); }
+.uk-pad-s { padding: var(--uk-s); }
+.uk-pad-m { padding: var(--uk-m); }
+.uk-pad-l { padding: var(--uk-l); }
+
+.uk-menu, .uk-toolbar, .uk-statusbar {
+  display: flex; align-items: center; gap: var(--uk-s);
+  padding: var(--uk-s) var(--uk-m);
+  background: var(--uk-surface);
+}
+.uk-menu, .uk-toolbar { border-bottom: 1px solid var(--uk-border); }
+.uk-menu { padding-block: 0; }
+.uk-statusbar { border-top: 1px solid var(--uk-border); gap: var(--uk-l); font-size: 0.9rem; }
+
+/* --- text ------------------------------------------------------------- */
+.uk-text { margin: 0; font-size: 1rem; font-weight: normal; overflow-wrap: anywhere; }
+.uk-text-heading { font-size: 1.5rem; font-weight: 600; }
+.uk-text-subheading { font-size: 1.15rem; font-weight: 600; }
+.uk-text-muted { color: var(--uk-muted); }
+.uk-text-mono { font-family: var(--uk-mono); }
+
+/* --- inputs ----------------------------------------------------------- */
+.uk-error { color: var(--uk-danger); font-size: 0.9rem; margin-top: var(--uk-s); }
+.uk-invalid { --wa-form-control-border-color: var(--uk-danger); }
+
+/* --- tabs: let the active panel fill the height ----------------------- */
+wa-tab-group { display: flex; flex-direction: column; }
+wa-tab-group::part(base) { flex: 1 1 0; min-height: 0; }
+wa-tab-group::part(body) { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+wa-tab-panel { --padding: var(--uk-m) 0 0 0; }
+wa-tab-panel[active] { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+wa-tab-panel::part(base) { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+.uk-tabbody { flex: 1 1 0; }
+
+/* --- split ------------------------------------------------------------ */
+wa-split-panel { min-height: 200px; --min: 10%; --max: 90%; }
+.uk-pane { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; overflow: auto; padding: var(--uk-s); }
+.uk-pane > * { flex: none; min-height: 0; }
+
+/* --- table (Tabulator, recoloured from the theme) ---------------------- */
+.uk-table { height: 240px; outline-offset: 2px; }
+.uk-table:focus-visible { outline: 2px solid var(--uk-focus); }
+.uk-table.tabulator {
+  background: var(--uk-surface); color: var(--uk-text);
+  border: 1px solid var(--uk-border); border-radius: var(--uk-radius);
+  font-size: 1rem;
+}
+.uk-table .tabulator-header,
+.uk-table .tabulator-header .tabulator-col {
+  background: var(--uk-surface-alt); color: var(--uk-text); border-color: var(--uk-border);
+}
+.uk-table .tabulator-header .tabulator-col.tabulator-sortable.tabulator-col-sorter-element:hover {
+  background: var(--uk-border);
+}
+.uk-table .tabulator-tableholder .tabulator-table { background: var(--uk-surface); color: var(--uk-text); }
+.uk-table .tabulator-row,
+.uk-table .tabulator-row.tabulator-row-even { background: var(--uk-surface); color: inherit; cursor: default; }
+.uk-table .tabulator-row .tabulator-cell { border-color: var(--uk-border); }
+.uk-table .tabulator-row:hover { background: var(--uk-surface-alt); }
+.uk-table .tabulator-row.uk-selected,
+.uk-table .tabulator-row.uk-selected:hover { background: var(--uk-selection); color: var(--uk-on-selection); }
+
+/* --- web only --------------------------------------------------------- */
+.uk-chart { position: relative; height: 260px; }
+.uk-richtext { line-height: 1.5; }
+.uk-richtext > :first-child { margin-top: 0; }
+.uk-richtext code { font-family: var(--uk-mono); background: var(--uk-surface-alt); padding: 0 var(--uk-s); border-radius: var(--uk-radius); }
+.uk-richtext a { color: var(--uk-primary); }
+.uk-embed { width: 100%; border: 1px solid var(--uk-border); border-radius: var(--uk-radius); background: var(--uk-surface); box-sizing: border-box; }

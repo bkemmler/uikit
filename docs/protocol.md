@@ -94,7 +94,8 @@ A named event from the template (`on_click`, `on_submit`, `on_select`, ...).
 | `on_sort` | `{ "key": "name", "dir": "asc" }`, `dir` is `asc`, `desc` or `none` |
 
 `on_submit` is only sent when all inputs of the surrounding window or dialog pass their
-validation; otherwise the renderer shows the messages and sends nothing.
+validation; otherwise the renderer shows the messages and sends nothing. The same applies to
+`on_click` of a button with `validate: true`.
 
 ### rows_request
 

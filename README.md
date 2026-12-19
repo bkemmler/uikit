@@ -4,20 +4,37 @@ UI framework for data-centric applications: **one template, two renderers** (web
 browser, native display program), driven by a language-neutral JSON protocol.
 Requirements and status: [REQUIREMENTS.md](REQUIREMENTS.md) (German).
 
-**State of the project:** the format, the protocol and the check command exist. No renderer
-and no language library yet, so nothing can be displayed so far.
+**State of the project:** format, protocol, check command, the web renderer and the Python
+library exist. The catalog application runs in the browser. Still missing: native display
+program, PowerShell library, designer. The web renderer is covered by logic tests only; its
+appearance in a real browser has not been reviewed yet.
+
+## Quick start
+
+Prerequisite: Python 3.9 or newer, no packages. A current browser.
+
+```bash
+python3 catalog/app.py
+```
+
+Opens the catalog (every element once) in the browser. With `--no-browser` the address
+including the access token is printed instead; `--port N` sets a fixed port, `--verbose`
+turns on debug logging.
 
 ## Layout
 
 | Path | Content |
 |---|---|
+| `python/uikit/` | Python library: WebSocket server, state, events (`app.py`) and the check command (`check.py`). |
+| `web/` | Web renderer (`index.html`, `uikit.js`, `uikit.css`, `core.js`) and vendored libraries (`vendor/`). |
+| `catalog/app.py` | Catalog application: example for every part of the Python library. |
 | `schema/template.schema.json` | Template format, version 1 (JSON Schema). Point your editor at it for completion. |
 | `schema/theme.schema.json` | Theme format, version 1. |
 | `themes/default.theme.json` | Default theme, light and dark. |
 | `docs/protocol.md` | Protocol between application and renderer, version 1. |
 | `catalog/` | Catalog template showing every element once, with test state and DE/EN texts. |
-| `tools/uikit_check.py` | Check command for templates and themes. |
-| `tests/` | Self-test of the check command. |
+| `tools/uikit_check.py` | Check command for templates and themes (wrapper around `python/uikit/check.py`). |
+| `tests/` | Self-tests: check command, Python library, catalog application, web logic. |
 | `bench/` | Measurement web vs. Slint (see `bench/README.md`). |
 
 ## Template in short
@@ -70,8 +87,71 @@ window, table rules, translation keys present in every language, web-only elemen
 The schema validator inside the tool supports only the JSON Schema keywords used by the two
 schema files and stops with an error on any other keyword, so extend both together.
 
+## Python library
+
+Put `python/` on the module path (`PYTHONPATH` or `sys.path`), then:
+
+```python
+from uikit import App
+
+app = App("my.ui.json", state={"form": {"name": ""}, "status": ""})
+
+@app.on("form.save")                 # event name from the template
+def save(data):
+    app.set("status", "saved " + app.get("form.name"))
+    app.notify("@msg.saved", level="success")
+
+@app.rows("log")                     # paged table with id "log"
+def log_rows(offset, count, sort):   # sort: {"key", "dir"} or None
+    return total, rows[offset:offset + count]
+
+app.run()                            # blocks; opens the browser
+```
+
+| Call | Meaning |
+|---|---|
+| `App(template, state=None, theme=None, mode="system", lang=None, host="127.0.0.1", port=0, token=True)` | `template`/`theme` are file paths; the template is checked on load (`ValueError` on problems). `mode`: `light`, `dark`, `system`. `port=0` picks a free port. `token=False` only behind a reverse proxy that authenticates. |
+| `get(path)`, `set(path, value)`, `update({path: value})`, `remove(path)` | Read and change the state; changes go to all connected renderers as `patch`. |
+| `on(name)` | Decorator for an event handler `handler(data)`. `on("*")` catches every event without its own handler: `handler(name, data)`. |
+| `rows(table_id)` | Decorator for the row provider of a paged table; at most 1000 rows per request. |
+| `refresh_rows(table_id)` | Tell renderers to load a paged table again. |
+| `notify(text, level="info", timeout=None)` | Toast; `text` may be `@key`. |
+| `set_lang(lang)`, `set_mode(mode)`, `load()` | Switch language or light/dark, or re-read template, theme and texts; renderers rebuild. |
+| `start()`, `url`, `run(open_browser=True)`, `close()` | `start` serves in the background, `run` blocks until `close()` or Ctrl+C. |
+
+Behaviour worth knowing:
+
+- The state is shared by all connected browser tabs (single-user tool, no sessions).
+- Renderers may change only paths that the template binds through `value`, `selected` or
+  `open`; anything else is refused.
+- An exception in a handler is logged (logger `uikit`) with traceback; the user sees a generic
+  error toast, never the details.
+- The access token is part of the address (`#token=…`), printed once on stdout and never
+  written to the log. The renderer removes it from the address bar after reading it.
+- Requests with a foreign `Origin` header are refused (403). Behind a reverse proxy the proxy
+  must pass the original `Host` header through, and it does TLS and login.
+
+## Web renderer
+
+Web Awesome 3.16.0 (MIT), Tabulator 6.7.1 (MIT) and Chart.js 4.6.3 (MIT) are vendored under
+`web/vendor/` with their licence files; nothing is loaded from a CDN. To update a library,
+replace its folder from the npm package of the new version.
+
+Known limits of version 1: pages of a paged table load one after the other (100 rows each)
+while scrolling, so jumping to the end of 100,000 rows takes a while; column titles of a
+table follow a language switch only through the rebuild that `set_lang` triggers; values
+sent by a renderer are not type-checked by the library, the application must check them.
+
 ## Self-test
 
 ```bash
 python3 -m unittest discover tests
 ```
+
+```bash
+node --test tests/test_core.mjs
+```
+
+The first covers check command, Python library (own WebSocket client) and catalog application;
+the second the template logic of the web renderer (`web/core.js`, Node 20 or newer). The
+rendering itself (`web/uikit.js`) has no automated test.

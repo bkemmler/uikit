@@ -14,12 +14,12 @@ Status: ⬜ offen, 🔧 implementiert, ✅ getestet. Stand: 2026-12-19 (Ergebnis
 - ⬜ R1.6 Keine eigene Benutzerverwaltung; Anmeldung und TLS macht der Reverse-Proxy.
 
 ## 2 Template und Theme
-- 🔧 R2.1 Template beschreibt die Oberfläche als JSON-Datei, zur Laufzeit geladen, ohne Neukompilieren. Format steht (`schema/template.schema.json`), Darstellung fehlt noch.
+- 🔧 R2.1 Template beschreibt die Oberfläche als JSON-Datei, zur Laufzeit geladen, ohne Neukompilieren. Format steht (`schema/template.schema.json`); Web-Darstellung lädt es zur Laufzeit (`web/uikit.js`), im echten Browser noch nicht angesehen.
 - ✅ R2.2 JSON-Schema für das Template-Format (Prüfung und Eingabehilfe im Editor). Geprüft 2026-12-19 mit `tools/uikit_check.py` am Katalog.
 - 🔧 R2.3 Template-Format trägt eine eigene Versionsnummer; ältere Templates bleiben ladbar. Feld `uikit: 1`; Regel für ältere Fassungen in `docs/protocol.md`.
 - 🔧 R2.4 Keine Logik im Template: nur Datenfelder und Ereignisnamen. Im Format umgesetzt.
 - 🔧 R2.5 Ausnahme zu R2.4: einfache Bedingungen für Sichtbar/Gesperrt. `visible`/`enabled`: `{pfad}`, `{!pfad}` oder Vergleich `eq`/`ne`.
-- 🔧 R2.6 Eingabeprüfung (Pflichtfeld, Bereich, Muster) wird im Template beschrieben. Im Format (`required`, `min`, `max`, `min_length`, `max_length`, `pattern`, `message`); Prüfung selbst macht die Darstellung.
+- 🔧 R2.6 Eingabeprüfung (Pflichtfeld, Bereich, Muster) wird im Template beschrieben. Im Format (`required`, `min`, `max`, `min_length`, `max_length`, `pattern`, `message`); Prüfung macht die Darstellung. Web: Regeln in `web/core.js` (Selbsttest `tests/test_core.mjs` gelaufen 2026-12-19), Anzeige am Feld im Browser noch nicht angesehen.
 - 🔧 R2.7 Gemeinsame Theme-Datei (Farben, Schriften, Abstände, Rundungen) für beide Darstellungen. `themes/default.theme.json` mit Schema; besteht die Schema-Prüfung.
 - 🔧 R2.8 Hell- und Dunkel-Theme. Beide Paletten in der Theme-Datei.
 - ⬜ R2.9 Grundlook beider Darstellungen sichtbar verwandt, nicht pixelgleich.
@@ -27,44 +27,46 @@ Status: ⬜ offen, 🔧 implementiert, ✅ getestet. Stand: 2026-12-19 (Ergebnis
 - ⬜ R2.11 Templates ändert nur der Entwickler (kein Endanwender-Editor, keine Rechteverwaltung).
 
 ## 3 Elemente (Version 1)
-Alle Elemente sind im Template-Format beschrieben (Schritt 2). Der Status hier zählt erst, wenn
-eine Darstellung das Element zeigt.
-- ⬜ R3.1 Fenster/Seite
-- ⬜ R3.2 Layout: Zeile, Spalte, Raster
-- ⬜ R3.3 Tabs
-- ⬜ R3.4 Geteilte Fläche (Splitter); nativ Eigenbau, da in Slint nicht vorhanden
-- ⬜ R3.5 Text
-- ⬜ R3.6 Eingabefeld
-- ⬜ R3.7 Auswahlliste
-- ⬜ R3.8 Checkbox/Schalter
-- ⬜ R3.9 Knopf
-- ⬜ R3.10 Tabelle, virtuell (100.000 Zeilen), sortierbar, seitenweises Nachladen
-- ⬜ R3.11 Baum; zunächst "nur Web", nativ erst, wenn ncmd ihn verlangt (dann über Gap-Datei)
-- ⬜ R3.12 Menü/Werkzeugleiste
-- ⬜ R3.13 Dialog
-- ⬜ R3.14 Statuszeile
-- 🔧 R3.15 Meldung (Toast) Als Protokoll-Nachricht `notify`, kein Template-Element.
-- ⬜ R3.16 Nur Web: Chart
-- ⬜ R3.17 Nur Web: formatierter Text
-- ⬜ R3.18 Nur Web: Einschub-Element für Sonderfälle
+Alle Elemente sind im Template-Format beschrieben (Schritt 2). Stand 2026-12-19: 🔧 heißt hier
+"in der Web-Darstellung gebaut" (`web/uikit.js`), nativ fehlt alles. Geprüft ist nur die Logik
+gegen nachgebildete Bibliotheken; ✅ erst, wenn das Element im echten Browser angesehen wurde
+(`python3 catalog/app.py`) und nativ läuft.
+- 🔧 R3.1 Fenster/Seite
+- 🔧 R3.2 Layout: Zeile, Spalte, Raster
+- 🔧 R3.3 Tabs
+- 🔧 R3.4 Geteilte Fläche (Splitter); nativ Eigenbau, da in Slint nicht vorhanden
+- 🔧 R3.5 Text
+- 🔧 R3.6 Eingabefeld
+- 🔧 R3.7 Auswahlliste
+- 🔧 R3.8 Checkbox/Schalter
+- 🔧 R3.9 Knopf; mit `validate: true` löst er nur aus, wenn alle Eingaben gültig sind.
+- 🔧 R3.10 Tabelle, virtuell (100.000 Zeilen), sortierbar, seitenweises Nachladen. Web: Tabulator, Seiten zu 100 Zeilen nacheinander beim Scrollen; Sprung ans Ende dauert entsprechend.
+- 🔧 R3.11 Baum; zunächst "nur Web", nativ erst, wenn ncmd ihn verlangt (dann über Gap-Datei)
+- 🔧 R3.12 Menü/Werkzeugleiste
+- 🔧 R3.13 Dialog
+- 🔧 R3.14 Statuszeile
+- 🔧 R3.15 Meldung (Toast) Als Protokoll-Nachricht `notify`, kein Template-Element. Python: `app.notify`.
+- 🔧 R3.16 Nur Web: Chart (Chart.js 4.6.3, MIT)
+- 🔧 R3.17 Nur Web: formatierter Text (eigene kleine Markdown-Teilmenge, keine Bibliothek)
+- 🔧 R3.18 Nur Web: Einschub-Element für Sonderfälle (iframe mit Sandbox, nur http/https)
 - ✅ R3.19 Jedes Element ist im Katalog als "beide" oder "nur Web" markiert. Markierung `x-target` im Schema; `uikit_check.py --list-elements`, Selbsttest gelaufen 2026-12-19.
 - ⬜ R3.20 Weitere Elemente nur, wenn ein Projekt sie braucht (über Gap-Datei, R8).
 
 ## 4 Darstellungen
-- ⬜ R4.1 Web-Darstellung läuft im Browser (kein eigenes Webview-Fenster).
-- ⬜ R4.2 Web-Bausteine: Web Awesome (kostenloser Kern) plus freie Tabellen-Bibliothek, keine Bezahlversion.
-- ⬜ R4.3 Web-Darstellung läuft ohne CDN, alle Dateien lokal ausgeliefert.
+- 🔧 R4.1 Web-Darstellung läuft im Browser (kein eigenes Webview-Fenster). Gebaut (`web/`), im echten Browser noch nicht angesehen.
+- 🔧 R4.2 Web-Bausteine: Web Awesome (kostenloser Kern) plus freie Tabellen-Bibliothek, keine Bezahlversion. Web Awesome 3.16.0, Tabulator 6.7.1, Chart.js 4.6.3, alle MIT.
+- 🔧 R4.3 Web-Darstellung läuft ohne CDN, alle Dateien lokal ausgeliefert. Bibliotheken liegen unter `web/vendor/`; im Browser (Netzwerk-Ansicht) noch nicht gegengeprüft.
 - ⬜ R4.4 Natives Anzeigeprogramm als eigenständiger Prozess; Technik Slint (durch R9.1 bestätigt).
 - ⬜ R4.5 Natives Programm verweigert den Start bei "nur Web"-Elementen und listet sie auf.
 - ⬜ R4.6 Natives Programm zuerst nur für Linux; Windows/macOS per automatischem Build bei Bedarf.
 - ⬜ R4.7 Web oder nativ wird je Projekt bei der Entwicklung fest verdrahtet (kein Anwender-Schalter).
 
 ## 5 Protokoll und Sprachbibliotheken
-- 🔧 R5.1 Ein JSON-Protokoll über WebSocket für beide Darstellungen: Zustand hin, Ereignisse zurück. Beschrieben in `docs/protocol.md`, noch nicht gebaut.
-- 🔧 R5.2 Nach dem Erstzustand werden nur Änderungen übertragen. Nachricht `patch`; beschrieben, noch nicht gebaut.
-- 🔧 R5.3 Protokoll trägt eine Versionsnummer und ist dokumentiert (sprachneutral). `docs/protocol.md`, Version 1.
-- ⬜ R5.4 Lokal: Bindung an localhost plus Zugriffstoken.
-- ⬜ R5.5 Bibliothek für Python.
+- 🔧 R5.1 Ein JSON-Protokoll über WebSocket für beide Darstellungen: Zustand hin, Ereignisse zurück. Web-Seite und Python-Seite gebaut; native Seite fehlt.
+- ✅ R5.2 Nach dem Erstzustand werden nur Änderungen übertragen. Nachricht `patch`; `tests/test_app.py` und `tests/test_core.mjs` gelaufen 2026-12-19.
+- ✅ R5.3 Protokoll trägt eine Versionsnummer und ist dokumentiert (sprachneutral). `docs/protocol.md`, Version 1; falsche Version wird abgelehnt (Test gelaufen 2026-12-19).
+- ✅ R5.4 Lokal: Bindung an localhost plus Zugriffstoken. Zusätzlich Origin-Prüfung; Token steht nie im Log. `tests/test_app.py` gelaufen 2026-12-19.
+- ✅ R5.5 Bibliothek für Python. `python/uikit/app.py`, nur Standardbibliothek; `tests/test_app.py` (15 Tests) und `tests/test_catalog.py` (3 Tests) gelaufen 2026-12-19.
 - ⬜ R5.6 Bibliothek für PowerShell 7.
 - ⬜ R5.7 Go und Rust zurückgestellt, bis ein Projekt sie braucht.
 
@@ -76,11 +78,11 @@ eine Darstellung das Element zeigt.
 - ⬜ R6.5 Stufe 2: Drag-and-drop mit Eigenschaften-Panel, erst nach zwei laufenden Projekten.
 
 ## 7 Test und Auslieferung
-- 🔧 R7.1 Katalog-Anwendung zeigt jedes Element einmal, in beiden Darstellungen. Template, Testdaten und DE/EN stehen (`catalog/`); angezeigt wird es erst mit Schritt 3 und 5.
+- 🔧 R7.1 Katalog-Anwendung zeigt jedes Element einmal, in beiden Darstellungen. Web: `python3 catalog/app.py`, Abläufe über `tests/test_catalog.py` geprüft, Aussehen noch nicht angesehen. Nativ mit Schritt 5.
 - ✅ R7.2 Prüfbefehl: Template gegen Schema und "nur Web"-Markierung prüfen. `tools/uikit_check.py`, Selbsttest `tests/test_check.py` (21 Tests) gelaufen 2026-12-19.
 - ⬜ R7.3 Ein Git-Repository mit gemeinsamer Versionsnummer für alle Teile.
 - ⬜ R7.4 Projekte binden eine feste Framework-Version ein.
-- ⬜ R7.5 README (Englisch) je Teil: Zweck, Aufruf, Parameter, Voraussetzungen.
+- 🔧 R7.5 README (Englisch) je Teil: Zweck, Aufruf, Parameter, Voraussetzungen. Bisher eine gemeinsame `README.md` für Format, Prüfbefehl, Python-Bibliothek und Web-Darstellung.
 - ⬜ R7.6 Später, bei Bedarf: automatische Klick-Tests, Barrierefreiheit, Druck/PDF.
 
 ## 8 Gap-Datei
@@ -115,7 +117,7 @@ eine Darstellung das Element zeigt.
 ## 10 Reihenfolge und Piloten
 - ✅ R10.1 Schritt 1: Vorab-Prüfungen (R9).
 - ✅ R10.2 Schritt 2: Format-Schema, Protokoll, Theme-Datei, Katalog-Anwendung. Abgeschlossen 2026-12-19; Katalog besteht die Prüfung für Web, für nativ werden genau die vier Nur-Web-Elemente gemeldet.
-- ⬜ R10.3 Schritt 3: Web-Darstellung und Python-Bibliothek, dann Netwatcher umstellen (Web-Pilot).
+- 🔧 R10.3 Schritt 3: Web-Darstellung und Python-Bibliothek, dann Netwatcher umstellen (Web-Pilot). Darstellung und Bibliothek gebaut 2026-12-19; offen: Sichtprüfung im Browser und die Umstellung von Netwatcher (eigene Session im Netwatcher-Ordner).
 - ⬜ R10.4 Schritt 4: Designer Stufe 1.
 - ⬜ R10.5 Schritt 5: natives Anzeigeprogramm, dann ncmd umstellen (nativer Pilot, Python).
 - ⬜ R10.6 Schritt 6: PowerShell-Bibliothek, dann pwshui umstellen.

@@ -86,7 +86,7 @@
                 "type": "row",
                 "gap": "s",
                 "children": [
-                  { "type": "button", "text": "@btn.save", "variant": "primary", "on_click": "form.save" },
+                  { "type": "button", "text": "@btn.save", "variant": "primary", "validate": true, "on_click": "form.save" },
                   { "type": "button", "text": "@btn.reset", "on_click": "form.reset" },
                   { "type": "button", "text": "@btn.delete", "variant": "danger", "on_click": "form.delete", "enabled": { "path": "form.kind", "ne": "server" } }
                 ]

@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""uikit catalog: shows every element once and answers every event of catalog.ui.json.
+
+    python3 catalog/app.py              open the catalog in the browser
+    python3 catalog/app.py --no-browser print the address instead (it contains the access token)
+    python3 catalog/app.py --port 8765  fixed port instead of a free one
+
+Doubles as the reference for how an application uses the Python library.
+"""
+import argparse
+import copy
+import json
+import logging
+import random
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "python"))
+
+from uikit import App  # noqa: E402
+
+LOG_ROWS = 100_000
+LOG_START = datetime(2026, 1, 1)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--no-browser", action="store_true", help="print the address instead of opening the browser")
+    parser.add_argument("--port", type=int, default=0, help="port to listen on (default: a free one)")
+    parser.add_argument("--verbose", action="store_true", help="debug log")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+    state = json.loads((HERE / "state.json").read_text(encoding="utf-8"))
+    initial_form = copy.deepcopy(state["form"])
+    app = App(HERE / "catalog.ui.json", state=state, port=args.port)
+
+    @app.on("about.open")
+    def about_open(data):
+        app.set("ui.about_open", True)
+
+    @app.on("about.close")
+    def about_close(data):
+        app.set("ui.about_open", False)
+
+    @app.on("app.quit")
+    def quit_(data):
+        app.close()
+
+    @app.on("view.toggle_dark")
+    def toggle_dark(data):
+        app.set_mode("light" if app.mode == "dark" else "dark")
+
+    @app.on("lang.de")
+    def lang_de(data):
+        app.set_lang("de")
+
+    @app.on("lang.en")
+    def lang_en(data):
+        app.set_lang("en")
+
+    @app.on("demo.notify")
+    def demo_notify(data):
+        app.notify("@msg.hello", "info")
+
+    @app.on("data.reload")
+    def reload_(data):
+        devices = app.get("devices")
+        for d in devices:
+            d["ms"] = random.randint(1, 40) if d["state"] == "online" else None
+        app.update({"devices": devices, "status.message": datetime.now().strftime("reloaded %H:%M:%S")})
+
+    @app.on("device.sort")
+    def device_sort(data):
+        key = data.get("key") if data.get("dir") in ("asc", "desc") else "id"
+        devices = sorted(app.get("devices"), key=lambda d: (d.get(key) is None, d.get(key) or 0 if key == "ms" else str(d.get(key))),
+                         reverse=data.get("dir") == "desc")
+        app.set("devices", devices)
+
+    @app.on("form.save")
+    def save(data):  # only arrives if the renderer found all inputs valid
+        app.notify("@msg.saved", "success")
+
+    @app.on("form.reset")
+    def reset(data):
+        app.set("form", copy.deepcopy(initial_form))
+
+    @app.on("form.delete")
+    def delete(data):
+        app.notify("@msg.deleted", "warning")
+
+    @app.rows("log")
+    def log_rows(offset, count, sort):
+        """100,000 rows that exist only as a formula: the renderer never gets more than it shows."""
+        descending = bool(sort) and sort.get("dir") == "desc"
+        rows = []
+        for i in range(offset, min(offset + count, LOG_ROWS)):
+            nr = LOG_ROWS - i if descending else i + 1
+            rows.append({"nr": nr, "time": (LOG_START + timedelta(seconds=37 * nr)).strftime("%Y-%m-%d %H:%M:%S"),
+                         "text": f"log entry {nr}"})
+        return LOG_ROWS, rows
+
+    @app.on("*")
+    def other(name, data):  # selections, tab changes, ...: just show what arrived
+        app.set("status.message", f"{name} {json.dumps(data)}" if data else name)
+
+    app.run(open_browser=not args.no_browser)
+
+
+if __name__ == "__main__":
+    main()

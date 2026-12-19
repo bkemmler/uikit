@@ -9,3 +9,4 @@ output/
 *.key
 .venv/
 __pycache__/
+.scratch/

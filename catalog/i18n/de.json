@@ -53,5 +53,8 @@
   "about.title": "Über",
   "about.text": "Zeigt jedes Element des Frameworks einmal.",
   "about.version": "Version {version}",
-  "status.devices": "{status.count} Geräte"
+  "status.devices": "{status.count} Geräte",
+  "msg.hello": "Das ist eine Meldung der Anwendung.",
+  "msg.saved": "{form.name} gespeichert.",
+  "msg.deleted": "{form.name} würde jetzt gelöscht."
 }

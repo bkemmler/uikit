@@ -1,4 +1,4 @@
-"""Self-test for tools/uikit_check.py. Run: python3 -m unittest discover tests"""
+"""Self-test for the check command (python/uikit/check.py). Run: python3 -m unittest discover tests"""
 import copy
 import json
 import sys
@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "tools"))
-import uikit_check as uc  # noqa: E402
+sys.path.insert(0, str(ROOT / "python"))
+from uikit import check as uc  # noqa: E402
 
 CATALOG = ROOT / "catalog"
 SCHEMA = uc.load_schema("template.schema.json")
