@@ -5,8 +5,10 @@ browser, native display program), driven by a language-neutral JSON protocol.
 Requirements and status: [REQUIREMENTS.md](REQUIREMENTS.md) (German).
 
 **State of the project:** format, protocol, check command, the web renderer and the Python
-library exist. The catalog application runs in the browser. Still missing: native display
-program, PowerShell library, designer stage 2 (drag and drop). The designer (stage 1) is
+library exist. The catalog application runs in the browser. The native display program
+(Rust + Slint, `native/`) is written but **has not been compiled or run yet**; expect compiler
+errors on the first build. Still missing: PowerShell library, designer stage 2 (drag and
+drop). The designer (stage 1) is
 built and was reviewed in a browser on Linux (2026-12-19). The web renderer has logic tests and was reviewed by
 hand in the browser with the catalog; it has no automated rendering test.
 
@@ -30,6 +32,7 @@ turns on debug logging.
 | `web/` | Web renderer (`index.html`, `uikit.js`, `uikit.css`, `core.js`) and vendored libraries (`vendor/`). |
 | `catalog/app.py` | Catalog application: example for every part of the Python library. |
 | `designer/` | Designer, stage 1: text editor with schema help and live preview (`app.py`, `web/`). |
+| `native/` | Native display program `uikit-native` (Rust + Slint), see "Native display program". |
 | `schema/template.schema.json` | Template format, version 1 (JSON Schema). Point your editor at it for completion. |
 | `schema/theme.schema.json` | Theme format, version 1. |
 | `themes/default.theme.json` | Default theme, light and dark. |
@@ -185,8 +188,71 @@ Monaco 0.58.0 (MIT) is vendored under `designer/web/vendor/monaco/` without the 
 CSS, HTML and TypeScript and without UI translations. It is loaded through its AMD build, which
 Monaco marks as deprecated; a later Monaco version may need a different way of loading.
 
-Not in stage 1: native preview (needs the native display program), drag and drop, editing of
-language and theme files, resizing the split between editor and preview.
+`Native preview` opens the current draft in the native display program as a second window
+(the program must be built, see below). A draft with web-only elements is refused with the
+list of those elements.
+
+Not in stage 1: drag and drop, editing of language and theme files, resizing the split
+between editor and preview.
+
+## Native display program
+
+`uikit-native` is a standalone program that shows a template in a native window (Slint,
+style `fluent`). It contains no application logic: the application starts it, and it
+connects back over the same WebSocket protocol the browser uses.
+
+**State: written without a Rust toolchain, never compiled, never run.** Only the generated
+Slint markup was checked (through a throwaway Python port, for the catalog, light and dark).
+
+Prerequisites: Rust (stable, via rustup) and on Debian/Ubuntu roughly these packages (list
+not verified): `build-essential pkg-config libfontconfig-dev libxkbcommon-dev
+libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev`. Linux only for now.
+
+```bash
+cargo build --release --manifest-path native/Cargo.toml
+```
+
+```bash
+cargo test --manifest-path native/Cargo.toml
+```
+
+The first build creates `native/Cargo.lock`; commit it.
+
+Use:
+
+```bash
+python3 catalog/app.py --native
+```
+
+In your own application: `App("my.ui.json", renderer="native")`. `load` then refuses templates
+with web-only elements, and `run()` starts the program and returns when the window is closed.
+
+| Variable | Meaning |
+|---|---|
+| `UIKIT_URL` | Address of the application (`http://127.0.0.1:PORT` or `ws://…`), set by the library. No TLS. |
+| `UIKIT_TOKEN` | Access token, set by the library. Passed in the environment so it does not show up in the process list. |
+| `UIKIT_NATIVE` | Path of the program, if it is not at `native/target/release/uikit-native` or on `PATH`. |
+| `UIKIT_DUMP` | File to write the generated Slint markup to (for error reports). |
+
+Exit codes: `0` window closed or application said `close`, `1` `UIKIT_URL` missing or wrong, connection lost, or refused by the application (wrong
+protocol version, bad token), `2` the template cannot be shown (web-only element, markup does
+not compile).
+The reason is on stderr.
+
+Known limits of version 0.1:
+
+- Look: `danger` buttons look like default ones; the accent colour of the standard widgets
+  does not follow the theme; the window uses the system font, `mono` only the last (generic)
+  name of the theme's font list; no per-column alignment in tables.
+- Inputs: `date` is a plain text field; `pattern` uses Rust regex syntax, not JavaScript's.
+- Tables: no keyboard activation (Enter, arrow keys); in paged tables the selection goes only
+  from user to state; visited pages stay in memory; non-paged tables are rebuilt on every
+  state change.
+- `enabled` is ignored on containers and on menus with a submenu; `visible` is ignored on
+  tabs and dialogs. Dialogs do not close with Escape. One message (toast) at a time.
+- A new `init` (language or mode switch) closes and re-opens the window.
+- The menu always gets a `?` entry with "About Slint"; the royalty-free Slint licence
+  requires this attribution.
 
 ## Self-test
 
@@ -198,7 +264,9 @@ python3 -m unittest discover tests
 node --test tests/test_core.mjs tests/test_locate.mjs
 ```
 
-The first covers check command, Python library (own WebSocket client), catalog application
-and designer server; the second the template logic of the web renderer (`web/core.js`) and the
+The first covers check command, Python library (own WebSocket client), catalog application,
+designer server and the start of the native program (with a stand-in script, so no Rust is
+needed); the second the template logic of the web renderer (`web/core.js`) and the
 problem locator of the designer (Node 20 or newer). The pages themselves (`web/uikit.js`,
-`designer/web/designer.js`) have no automated test.
+`designer/web/designer.js`) have no automated test. The native program has its own unit tests
+(`cargo test`, see above).

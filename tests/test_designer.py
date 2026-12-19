@@ -121,6 +121,8 @@ class DesignerTest(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/view", {"mode": "pink"})[0], 400)
         self.assertEqual(self.request("POST", "/api/view", {"lang": "xx"})[0], 400)
         self.assertEqual(self.request("POST", "/api/draft", {"template": 5, "state": ""})[0], 400)
+        status, data = self.request("POST", "/api/native", {})  # GOOD holds a tree, which is web only
+        self.assertEqual((status, "tree" in json.loads(data)["error"]), (409, True))
         self.assertEqual(self.request("POST", "/api/nope", {})[0], 404)
 
     def test_static_files_schema_and_no_traversal(self):

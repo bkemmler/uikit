@@ -1,0 +1,278 @@
+//! Renderer rules without any window (docs/protocol.md, "Resolving texts and bindings").
+//! Must behave like web/core.js; the tests below mirror tests/test_core.mjs.
+use serde_json::Value as J;
+
+static NULL: J = J::Null;
+
+/// Value at a dot path, None if it does not exist.
+pub fn get<'a>(state: &'a J, path: &str) -> Option<&'a J> {
+    let mut cur = state;
+    for seg in path.split('.') {
+        cur = match cur {
+            J::Object(map) => map.get(seg)?,
+            J::Array(list) => list.get(seg.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    Some(cur)
+}
+
+// One step down for writing: an existing list position, else an object member (created if missing).
+fn child<'a>(cur: &'a mut J, seg: &str) -> &'a mut J {
+    let index = match &*cur {
+        J::Array(list) => seg.parse::<usize>().ok().filter(|i| *i < list.len()),
+        _ => None,
+    };
+    if let Some(i) = index {
+        &mut cur[i]
+    } else {
+        if !cur.is_object() {
+            *cur = J::Object(Default::default());
+        }
+        cur.as_object_mut().unwrap().entry(seg.to_string()).or_insert(J::Null)
+    }
+}
+
+/// Applies patch operations ({path, value} or {path, remove: true}) in place.
+pub fn apply_patch(state: &mut J, ops: &[J]) {
+    for op in ops {
+        let Some(path) = op["path"].as_str() else { continue };
+        let mut segs: Vec<&str> = path.split('.').collect();
+        let last = segs.pop().unwrap_or("");
+        let mut cur = &mut *state;
+        for seg in segs {
+            cur = child(cur, seg);
+            if !cur.is_object() && !cur.is_array() {
+                *cur = J::Object(Default::default());
+            }
+        }
+        if op["remove"] == true {
+            match cur {
+                J::Array(list) => {
+                    if let Some(i) = last.parse::<usize>().ok().filter(|i| *i < list.len()) {
+                        list.remove(i);
+                    }
+                }
+                J::Object(map) => {
+                    map.remove(last);
+                }
+                _ => {}
+            }
+        } else {
+            *child(cur, last) = op["value"].clone();
+        }
+    }
+}
+
+/// "{a.b}" -> "a.b"; None if the property is missing or not a binding.
+pub fn binding(el: &J, key: &str) -> Option<String> {
+    let s = el[key].as_str()?;
+    (s.len() > 2 && s.starts_with('{') && s.ends_with('}')).then(|| s[1..s.len() - 1].to_string())
+}
+
+/// What JavaScript's String(v) shows; nothing for a missing value.
+pub fn show(v: Option<&J>) -> String {
+    match v {
+        None | Some(J::Null) => String::new(),
+        Some(J::String(s)) => s.clone(),
+        Some(other) => other.to_string(),
+    }
+}
+
+fn is_path(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+}
+
+/// Text property -> shown string: "@key" is translated, then {path} placeholders are filled.
+pub fn text(s: &str, i18n: &J, state: &J) -> String {
+    let translated = match s.strip_prefix('@') {
+        Some(key) => i18n[key].as_str().unwrap_or(key),
+        None => s,
+    };
+    let mut out = String::new();
+    let mut rest = translated;
+    while let Some(start) = rest.find('{') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let name = after.find('}').map(|end| (end, after[..end].strip_prefix('!').unwrap_or(&after[..end])));
+        match name {
+            Some((end, path)) if is_path(path) => {
+                out.push_str(&show(get(state, path)));
+                rest = &after[end + 1..];
+            }
+            _ => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+pub fn truthy(v: Option<&J>) -> bool {
+    match v {
+        None | Some(J::Null) => false,
+        Some(J::Bool(b)) => *b,
+        Some(J::Number(n)) => n.as_f64() != Some(0.0),
+        Some(J::String(s)) => !s.is_empty(),
+        Some(J::Array(list)) => !list.is_empty(),
+        Some(J::Object(_)) => true,
+    }
+}
+
+/// JSON equality; 1 and 1.0 are the same number, as in the web renderer.
+pub fn same(a: &J, b: &J) -> bool {
+    match (a.as_f64(), b.as_f64()) {
+        (Some(x), Some(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+/// Condition (visible/enabled) -> bool. A missing condition is true.
+pub fn cond(c: Option<&J>, state: &J) -> bool {
+    match c {
+        Some(J::Bool(b)) => *b,
+        Some(J::String(s)) => {
+            let inner = s.trim_start_matches('{').trim_end_matches('}');
+            match inner.strip_prefix('!') {
+                Some(path) => !truthy(get(state, path)),
+                None => truthy(get(state, inner)),
+            }
+        }
+        Some(J::Object(o)) => {
+            let v = o.get("path").and_then(J::as_str).and_then(|p| get(state, p)).unwrap_or(&NULL);
+            if let Some(eq) = o.get("eq") {
+                same(v, eq)
+            } else if let Some(ne) = o.get("ne") {
+                !same(v, ne)
+            } else {
+                truthy(Some(v))
+            }
+        }
+        _ => true,
+    }
+}
+
+/// Text of an input field -> value for the state. A number field that does not hold a number
+/// gives the text itself, which `valid` refuses.
+pub fn typed(el: &J, s: &str) -> J {
+    if el["kind"] != "number" {
+        return J::String(s.to_string());
+    }
+    let t = s.trim();
+    if t.is_empty() {
+        J::Null
+    } else if let Ok(i) = t.parse::<i64>() {
+        J::from(i)
+    } else {
+        match t.parse::<f64>() {
+            Ok(f) if f.is_finite() => J::from(f),
+            _ => J::String(s.to_string()),
+        }
+    }
+}
+
+/// Validation of an input element. True if the value passes.
+// shortcut: `pattern` uses Rust regex syntax (no look-around, no back-references); such a
+// pattern counts as broken and refuses every value. Upgrade if a template needs them.
+pub fn valid(el: &J, value: &J) -> bool {
+    if value.is_null() || value == "" {
+        return el["required"] != true;
+    }
+    if el["kind"] == "number" {
+        let Some(n) = value.as_f64() else { return false };
+        return el["min"].as_f64().is_none_or(|min| n >= min) && el["max"].as_f64().is_none_or(|max| n <= max);
+    }
+    let s = show(Some(value));
+    let len = s.encode_utf16().count() as u64; // same count as JavaScript's length
+    if el["min_length"].as_u64().is_some_and(|min| len < min) || el["max_length"].as_u64().is_some_and(|max| len > max) {
+        return false;
+    }
+    match el["pattern"].as_str() {
+        Some(p) => regex::Regex::new(p).map(|re| re.is_match(&s)).unwrap_or(false),
+        None => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn get_walks_objects_and_lists() {
+        let s = json!({"a": {"b": [10, {"c": 3}]}, "n": null});
+        assert_eq!(get(&s, "a.b.1.c"), Some(&json!(3)));
+        assert_eq!(get(&s, "n"), Some(&J::Null));
+        assert_eq!(get(&s, "a.x"), None);
+        assert_eq!(get(&s, "a.b.7"), None);
+        assert_eq!(get(&s, "a.b.0.c"), None);
+    }
+
+    #[test]
+    fn patch_sets_creates_and_removes() {
+        let mut s = json!({"list": [1, 2, 3], "o": {"k": 1}, "x": 5});
+        apply_patch(&mut s, &[
+            json!({"path": "a.b.c", "value": 1}),
+            json!({"path": "x.y", "value": true}),
+            json!({"path": "list.1", "value": 20}),
+            json!({"path": "list.0", "remove": true}),
+            json!({"path": "o.k", "remove": true}),
+            json!({"path": "gone.k", "remove": true}),
+        ]);
+        assert_eq!(s, json!({"list": [20, 3], "o": {}, "x": {"y": true}, "a": {"b": {"c": 1}}, "gone": {}}));
+    }
+
+    #[test]
+    fn text_translates_then_fills_placeholders() {
+        let i18n = json!({"hi": "Hallo {user.name}!"});
+        let s = json!({"user": {"name": "Bernd"}, "n": 3, "f": false});
+        assert_eq!(text("@hi", &i18n, &s), "Hallo Bernd!");
+        assert_eq!(text("@missing", &i18n, &s), "missing");
+        assert_eq!(text("{n} of {nothing}, {f}", &i18n, &s), "3 of , false");
+        assert_eq!(text("a {not a path} {", &i18n, &s), "a {not a path} {");
+        assert_eq!(text("ä{n}ö", &i18n, &s), "ä3ö");
+    }
+
+    #[test]
+    fn conditions() {
+        let s = json!({"on": true, "zero": 0, "empty": [], "name": "x", "kind": "server", "n": 1.0});
+        assert!(cond(None, &s));
+        assert!(!cond(Some(&json!(false)), &s));
+        assert!(cond(Some(&json!("{on}")), &s));
+        assert!(cond(Some(&json!("{!zero}")), &s));
+        assert!(!cond(Some(&json!("{empty}")), &s));
+        assert!(!cond(Some(&json!("{missing}")), &s));
+        assert!(cond(Some(&json!({"path": "kind", "eq": "server"})), &s));
+        assert!(!cond(Some(&json!({"path": "kind", "ne": "server"})), &s));
+        assert!(cond(Some(&json!({"path": "missing", "eq": null})), &s));
+        assert!(cond(Some(&json!({"path": "n", "eq": 1})), &s));
+        assert!(cond(Some(&json!({"path": "name"})), &s));
+    }
+
+    #[test]
+    fn input_values_and_validation() {
+        let number = json!({"kind": "number", "min": 1, "max": 10, "required": true});
+        assert_eq!(typed(&number, "7"), json!(7));
+        assert_eq!(typed(&number, "2.5"), json!(2.5));
+        assert_eq!(typed(&number, ""), J::Null);
+        assert_eq!(typed(&number, "abc"), json!("abc"));
+        assert!(valid(&number, &json!(7)));
+        assert!(!valid(&number, &json!(11)));
+        assert!(!valid(&number, &J::Null));
+        assert!(!valid(&number, &json!("abc")));
+
+        let name = json!({"min_length": 2, "max_length": 4, "pattern": "^[a-z]+$"});
+        assert_eq!(typed(&name, "7"), json!("7"));
+        assert!(valid(&name, &json!("")));
+        assert!(valid(&name, &json!("abc")));
+        assert!(!valid(&name, &json!("a")));
+        assert!(!valid(&name, &json!("abcde")));
+        assert!(!valid(&name, &json!("ab1")));
+        assert!(!valid(&json!({"pattern": "("}), &json!("x")));
+        assert!(valid(&json!({"max_length": 1}), &json!("ä")));
+    }
+}

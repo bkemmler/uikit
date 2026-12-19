@@ -4,7 +4,8 @@ Language-neutral contract between an **application** (Python, PowerShell, Go, ..
 **renderer** (web page in a browser, or the native display program). Both renderers speak
 exactly this protocol; the application does not need to know which one is connected.
 
-Status: specification. No implementation exists yet (first one: step 3, web renderer + Python).
+Status: implemented by the Python library (`python/uikit/app.py`), the web renderer (`web/`)
+and the native display program (`native/`, not compiled or run yet).
 
 ## Transport
 

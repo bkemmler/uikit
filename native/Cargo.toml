@@ -1,0 +1,16 @@
+[package]
+name = "uikit-native"
+version = "0.1.0"
+edition = "2021"
+description = "uikit native display program: shows a uikit template in a Slint window"
+publish = false
+
+[dependencies]
+# The window is built at run time from the template, so the Slint interpreter is needed;
+# the slint crate itself only supplies the model and timer types the interpreter does not export.
+slint = "1.19"
+slint-interpreter = "1.19"
+spin_on = "0.1"
+serde_json = "1"
+regex = "1"
+tungstenite = "0.30"

@@ -56,13 +56,13 @@ erst, wenn sie auch nativ laufen; die Nur-Web-Elemente sind damit fertig.
 - ✅ R4.1 Web-Darstellung läuft im Browser (kein eigenes Webview-Fenster). Katalog vom Nutzer im Browser angesehen 2026-12-19.
 - ✅ R4.2 Web-Bausteine: Web Awesome (kostenloser Kern) plus freie Tabellen-Bibliothek, keine Bezahlversion. Web Awesome 3.16.0, Tabulator 6.7.1, Chart.js 4.6.3, alle MIT. Angesehen 2026-12-19.
 - 🔧 R4.3 Web-Darstellung läuft ohne CDN, alle Dateien lokal ausgeliefert. Bibliotheken liegen unter `web/vendor/`; im Browser (Netzwerk-Ansicht) noch nicht gegengeprüft.
-- ⬜ R4.4 Natives Anzeigeprogramm als eigenständiger Prozess; Technik Slint (durch R9.1 bestätigt).
-- ⬜ R4.5 Natives Programm verweigert den Start bei "nur Web"-Elementen und listet sie auf.
-- ⬜ R4.6 Natives Programm zuerst nur für Linux; Windows/macOS per automatischem Build bei Bedarf.
+- 🔧 R4.4 Natives Anzeigeprogramm als eigenständiger Prozess; Technik Slint (durch R9.1 bestätigt). Rust + Slint (Entscheidung 2026-12-19), `native/`. Ohne Rust-Werkzeuge geschrieben: nie übersetzt, nie gelaufen. Nur das erzeugte Slint-Markup für den Katalog wurde über eine Python-Nachbildung geprüft.
+- 🔧 R4.5 Natives Programm verweigert den Start bei "nur Web"-Elementen und listet sie auf. Python-Seite getestet (`tests/test_native.py`, 2026-12-19); Rust-Seite (Exit-Code 2) nicht gelaufen.
+- 🔧 R4.6 Natives Programm zuerst nur für Linux; Windows/macOS per automatischem Build bei Bedarf. Kein automatischer Build eingerichtet.
 - ⬜ R4.7 Web oder nativ wird je Projekt bei der Entwicklung fest verdrahtet (kein Anwender-Schalter).
 
 ## 5 Protokoll und Sprachbibliotheken
-- 🔧 R5.1 Ein JSON-Protokoll über WebSocket für beide Darstellungen: Zustand hin, Ereignisse zurück. Web-Seite und Python-Seite gebaut; native Seite fehlt.
+- 🔧 R5.1 Ein JSON-Protokoll über WebSocket für beide Darstellungen: Zustand hin, Ereignisse zurück. Web-Seite und Python-Seite gebaut; native Seite geschrieben, nicht gelaufen (R4.4).
 - ✅ R5.2 Nach dem Erstzustand werden nur Änderungen übertragen. Nachricht `patch`; `tests/test_app.py` und `tests/test_core.mjs` gelaufen 2026-12-19.
 - ✅ R5.3 Protokoll trägt eine Versionsnummer und ist dokumentiert (sprachneutral). `docs/protocol.md`, Version 1; falsche Version wird abgelehnt (Test gelaufen 2026-12-19).
 - ✅ R5.4 Lokal: Bindung an localhost plus Zugriffstoken. Zusätzlich Origin-Prüfung; Token steht nie im Log. `tests/test_app.py` gelaufen 2026-12-19.
@@ -73,12 +73,12 @@ erst, wenn sie auch nativ laufen; die Nur-Web-Elemente sind damit fertig.
 ## 6 Designer
 - ✅ R6.1 Designer als Web-Anwendung (läuft unter Linux und macOS). `python3 designer/app.py <template>`; Server getestet (`tests/test_designer.py`, 10 Tests), Sichtprüfung im Browser unter Linux durch den Nutzer bestanden 2026-12-19. macOS nicht geprüft.
 - ✅ R6.2 Stufe 1: Texteditor mit Schema-Hilfe, eingebettete Web-Live-Vorschau, Testdaten. Editor: Monaco 0.58.0 lokal (Entscheidung 2026-12-19 statt einfachem Textfeld). Entwurf wird ohne Speichern geprüft und angezeigt; Sichtprüfung durch den Nutzer bestanden 2026-12-19.
-- ⬜ R6.3 Stufe 1: native Vorschau als zweites Fenster. Kommt mit Schritt 5, das native Programm fehlt noch.
+- 🔧 R6.3 Stufe 1: native Vorschau als zweites Fenster. Knopf "Native preview" und `POST /api/native`; Server-Teil getestet (`tests/test_native.py`, 2026-12-19), echtes Fenster nicht gesehen (R4.4).
 - ✅ R6.4 Designer warnt beim Einfügen von "nur Web"-Elementen. Als Hinweis in der Problemliste und im Text; Server-Teil getestet, Sichtprüfung am Katalog durch den Nutzer bestanden 2026-12-19.
 - ⬜ R6.5 Stufe 2: Drag-and-drop mit Eigenschaften-Panel, erst nach zwei laufenden Projekten.
 
 ## 7 Test und Auslieferung
-- 🔧 R7.1 Katalog-Anwendung zeigt jedes Element einmal, in beiden Darstellungen. Web: `python3 catalog/app.py`, Abläufe über `tests/test_catalog.py` geprüft, im Browser angesehen 2026-12-19. Nativ mit Schritt 5.
+- 🔧 R7.1 Katalog-Anwendung zeigt jedes Element einmal, in beiden Darstellungen. Web: `python3 catalog/app.py`, Abläufe über `tests/test_catalog.py` geprüft, im Browser angesehen 2026-12-19. Nativ: `python3 catalog/app.py --native` (ohne den Nur-Web-Reiter), Start getestet, Fenster nicht gesehen (R4.4).
 - ✅ R7.2 Prüfbefehl: Template gegen Schema und "nur Web"-Markierung prüfen. `tools/uikit_check.py`, Selbsttest `tests/test_check.py` (21 Tests) gelaufen 2026-12-19.
 - ⬜ R7.3 Ein Git-Repository mit gemeinsamer Versionsnummer für alle Teile.
 - ⬜ R7.4 Projekte binden eine feste Framework-Version ein.
@@ -118,8 +118,8 @@ erst, wenn sie auch nativ laufen; die Nur-Web-Elemente sind damit fertig.
 - ✅ R10.1 Schritt 1: Vorab-Prüfungen (R9).
 - ✅ R10.2 Schritt 2: Format-Schema, Protokoll, Theme-Datei, Katalog-Anwendung. Abgeschlossen 2026-12-19; Katalog besteht die Prüfung für Web, für nativ werden genau die vier Nur-Web-Elemente gemeldet.
 - 🔧 R10.3 Schritt 3: Web-Darstellung und Python-Bibliothek, dann Netwatcher umstellen (Web-Pilot). Darstellung und Bibliothek gebaut 2026-12-19; Sichtprüfung im Browser bestanden 2026-12-19 (nach Fix des Web-Awesome-Basispfads); offen: die Umstellung von Netwatcher (eigene Session im Netwatcher-Ordner).
-- 🔧 R10.4 Schritt 4: Designer Stufe 1. Gebaut und im Browser geprüft 2026-12-19; offen: native Vorschau (R6.3).
-- ⬜ R10.5 Schritt 5: natives Anzeigeprogramm, dann ncmd umstellen (nativer Pilot, Python).
+- 🔧 R10.4 Schritt 4: Designer Stufe 1. Gebaut und im Browser geprüft 2026-12-19; native Vorschau gebaut, nicht gesehen (R6.3).
+- 🔧 R10.5 Schritt 5: natives Anzeigeprogramm, dann ncmd umstellen (nativer Pilot, Python). Programm geschrieben 2026-12-19, noch nicht übersetzt; offen: erster Build mit Fehlerkorrektur, Sichtprüfung, Umstellung von ncmd (eigene Session im ncmd-Ordner).
 - ⬜ R10.6 Schritt 6: PowerShell-Bibliothek, dann pwshui umstellen.
 - ⬜ R10.7 Schritt 7: Gap-Sammelskript, sobald das zweite Projekt läuft.
 - ⬜ R10.8 Übrige Projekte (z. B. MyTasks) erst bei der nächsten größeren Überarbeitung.

@@ -4,6 +4,8 @@
     python3 catalog/app.py              open the catalog in the browser
     python3 catalog/app.py --no-browser print the address instead (it contains the access token)
     python3 catalog/app.py --port 8765  fixed port instead of a free one
+    python3 catalog/app.py --native     open it in the native display program instead
+                                        (without the tab of web-only elements)
 
 Doubles as the reference for how an application uses the Python library.
 """
@@ -19,16 +21,28 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "python"))
 
-from uikit import App  # noqa: E402
+from uikit import App, check  # noqa: E402
 
 LOG_ROWS = 100_000
 LOG_START = datetime(2026, 1, 1)
+
+
+def native_template():
+    """The catalog template without the tabs that hold web-only elements."""
+    doc = json.loads((HERE / "catalog.ui.json").read_text(encoding="utf-8"))
+    web_only = check.web_only_types(check.load_schema("template.schema.json"))
+    for el, _path, _parent in check.elements(doc["root"]):
+        if el["type"] == "tabs":
+            el["children"] = [tab for tab in el["children"]
+                              if not any(e["type"] in web_only for e, _p, _q in check.elements(tab))]
+    return doc
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--no-browser", action="store_true", help="print the address instead of opening the browser")
     parser.add_argument("--port", type=int, default=0, help="port to listen on (default: a free one)")
+    parser.add_argument("--native", action="store_true", help="open the native display program instead of the browser")
     parser.add_argument("--verbose", action="store_true", help="debug log")
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -36,7 +50,8 @@ def main():
 
     state = json.loads((HERE / "state.json").read_text(encoding="utf-8"))
     initial_form = copy.deepcopy(state["form"])
-    app = App(HERE / "catalog.ui.json", state=state, port=args.port)
+    app = App(HERE / "catalog.ui.json", state=state, port=args.port, renderer="native" if args.native else "web",
+              doc=native_template() if args.native else None)
 
     @app.on("about.open")
     def about_open(data):
@@ -107,7 +122,10 @@ def main():
     def other(name, data):  # selections, tab changes, ...: just show what arrived
         app.set("status.message", f"{name} {json.dumps(data)}" if data else name)
 
-    app.run(open_browser=not args.no_browser)
+    try:
+        app.run(open_browser=not args.no_browser)
+    except RuntimeError as e:  # native display program not built
+        sys.exit(str(e))
 
 
 if __name__ == "__main__":

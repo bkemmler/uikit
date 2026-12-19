@@ -1,6 +1,6 @@
 """uikit application library for Python. Standard library only.
 
-The application owns the state; renderers (web page, later the native display program)
+The application owns the state; renderers (web page or the native display program)
 connect over WebSocket and speak the protocol in docs/protocol.md.
 
     from uikit import App
@@ -18,8 +18,11 @@ import hmac
 import json
 import logging
 import mimetypes
+import os
 import secrets
+import shutil
 import struct
+import subprocess
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -37,6 +40,18 @@ WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_MESSAGE = 1 << 20  # renderer messages are small; anything bigger is refused
 MAX_ROWS = 1000
 WRITABLE_PROPS = ("value", "selected", "open")
+NATIVE_NAME = "uikit-native.exe" if os.name == "nt" else "uikit-native"
+
+
+def find_native():
+    """Path of the native display program or None: UIKIT_NATIVE, then the build folder of
+    this framework, then PATH."""
+    for candidate in (os.environ.get("UIKIT_NATIVE"),
+                      check.ROOT / "native" / "target" / "release" / NATIVE_NAME,
+                      shutil.which("uikit-native")):
+        if candidate and Path(candidate).is_file():
+            return str(candidate)
+    return None
 
 
 class ProtocolError(Exception):
@@ -165,13 +180,20 @@ class App:
     theme     path of a theme file; default: themes/default.theme.json
     mode      "light", "dark" or "system"
     lang      fixed language code; default: what the renderer asks for, else default_lang
+    renderer  "web" (browser) or "native" (run() opens the native display program instead);
+              fixed per project. "native" refuses templates with web-only elements.
+    doc       use this template (dict) instead of reading the file; language files are
+              still found relative to the template path
     host/port where to listen; port 0 = any free port
     token     True = random access token (local use); False = none (behind a reverse proxy
               that does TLS and login)
     """
 
     def __init__(self, template, state=None, theme=None, mode="system", lang=None,
-                 host="127.0.0.1", port=0, token=True):
+                 host="127.0.0.1", port=0, token=True, renderer="web", doc=None):
+        if renderer not in ("web", "native"):
+            raise ValueError(f"renderer must be 'web' or 'native', not {renderer!r}")
+        self.renderer = renderer
         self.template_path = Path(template)
         self.theme_path = Path(theme) if theme else DEFAULT_THEME
         self.state = state if state is not None else {}
@@ -184,7 +206,7 @@ class App:
         self._conns = set()
         self._lock = threading.RLock()
         self._server = None
-        self.load()
+        self.load(doc)
 
     # ---- template, theme, languages -------------------------------------------------
 
@@ -195,7 +217,7 @@ class App:
         schema = check.load_schema("template.schema.json")
         if doc is None:
             doc = json.loads(self.template_path.read_text(encoding="utf-8"))
-        problems = check.check_template(doc, self.template_path.parent, schema, "web", self.state)
+        problems = check.check_template(doc, self.template_path.parent, schema, self.renderer, self.state)
         errors = [p for p in problems if not p.startswith("state:")]
         if errors:
             raise ValueError(f"{self.template_path}: " + "; ".join(errors))
@@ -452,12 +474,34 @@ class App:
         host = f"[{self.host}]" if ":" in self.host else self.host
         return f"http://{host}:{self.port}/"
 
+    def open_native(self, on_exit=None):
+        """Open this application in the native display program (start() must have run).
+        on_exit is called when that window ends. Raises RuntimeError if the program is missing."""
+        exe = find_native()
+        if not exe:
+            raise RuntimeError("native display program not found. Build it with "
+                               "'cargo build --release --manifest-path native/Cargo.toml' "
+                               "or set UIKIT_NATIVE to its path.")
+        # address and token go through the environment, not the command line (visible in ps)
+        proc = subprocess.Popen([exe], env={**os.environ, "UIKIT_URL": self.url, "UIKIT_TOKEN": self.token or ""})
+
+        def wait():
+            code = proc.wait()
+            (log.info if code == 0 else log.error)("native window ended with exit code %s", code)
+            if on_exit:
+                on_exit()
+        threading.Thread(target=wait, daemon=True, name="uikit-native").start()
+        return proc
+
     def run(self, open_browser=True):
-        """Start, open the browser (local use) and block until close() or Ctrl+C."""
+        """Start, open the browser or the native window (local use) and block until close(),
+        Ctrl+C or, with the native renderer, until its window is closed."""
         self._stop = threading.Event()
         self.start()
         full = self.url + (f"#token={self.token}" if self.token else "")
-        if not (open_browser and self.token and webbrowser.open(full)):
+        if self.renderer == "native":
+            self.open_native(on_exit=self._stop.set)
+        elif not (open_browser and self.token and webbrowser.open(full)):
             print(f"Open in the browser: {full}", flush=True)  # not via logging: contains the token
         try:
             self._stop.wait()

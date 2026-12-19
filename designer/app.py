@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""uikit designer, stage 1: text editor with schema help next to a live web preview.
+"""uikit designer, stage 1: text editor with schema help next to a live web preview;
+"Native preview" opens the same draft in the native display program as well.
 
     python3 designer/app.py my.ui.json                    edit a template (created on first save)
     python3 designer/app.py my.ui.json --state test.json  test data file (default: my.state.json)
@@ -173,6 +174,19 @@ class Designer:
                 self._write(self.state_path, state_text, force)
         log.info("saved %s", self.template_path)
 
+    def native(self):
+        """Open the draft shown in the preview in the native display program as well.
+        Raises ValueError with the reason if that cannot work."""
+        web_only = check.web_only_types(self.schema)
+        found = sorted({el["type"] for el, _path, _parent in check.elements(self.preview.template["root"])
+                        if el["type"] in web_only})
+        if found:
+            raise ValueError(f"the native renderer refuses this template: web-only elements {', '.join(found)}")
+        try:
+            self.preview.open_native()
+        except (RuntimeError, OSError) as e:
+            raise ValueError(str(e)) from e
+
     def view(self, lang=None, mode=None):
         if mode:
             self.preview.set_mode(mode)
@@ -246,6 +260,12 @@ class Designer:
                         return self.reply(200, designer.draft(template, state))
                     if path == "/api/view":
                         designer.view(body.get("lang"), body.get("mode"))
+                        return self.reply(200, {})
+                    if path == "/api/native":
+                        try:
+                            designer.native()
+                        except ValueError as e:  # a reason for the user, not a bad request
+                            return self.reply(409, {"error": str(e)})
                         return self.reply(200, {})
                     self.reply(404, {"error": "not found"})
                 except Conflict as e:

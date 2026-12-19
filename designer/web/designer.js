@@ -171,6 +171,9 @@ async function main() {
   const view = (body) => api('/api/view', body).catch((e) => status(`View not changed: ${e.message}`, true));
   $('lang').addEventListener('change', () => $('lang').value && view({ lang: $('lang').value }));
   $('mode').addEventListener('change', () => view({ mode: $('mode').value }));
+  $('native').addEventListener('click', () => api('/api/native', {})
+    .then(() => status('Native preview opened. It follows the editor like the web preview.'))
+    .catch((e) => status(`No native preview: ${e.message}`, true)));
 
   await draft();
 }

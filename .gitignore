@@ -10,3 +10,4 @@ output/
 .venv/
 __pycache__/
 .scratch/
+native/target/
