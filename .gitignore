@@ -2,3 +2,8 @@ sessions/
 *.bak
 *.zip
 *.xlsx
+output/
+*.log
+.env
+*.pem
+*.key
