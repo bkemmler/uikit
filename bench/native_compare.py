@@ -9,10 +9,10 @@ das jeweilige Binary und misst:
   verbunden_s   Start der Python-Anwendung bis Log "renderer connected (native)"
   nativ_s       davon der Anteil des Anzeigeprogramms: "listening on" bis "renderer connected"
   fenster_s     Start bis sichtbares X11-Fenster des Programms (xdotool, nur mit DISPLAY;
-                unter Wayland nativ gestartete Fenster sieht xdotool nicht: dann null)
+                mit WAYLAND_DISPLAY nicht gemessen, dort startet winit unter Wayland: dann null)
   nativ_mb      PSS des Anzeigeprogramms nach S Sekunden Ruhe (Standard 3)
   gesamt_mb     PSS von Python-Anwendung + Anzeigeprogramm
-Ergebnis: JSON je Lauf auf stdout, Mittelwerte am Ende, alles in bench/native_compare.json.
+Ergebnis: JSON je Lauf auf stdout, Mediane am Ende, alles in bench/native_compare.json.
 Binaries vorher bauen:
     cargo build --release --manifest-path native/Cargo.toml
     cargo build --release --manifest-path native-egui/Cargo.toml
@@ -58,7 +58,8 @@ def child_pid(parent, exe):
 
 def window_seconds(pid, t0):
     """Sekunden ab t0, bis ein sichtbares X11-Fenster von pid da ist; None ohne X11/xdotool."""
-    if not os.environ.get("DISPLAY") or not shutil.which("xdotool"):
+    # winit prefers Wayland when WAYLAND_DISPLAY is set; xdotool would then wait TIMEOUT s for nothing
+    if os.environ.get("WAYLAND_DISPLAY") or not os.environ.get("DISPLAY") or not shutil.which("xdotool"):
         return None
     try:
         subprocess.run(["xdotool", "search", "--sync", "--onlyvisible", "--pid", str(pid)],
@@ -137,10 +138,10 @@ def main():
             r = run_once(exe, args.settle)
             results[name].append(r)
             print(f"{name} Lauf {i + 1}: {json.dumps(r, ensure_ascii=False)}", flush=True)
-    print("\nMittelwerte (nur fehlerfreie Laeufe):")
+    print("\nMediane (nur fehlerfreie Laeufe):")
     for name, runs in results.items():
         good = [r for r in runs if "fehler" not in r]
-        means = {k: round(statistics.mean(r[k] for r in good), 3) if good and all(r[k] is not None for r in good) else None
+        means = {k: round(statistics.median(r[k] for r in good), 3) if good and all(r[k] is not None for r in good) else None
                  for k in ("verbunden_s", "nativ_s", "fenster_s", "nativ_mb", "gesamt_mb")}
         print(f"  {name}: {len(good)}/{len(runs)} Laeufe, {json.dumps(means)}")
     out = HERE / "native_compare.json"
