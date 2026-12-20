@@ -1996,8 +1996,12 @@ impl Rt {
                             if chosen {
                                 ui.visuals_mut().override_text_color = Some(on_selection);
                             }
-                            if tree && ci == 0 {
-                                // R3.53: indent by depth, a toggle on rows with children
+                            if !(tree && ci == 0) {
+                                return cell(ui, c, &data, &palette);
+                            }
+                            // R3.53: indent by depth, a toggle on rows with children, then the name, side by side
+                            // (a table cell lays out top-down)
+                            ui.horizontal(|ui| {
                                 ui.add_space(16.0 * data["_depth"].as_f64().unwrap_or(0.0) as f32);
                                 if data["_kids"] == true {
                                     let open = self.open.get(&n).is_some_and(|o| o.contains(&data[key].to_string()));
@@ -2007,8 +2011,8 @@ impl Rt {
                                 } else {
                                     ui.add_space(16.0);
                                 }
-                            }
-                            cell(ui, c, &data, &palette)
+                                cell(ui, c, &data, &palette)
+                            });
                         });
                     }
                     let response = row.response();
