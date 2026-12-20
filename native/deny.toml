@@ -1,5 +1,5 @@
-# R12.2: only permissive licences in the whole dependency tree of uikit-native-egui.
-#   cargo deny --manifest-path native-egui/Cargo.toml check licenses
+# R12.2: only permissive licences in the whole dependency tree of uikit-native.
+#   cargo deny --manifest-path native/Cargo.toml check licenses
 # Nothing is allowed by exception: a crate outside this list fails the check and has to be
 # replaced or decided on by hand (REQUIREMENTS.md). No MPL, no GPL/LGPL.
 [graph]

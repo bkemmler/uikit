@@ -6,7 +6,7 @@ Requirements and status: [REQUIREMENTS.md](REQUIREMENTS.md) (German).
 
 **State of the project:** format, protocol, check command, the web renderer and the Python
 library exist. The catalog application runs in the browser. The native display program
-(Rust + Slint, `native/`) builds on Linux (first build 2026-12-19, cargo 1.100.1). The
+(Rust + egui, `native/`) builds and runs the catalog on Linux/X11 (2026-12-20). The
 PowerShell library (`powershell/uikit/`) passes its self-test on Linux; it has not been run on
 Windows or macOS and not yet been looked at in a real browser. Still missing: designer stage 2
 (drag and drop). The designer (stage 1) is
@@ -35,8 +35,7 @@ turns on debug logging.
 | `web/` | Web renderer (`index.html`, `uikit.js`, `uikit.css`, `core.js`) and vendored libraries (`vendor/`). |
 | `catalog/app.py` | Catalog application: example for every part of the Python library. |
 | `designer/` | Designer, stage 1: text editor with schema help and live preview (`app.py`, `web/`). |
-| `native/` | Native display program `uikit-native` (Rust + Slint), see "Native display program". |
-| `native-egui/` | Prototype `uikit-native-egui` (Rust + egui), see "Native display program (egui prototype)". |
+| `native/` | Native display program `uikit-native` (Rust + egui), see "Native display program". |
 | `schema/template.schema.json` | Template format, version 1 (JSON Schema). Point your editor at it for completion. |
 | `schema/theme.schema.json` | Theme format, version 1. |
 | `themes/default.theme.json` | Default theme, light and dark. |
@@ -46,7 +45,6 @@ turns on debug logging.
 | `tools/uikit_check.py` | Check command for templates and themes (wrapper around `python/uikit/check.py`). |
 | `tools/uikit_user.py` | Maintains the user file of the login option. |
 | `tests/` | Self-tests: check command, Python library, PowerShell library, catalog application, web logic. |
-| `bench/` | Measurement web vs. Slint (see `bench/README.md`). |
 
 ## Template in short
 
@@ -79,9 +77,9 @@ Additions from project gap files (NetWatcher, 2026-12-19):
 |---|---|---|---|
 | `stat` element | anywhere | Tile with a large `text` and a `label`. With `on_click` the tile is a button (click, Tab, Enter/Space). | yes |
 | `active` | stat | Condition like `visible`; marks the tile (primary-coloured border, `aria-pressed` on clickable tiles), e.g. the statistic filter in use. Only the application sets it. | yes |
-| `visible`, `enabled` | tab | Conditions on a single tab. If the open tab is hidden, the first visible tab opens (the `tabs` value and `on_change` follow). | ignored, tab always shown |
-| `badges` | table column | `{ "online": "success", "offline": "danger" }`: cell value to colour (`neutral`, `primary`, `success`, `warning`, `danger`). A list cell gives one badge per entry; values without an entry are neutral. | plain text |
-| `visible` | table column | Condition like on elements. A column chooser is built in the template: one checkbox per column, bound to the state path of the condition. | ignored, column always shown |
+| `visible`, `enabled` | tab | Conditions on a single tab. If the open tab is hidden, the first visible tab opens (the `tabs` value and `on_change` follow). | yes |
+| `badges` | table column | `{ "online": "success", "offline": "danger" }`: cell value to colour (`neutral`, `primary`, `success`, `warning`, `danger`). A list cell gives one badge per entry; values without an entry are neutral. | yes |
+| `visible` | table column | Condition like on elements. A column chooser is built in the template: one checkbox per column, bound to the state path of the condition. | yes |
 | `suggestions` | input | `{path}` to a list of strings offered while typing (contains, at most 8); free text stays allowed. Arrow keys, Enter, Escape. | ignored |
 | `stepped` | chart | Line chart drawn as steps. | (web only) |
 | `y_labels` | chart | `{ "0": "@chart.down", "1": "@chart.up" }`: the Y axis shows exactly these values with their text. Keys must be numbers. | (web only) |
@@ -90,7 +88,7 @@ Additions from the gap files of clipboard, screenshot and taxme (2026-12-19):
 
 | Property | Where | Meaning | Native |
 |---|---|---|---|
-| `tooltip` | button, input, select, checkbox, switch, stat, text | Text shown on hover (browser `title`). | ignored (Slint 1.19 has no tooltip) |
+| `tooltip` | button, input, select, checkbox, switch, stat, text | Text shown on hover (browser `title`). | button, checkbox, switch only |
 | `error` | input, select | Text (usually `{path}`) shown red under the field while it is not empty, e.g. "name already taken". The field's own validation message wins. It does not block `validate` buttons; the application clears it itself. | yes |
 | `default` | button | `true`: Enter in a single-line input of the same window or dialog clicks this button (`validate` included). An `on_submit` on the input wins. | yes |
 | `shortcut` | button, menu entry | `Ctrl`/`Alt`/`Shift` (in this order) plus `A`–`Z`, `0`–`9`, `F1`–`F12`, `Delete` or `Enter`; without a modifier only `F1`–`F12` and `Delete`. Clicks like the mouse, only while the button is visible and enabled. While a dialog is open only its shortcuts work. `Ctrl` is ⌘ on macOS. The check command reports a shortcut used twice in one window or dialog. The menu shows it next to the entry. | yes, see limits |
@@ -111,7 +109,7 @@ Additions of package C (2026-12-20):
 | `on_focus` | input, select | Event when the element gets the keyboard focus. | yes |
 | `title` | column, grid | Shows the box as a card: border, surface colour and this heading. | yes |
 | `context_menu` | table | List of menu entries (like `menu` items, shortcuts ignored). A right click selects the row and opens the menu; `on_click` gets `{"row_key": …}`. | yes, see limits |
-| `image` element | anywhere | `src`: `data:image/png;base64,…` or `data:image/jpeg;base64,…` (usually `{path}`); anything else shows nothing. Optional `width`, `height` (px), `fit` (`contain`, `cover`), `alt` (web only). No images in table cells. | yes |
+| `image` element | anywhere | `src`: `data:image/png;base64,…` or `data:image/jpeg;base64,…` (usually `{path}`); anything else shows nothing. Optional `width`, `height` (px), `fit` (`contain`, `cover`), `alt` (native: for screen readers, untested). No images in table cells. | yes |
 
 Not planned for now: window control, tray icon, several windows, shortcuts without a button
 (package D); per-user state, deep links, bulk edit, row groups, native tree and rich text
@@ -368,16 +366,16 @@ between editor and preview.
 
 ## Native display program
 
-`uikit-native` is a standalone program that shows a template in a native window (Slint,
-style `fluent`). It contains no application logic: the application starts it, and it
-connects back over the same WebSocket protocol the browser uses.
-
-State: version 0.1, built on Linux with cargo 1.100.1 (2026-12-19). No automated test opens a
-window; the limits below come from the design, not from systematic testing.
+`uikit-native` is a standalone program that shows a template in a native window (egui/eframe,
+MIT/Apache-2.0; it replaced the earlier Slint program on 2026-12-20, REQUIREMENTS.md section
+12). It contains no application logic: the application starts it, and it connects back over
+the same WebSocket protocol the browser uses.
 
 Prerequisites: Rust (stable, via rustup) and on Debian/Ubuntu roughly these packages (list
-not verified): `build-essential pkg-config libfontconfig-dev libxkbcommon-dev
-libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev`. Linux only for now.
+not verified): `build-essential pkg-config libxkbcommon-dev libwayland-dev`. Linux only for
+now. It needs a system font: DejaVu Sans, Noto Sans or Liberation Sans under
+`/usr/share/fonts` (egui's bundled fonts are switched off for the licence check). Without one
+it exits with code 1 and lists the paths it tried.
 
 ```bash
 cargo build --release --manifest-path native/Cargo.toml
@@ -387,7 +385,12 @@ cargo build --release --manifest-path native/Cargo.toml
 cargo test --manifest-path native/Cargo.toml
 ```
 
-The first build creates `native/Cargo.lock`; commit it.
+```bash
+cargo deny --manifest-path native/Cargo.toml check licenses
+```
+
+The licence check allows only permissive licences in the whole dependency tree
+(`native/deny.toml`); a new dependency that fails it has to be replaced.
 
 Use:
 
@@ -403,60 +406,13 @@ with web-only elements, and `run()` starts the program and returns when the wind
 | `UIKIT_URL` | Address of the application (`http://127.0.0.1:PORT` or `ws://…`), set by the library. No TLS. |
 | `UIKIT_TOKEN` | Access token, set by the library. Passed in the environment so it does not show up in the process list. |
 | `UIKIT_NATIVE` | Path of the program, if it is not at `native/target/release/uikit-native` or on `PATH`. |
-| `UIKIT_DUMP` | File to write the generated Slint markup to (for error reports). |
 
 Exit codes: `0` window closed or application said `close`, `1` `UIKIT_URL` missing or wrong, connection lost, or refused by the application (wrong
-protocol version, bad token), `2` the template cannot be shown (web-only element, markup does
-not compile).
-The reason is on stderr.
+protocol version, bad token), `2` the template cannot be shown (invalid, or web-only
+elements). The reason is on stderr.
 
-Known limits of version 0.1:
-
-- Look: `danger` buttons look like default ones; the accent colour of the standard widgets
-  does not follow the theme; the window uses the system font, `mono` only the last (generic)
-  name of the theme's font list; no per-column alignment in tables.
-- Inputs: `date` is a plain text field; `pattern` uses Rust regex syntax, not JavaScript's.
-- Tables: no keyboard activation (Enter, arrow keys); in paged tables the selection goes only
-  from user to state; visited pages stay in memory; non-paged tables are rebuilt on every
-  state change. Column `badges` are shown as plain text and column `visible` is ignored (the
-  standard table view has text cells and a fixed column list).
-- Inputs: `suggestions` is ignored (free text still works).
-- `enabled` is ignored on containers and on menus with a submenu; `visible` is ignored on
-  tabs and dialogs; a single `tab` ignores `visible` and `enabled` (Slint's `Tab` has only a title). One message (toast) at a time.
-- Keys: `tooltip` is ignored. A letter or digit `shortcut` is matched by the typed character,
-  so `Shift+digit` and `Alt+letter` on macOS (Option) may not fire. Enter on a `default`
-  button and shortcuts check only the button's own `visible`/`enabled` (and the open tab),
-  not those of its containers.
-- A new `init` (language or mode switch) closes and re-opens the window.
-- Table `context_menu` uses Slint's `ContextMenuArea`; the row under a right click is selected
-  first. If a later Slint version lets the menu take the click before the table sees it, the
-  menu acts on the row that was selected before.
-- `choose_file`: the window waits while the system's file dialog is open (live updates pause).
-  On Linux the dialog comes from the XDG desktop portal.
-- The menu always gets a `?` entry with "About Slint"; the royalty-free Slint licence
-  requires this attribution.
-
-## Native display program (egui prototype)
-
-`native-egui/` holds `uikit-native-egui`, a second native display program on egui/eframe
-(MIT/Apache-2.0). It is a prototype to decide whether egui can replace Slint (REQUIREMENTS.md
-section 12). Same environment variables, exit codes and protocol as `uikit-native`; the
-application needs no change. `native/` stays untouched; `native-egui/src/rules.rs` is a copy
-of `native/src/rules.rs` and must be kept in step.
-
-```
-cargo build --release --manifest-path native-egui/Cargo.toml
-cargo test --manifest-path native-egui/Cargo.toml
-cargo deny --manifest-path native-egui/Cargo.toml check licenses
-UIKIT_NATIVE=native-egui/target/release/uikit-native-egui python3 catalog/app.py --native
-python3 bench/native_compare.py        # start time and memory, Slint against egui
-```
-
-It needs a system font: DejaVu Sans, Noto Sans or Liberation Sans under `/usr/share/fonts`
-(egui's bundled fonts are switched off for the licence check). Without one it exits with
-code 1 and lists the paths it tried.
-
-State: built, tested and accepted 2026-12-20 (block 1); the layout after `web/uikit.css`
+State: version 0.2, built, tested and accepted on Linux/X11 2026-12-20 (block 1); Wayland is
+not checked yet. No automated test opens a window. The layout after `web/uikit.css`
 (REQUIREMENTS.md R12.8) was added afterwards and checked against the web the same day. Drawn: window, row,
 column, grid, split, toolbar, menu and statusbar (fixed at the top and bottom), text, button
 (with tooltip), input (single and multi line, password, secret, validation, live, on_submit,
@@ -465,15 +421,14 @@ default button), select, checkbox, switch, stat, progress, tabs with
 (virtual scrolling, row selection, double click, sort by header click, paged loading, column
 `visible`, `align`, `badges`, `context_menu`), image (png/jpeg data URL, `width`, `height`, `fit`).
 
-Limits of the prototype:
+Known limits:
 
 - Layout follows the web: `grow` shares the free space, `gap`/`padding` use the theme's
   `spacing` (s/m/l), tables are 240 px high or fill the space with `grow`. A row with growing
   children does not wrap.
 - A split's divider is dragged with the mouse only (no arrow keys); the dragged ratio lasts
   until the application sends a new template.
-- `choose_file` opens the system's file dialog through the XDG desktop portal, as the Slint
-  program does; the window waits while it is open. Without a running `xdg-desktop-portal` the
+- `choose_file` opens the system's file dialog through the XDG desktop portal; the window waits while it is open. Without a running `xdg-desktop-portal` the
   application gets `{"path": null}`, the same as a cancel.
 - Shortcuts work as in the web; a button also counts its parents' `enabled`. Tooltips on buttons,
   checkboxes and switches only.
@@ -483,6 +438,9 @@ Limits of the prototype:
   data URL leaves the box empty and prints a note on stderr.
 - The theme file sets colours, radius, font size and row height; the font itself is the system
   font found at start, not `font.family`.
+- Inputs: `pattern` uses Rust regex syntax, not JavaScript's; `suggestions` is ignored (free
+  text still works).
+- A new `init` (language or light/dark switch) forgets typed text and local table settings.
 
 ## Self-test
 

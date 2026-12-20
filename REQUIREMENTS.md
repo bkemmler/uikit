@@ -62,7 +62,7 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 - ✅ R3.26 Kachel (`stat`) als aktiv markieren (`active`, Bedingung wie `visible`; nur lesend, die Anwendung setzt sie). Aus G12. Web und nativ. Check-Test und Rust-Markup-Test; vom Nutzer im Browser und nativ geprüft 2026-12-19.
 - ✅ R3.27 Einzelnen Tab per Bedingung aus-/einblenden oder sperren (`visible`, `enabled` am `tab`). Wird der aktive Tab ausgeblendet, springt die Ansicht auf den ersten sichtbaren. Aus G13. Nur Web; nativ werden beide ignoriert (Slints `Tab` kennt nur `title`). Check-Test; vom Nutzer im Browser geprüft 2026-12-19 (Katalog: Häkchen "Tab Web anzeigen").
 - ✅ R3.28 Nativ: Fensterinhalt und Dialoginhalt scrollen, wenn sie nicht passen; `grow` füllt weiter den freien Platz, wenn alles passt. Web scrollt schon.
-- ✅ R3.29 `tooltip` (Text, `@key`, `{pfad}`) an `button`, `input`, `select`, `checkbox`, `switch`, `stat`, `text`. Web als `title`; nativ ignoriert (Slint 1.19 hat kein Tooltip-Widget).
+- ✅ R3.29 `tooltip` (Text, `@key`, `{pfad}`) an `button`, `input`, `select`, `checkbox`, `switch`, `stat`, `text`. Web als `title`; nativ (egui) an `button`, `checkbox`, `switch`, an den übrigen noch ignoriert.
 - ✅ R3.30 `error` an `input` und `select`: nicht leer → rot unter dem Feld, Feld ungültig markiert. Die eigene Prüfung des Felds (`required`, `pattern`, …) hat Vorrang. Blockiert `validate: true` nicht; die Anwendung leert es selbst. Web und nativ.
 - ✅ R3.31 Dialog-Tasten: Esc schließt wie ✕ (sendet `close`). `default: true` an einem Button: Enter in einem einzeiligen Feld desselben Fensters oder Dialogs löst ihn aus (mit `validate`); `on_submit` am Feld hat Vorrang. Web und nativ.
 - ✅ R3.32 `shortcut` (z. B. `"Ctrl+S"`) an `button` und Menüeintrag: löst denselben Klick aus (mit `validate`), nur wenn sichtbar und aktiv; bei offenem Dialog nur dessen Shortcuts. Erlaubt: `Ctrl`/`Alt`/`Shift` + Buchstabe, Ziffer, `F1`–`F12`, `Delete`, `Enter`; ohne Modifier nur `F1`–`F12` und `Delete`; `Ctrl` = ⌘ auf macOS. Der Check meldet doppelte Shortcuts. Das Menü zeigt den Shortcut. Web und nativ.
@@ -74,7 +74,7 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 - ✅ R3.36 Geheimfeld: `secret: true` am `input` (Pflicht `id`, kein `value`). Inhalt nie im Zustand; geht nur mit Events desselben Fensters/Dialogs als `data.secrets.<id>` mit; danach und beim Schließen des Dialogs geleert. Aus TaxMe G7. Web und nativ.
 - ✅ R3.37 `on_focus` an `input` und `select`: Event ohne Daten, wenn das Feld den Fokus bekommt. Aus TaxMe G5. Web und nativ.
 - ✅ R3.38 `title` an `column` und `grid`: Karte mit Rahmen und Überschrift; ohne `title` unverändert. Aus TaxMe G12. Web und nativ.
-- ✅ R3.39 `context_menu` an `table` (Einträge wie im Menü): Rechtsklick wählt die Zeile und öffnet das Menü; `on_click` bekommt `{row_key}`. Aus Clipboard G6. Web und nativ (nativ, falls Slint 1.19 es in der Tabelle erlaubt, sonst ignoriert und dokumentiert).
+- ✅ R3.39 `context_menu` an `table` (Einträge wie im Menü): Rechtsklick wählt die Zeile und öffnet das Menü; `on_click` bekommt `{row_key}`. Aus Clipboard G6. Web und nativ.
   ✅ egui (Grill-Runde Kontextmenü 2026-12-20): wie im Web (Trennlinie, `enabled`, Untermenü, keine Kürzel), dazu `visible` wie im Hauptmenü (Web ignoriert es: Lücke). Rechtsklick wählt die Zeile, nur auf Zeilen; gilt auch für seitenweise geladene Tabellen. Geprüft 2026-12-20 (X11): `cargo test` 16/16, Sichtprüfung im Katalog ok (Menü erscheint, Zeile gewählt, „Öffnen“ in der Statusleiste, „Ping“ grau ohne `form.active`, das im Katalog anfangs `true` ist).
 - ✅ R3.40 Neues Element `image`: `src` Data-URL (PNG/JPEG, meist `{pfad}`), optional `width`, `height`, `fit` (`contain`/`cover`). Keine Bilder in Tabellenzellen. Aus Clipboard G4, Screenshot G2. Web und nativ.
   ✅ egui (Grill-Runde Bilder 2026-12-20): Dekodieren wie in native/ (`image` png/jpeg, `data-encoding`), nur bei neuer Quelle, als Textur gemerkt. Größe und `fit` wie `object-fit` im Web (eine Seite gegeben: Seitenverhältnis). Falsche Quelle: leere Box, Hinweis auf stderr. `alt` an accesskit, ungeprüft. Geprüft 2026-12-20 (X11): „licenses ok“, `cargo test` 17/17, Screenshot des Über-Dialogs zeigt das Logo 48×48 neben dem Text; `cover` und falsche Quelle nur per Unit-Test.
@@ -83,8 +83,8 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 - ✅ R4.1 Web-Darstellung läuft im Browser (kein eigenes Webview-Fenster). Katalog vom Nutzer im Browser angesehen 2026-12-19.
 - ✅ R4.2 Web-Bausteine: Web Awesome (kostenloser Kern) plus freie Tabellen-Bibliothek, keine Bezahlversion. Web Awesome 3.16.0, Tabulator 6.7.1, Chart.js 4.6.3, alle MIT. Angesehen 2026-12-19.
 - 🔧 R4.3 Web-Darstellung läuft ohne CDN, alle Dateien lokal ausgeliefert. Bibliotheken liegen unter `web/vendor/`; im Browser (Netzwerk-Ansicht) noch nicht gegengeprüft.
-- ✅ R4.4 Natives Anzeigeprogramm als eigenständiger Prozess; Technik Slint (durch R9.1 bestätigt). Katalog nativ gelaufen 2026-12-19 (verbunden, Exit-Code 0), Reiter "Eingaben" per Screenshot gesehen. Rust + Slint (Entscheidung 2026-12-19), `native/`. Erster Build durch den Nutzer 2026-12-19 (cargo 1.100.1) ohne Änderung am Quelltext durchgelaufen; `uikit-native --help` läuft. `cargo test` 2026-12-19: 10 Tests bestanden.
-- ✅ R4.5 Natives Programm verweigert den Start bei "nur Web"-Elementen und listet sie auf. Python-Seite (`tests/test_native.py`) und Rust-Seite (`cargo test`, `lists_what_it_cannot_show`) getestet 2026-12-19. Der Programmabbruch mit Exit-Code 2 selbst wurde nicht ausgelöst, weil die Bibliothek solche Templates schon vorher ablehnt.
+- ✅ R4.4 Natives Anzeigeprogramm als eigenständiger Prozess; Technik Slint (durch R9.1 bestätigt). Katalog nativ gelaufen 2026-12-19 (verbunden, Exit-Code 0), Reiter "Eingaben" per Screenshot gesehen. Rust + Slint (Entscheidung 2026-12-19), `native/`. Erster Build durch den Nutzer 2026-12-19 (cargo 1.100.1) ohne Änderung am Quelltext durchgelaufen; `uikit-native --help` läuft. `cargo test` 2026-12-19: 10 Tests bestanden. Technik abgelöst durch R12 (2026-12-20): `native/` ist jetzt das egui-Programm `uikit-native`, das Slint-Programm ist gelöscht.
+- ✅ R4.5 Natives Programm verweigert den Start bei "nur Web"-Elementen und listet sie auf. Python-Seite (`tests/test_native.py`) und Rust-Seite (`cargo test`, `lists_what_it_cannot_show`) getestet 2026-12-19; der Rust-Test ging mit dem Slint-Programm, im egui-Programm gibt es keinen eigenen. Der Programmabbruch mit Exit-Code 2 selbst wurde nicht ausgelöst, weil die Bibliothek solche Templates schon vorher ablehnt.
 - ✅ R4.6 Natives Programm zuerst nur für Linux; Windows/macOS per automatischem Build bei Bedarf. Unter Linux gebaut und gelaufen 2026-12-19; kein automatischer Build eingerichtet (noch kein Bedarf).
 - ⬜ R4.7 Web oder nativ wird je Projekt bei der Entwicklung fest verdrahtet (kein Anwender-Schalter).
 
@@ -128,7 +128,7 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 
 ## 9 Vorab-Prüfungen (vor dem Bau)
 - ✅ R9.1 Messung Web gegen Slint: Liste mit 100.000 Einträgen, Startzeit, Speicher, Scrollen, Tastatur-Reaktion.
-  Gemessen 2026-12-19, je 3 Läufe (`bench/results.json`). Slint besteht, R9.5 entfällt.
+  Gemessen 2026-12-19, je 3 Läufe (`bench/results.json`, mit Slint am 2026-12-20 gelöscht, in der Git-Historie). Slint besteht, R9.5 entfällt. Abgelöst durch R12 (2026-12-20).
   Start: Web 0,90 bis 1,00 s, Slint 0,26 bis 0,27 s (inkl. Python-Start).
   Speicher: Web 432 bis 437 MB, Slint 96 MB.
   Scrollen/Auswahl: Web konstant 60 Bilder/s, Auswahl bis gezeichnet max. 21 ms; Slint längste
@@ -136,7 +136,7 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 - ✅ R9.2 Slint-Lizenz (Royalty-free, Pflichthinweis) auf der Herstellerseite prüfen.
   Befund 2026-12-19: Royalty-free 2.0 deckt proprietäre Desktop-Programme und `slint-interpreter` ab.
   Pflicht: `AboutSlint`-Widget im About-Dialog (oder Badge auf öffentlicher Webseite). Kein Embedded.
-  Offen: Klausel "Anwendung darf Slints APIs nicht offenlegen" vor Kundenweitergabe mit SixtyFPS klären.
+  Abgelöst durch R12 (2026-12-20): Slint ist entfernt, die offene Klausel entfällt.
 - ✅ R9.3 Umfang des kostenlosen Web-Awesome-Kerns prüfen (Auswahlliste, Baum).
   Befund 2026-12-19 (Version 3.16.0, MIT): frei sind Select, Tree, Tabs, Split Panel, Dialog, Dropdown,
   Checkbox, Switch, Input, Toast, Tooltip. Nur Pro: Combobox, Datepicker, Data Grid, Charts, Rich Text.
@@ -146,7 +146,7 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
   Befund 2026-12-19: Tabulator (MIT, 6.7.1), Nachladen beim Scrollen und Remote-Sortierung eingebaut.
   Theming über eigenes Stylesheet auf die Web-Awesome-Variablen.
 - ✅ R9.6 Entscheiden: Slint hat kein Baum- und kein Splitter-Element (R3.4, R3.11).
-  Entschieden 2026-12-19: Splitter nativ selbst bauen, Baum zunächst "nur Web".
+  Entschieden 2026-12-19: Splitter nativ selbst bauen, Baum zunächst "nur Web". Gilt mit egui (R12) weiter.
 - ✅ R9.5 Fällt Slint durch: Qt und egui mit eigener Messung vorlegen. Entfällt, Slint hat bestanden.
 
 ## 10 Reihenfolge und Piloten
@@ -179,11 +179,11 @@ Gebaut 2026-12-19: `python/uikit/auth.py`, `tools/uikit_user.py`, Anpassungen in
 Ziel: kein Code mit Lizenzauflagen mehr im nativen Programm. Entschieden: egui als Grundlage,
 Fehlendes selbst bauen. Zuerst ein Prototyp, der über Weitermachen oder Abbruch entscheidet.
 Stand 2026-12-20: vom Nutzer gebaut (egui/eframe 0.38, ohne Fehler), Katalog mit `UIKIT_NATIVE` gestartet und durchgesehen ("passt soweit"), nach Nachbesserung von Menü, modalem Dialog, Auswahlliste, Kachel, Fortschritt, Meldung und hellem Start. Block 1 (Tests, Lizenz, Messung, Texteingabe unter X11) bestanden; Entscheidung: Umbau auf egui geht weiter.
-- ✅ R12.1 Zweites natives Anzeigeprogramm `native-egui/` (Rust, egui/eframe) neben `native/`; spricht dasselbe Protokoll, Auswahl über `UIKIT_NATIVE`. `native/` bleibt unverändert, bis der Katalog vollständig läuft.
+- ✅ R12.1 Zweites natives Anzeigeprogramm `native-egui/` (Rust, egui/eframe) neben `native/`; spricht dasselbe Protokoll, Auswahl über `UIKIT_NATIVE`. `native/` bleibt unverändert, bis der Katalog vollständig läuft. Erledigt durch R12.9: `native-egui/` ist jetzt `native/`.
 - ✅ R12.2 Lizenzmaßstab: im ganzen Abhängigkeitsbaum von `native-egui/` und bei eingebetteten Schriften nur freizügige Lizenzen (MIT/Apache/BSD und gleichwertige wie ISC, Zlib, Unicode); kein GPL/LGPL, keine Webansicht. Automatisch geprüft (`cargo deny`). `native-egui/deny.toml` liegt vor, eguis Standardschriften sind abgeschaltet. Vorabprüfung (`.scratch/licenses.py`, x86-64) 2026-12-20: 285 Pakete, 0 Treffer. `cargo deny --manifest-path native-egui/Cargo.toml check licenses` 2026-12-20: `licenses ok` (x86-64 und ARM64); das eigene, nicht veröffentlichte Paket ist ausgenommen (`[licenses.private]`). `cargo test`: 10 von 10 grün.
 - 🔧 R12.3 Prototyp zeigt aus dem Katalog: Tabelle mit Marken (`badges`) und seitenweisem Nachladen, Eingabefeld (Umlaute, Zwischenablage, Tab-Reihenfolge), Tabs mit `visible`/`enabled` je Tab. Nicht unterstützte Elemente erscheinen als Platzhalter mit Typnamen, kein Abbruch.
 - ✅ R12.4 Messung Start und Speicher (PSS) gegen das heutige Rust-Programm (`native/`), gleiche Anwendung, je 3 Läufe. Gemessen 2026-12-20 mit `bench/native_compare.py` (X11-Sitzung, Katalog mit 100.000 Zeilen, Median): Speicher Anzeigeprogramm Slint 109,2 MB, egui 54,3 MB (−50 %); mit Python 122,7 gegen 67,8 MB. Bis zum sichtbaren Fenster Slint 0,714 s, egui 0,746 s (+4 %). Kriterien aus R12.5 erfüllt. Der frühere Slint-Wert (96 MB) stammt aus der Python-Anbindung und zählt nicht.
-- 🔧 R12.5 Abbruchkriterien (Block 1 am 2026-12-20 ohne Stopp: Tests, Lizenz, Speicher bestanden; Texteingabe unter X11 alle sechs Punkte ok, vom Nutzer von Hand geprüft; Wayland noch offen, eigene Sitzung nötig, vor dem Löschen von Slint): Texteingabe hakt unter Wayland oder X11, oder Speicher liegt über dem Slint-Wert. Sonst: Ausbau bis zum vollen Katalog, dann `native/` und die Slint-Ausnahme unten löschen.
+- 🔧 R12.5 Abbruchkriterien (Block 1 am 2026-12-20 ohne Stopp: Tests, Lizenz, Speicher bestanden; Texteingabe unter X11 alle sechs Punkte ok, vom Nutzer von Hand geprüft; Wayland noch offen, eigene Sitzung nötig, vor dem Löschen von Slint): Texteingabe hakt unter Wayland oder X11, oder Speicher liegt über dem Slint-Wert. Sonst: Ausbau bis zum vollen Katalog, dann `native/` und die Slint-Ausnahme unten löschen. Auf Wunsch des Nutzers vor der Wayland-Prüfung gelöscht (R12.9); fällt Wayland durch, kommt das Slint-Programm aus der Git-Historie zurück.
   Präzisiert in der Grill-Session „Block 1“ (2026-12-20); alle Prüfungen startet `bash .scratch/block1.sh`, Protokoll in `.scratch/block1.log`:
   - Lizenz: verbindlich ist `cargo deny` (Linux x86-64 und ARM64, ganzer Baum einschließlich Build-Abhängigkeiten); `.scratch/licenses.py` nur Vorabprüfung. Erlaubt: MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, BSL-1.0, 0BSD, CC0-1.0, Unicode-3.0, Unicode-DFS-2016. `A OR B`: eine erlaubte reicht; `A AND B`: alle müssen erlaubt sein. Copyleft (auch dateiweise, MPL) und Schriftlizenzen sind Treffer. Ein Treffer ist ein Arbeitspunkt (Feature abschalten, Paket ersetzen), keine Ausnahmeliste; Stopp nur, wenn er sich ohne Aufgabe von egui nicht entfernen lässt.
   - Speicher: Katalog mit 100.000 Tabellenzeilen, Median aus 3 Läufen, PSS nur des Anzeigeprogramms. Stopp ab mehr als 10 % über Slint; der Prozessbaum mit Python wird nur berichtet.
@@ -194,9 +194,9 @@ Stand 2026-12-20: vom Nutzer gebaut (egui/eframe 0.38, ohne Fehler), Katalog mit
 - ✅ R12.6 Aussehen: erkennbar dieselbe Anwendung wie im Web (Farben, Abstände, Rundungen aus der Theme-Datei), nicht pixelgleich. Zählt erst nach dem Prototyp.
   egui (Grill-Runde Theme 2026-12-20): alle 15 Farben je Modus (Zuordnung wie im Web), `radius` für alles, `font.size` als Grundgröße (Überschrift 1,4×, Unterüberschrift 1,15×, klein 0,85×), `row_height` für Tabellenzeilen, `variant` primary/danger gefüllt. Schriftfamilie bleibt die Systemschrift. `cargo test` 13/13 grün, vom Nutzer im Katalog geprüft 2026-12-20 („Theme ok“, X11), dabei das zu schmale Feld neben einem wachsenden Kind in einer Zeile behoben. Slint-Programm hierzu nicht neu geprüft. Offen: Dateidialog (eigener Punkt).
 - ⬜ R12.7 Plattform: Linux (Wayland und X11); Windows/macOS dürfen nicht verbaut werden.
+- 🔧 R12.9 Slint entfernt (Grill-Runde 2026-12-20): Slint-Programm `native/` und `bench/` gelöscht (Messwerte stehen in R9.1/R12.4), `native-egui/` heißt jetzt `native/`, Programm `uikit-native` 0.2.0, `UIKIT_DUMP` gestrichen, Slint-Ausnahme bei den Lizenzen entfällt; Python und PowerShell finden das Programm unverändert. Fertig mit `cargo test` grün, `cargo deny` „licenses ok“ und Katalog mit `python3 catalog/app.py --native` ohne `UIKIT_NATIVE`.
 - ✅ R12.8 Layout im egui-Programm nach Web-Maßstab (`web/uikit.css`): `grow` teilt den Rest auf, `gap`/`padding`/`align` mit Abständen s/m/l aus der Theme-Datei, Toolbar/Menü/Statuszeile fest, Fensterinhalt und Tab-Inhalt scrollen nur ohne wachsende Kinder, Tabelle 240 px oder mit `grow` füllend, Split im Verhältnis `ratio` (Trenner bleibt R3.4), Zeilen mit wachsenden Kindern brechen nicht um. Umgesetzt 2026-12-20, gebaut, `cargo test` 11/11 grün (mit Platzverteilung); Katalog nativ neben dem Web vom Nutzer geprüft 2026-12-20 („Layout ok“, X11). Fertig, wenn `cargo test` (Platzverteilung) grün ist und Web neben egui beim Vergrößern/Verkleinern verglichen ist.
 
 ## Bewusst akzeptiert
 - Aufwand von Wochen bis Monaten und dauerhafte Pflege zweier Darstellungen.
-- Slint-Lizenz mit Pflichthinweis als einzige Ausnahme von "nur freizügige Lizenzen" (MIT/Apache/BSD).
 - Name `uikit` ist ein Arbeitsname.

@@ -22,7 +22,7 @@
     "event": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$", "description": "Event name sent to the application. The template contains no logic." },
     "binding": { "type": "string", "pattern": "^\\{[A-Za-z_][A-Za-z0-9_.]*\\}$", "description": "Path into the application state, e.g. {filter.text}." },
     "text": { "type": "string", "description": "Literal text, @key for a translation, {path} placeholders allowed in both." },
-    "tooltip": { "$ref": "#/$defs/text", "description": "Hint shown on hover. Web renderer only, the native program ignores it (Slint 1.19 has no tooltip)." },
+    "tooltip": { "$ref": "#/$defs/text", "description": "Hint shown on hover. The native program shows it on button, checkbox and switch only." },
     "shortcut": {
       "type": "string",
       "description": "Key that triggers the click, e.g. Ctrl+S (Cmd on macOS). Order Ctrl, Alt, Shift; a key without modifier only F1-F12 and Delete; Esc is reserved.",
