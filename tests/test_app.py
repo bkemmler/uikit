@@ -22,7 +22,7 @@ STATE = json.loads((CATALOG / "state.json").read_text(encoding="utf-8"))
 class Client:
     """Just enough of RFC 6455 to talk to the server: masked text frames out, text frames in."""
 
-    def __init__(self, port, origin=None, cookie=None):
+    def __init__(self, port, origin=None, cookie=None, headers=()):
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
         key = base64.b64encode(os.urandom(16)).decode()
         lines = ["GET /ws HTTP/1.1", f"Host: 127.0.0.1:{port}", "Upgrade: websocket", "Connection: Upgrade",
@@ -31,6 +31,7 @@ class Client:
             lines.append(f"Origin: {origin}")
         if cookie:
             lines.append(f"Cookie: {cookie}")
+        lines += [f"{k}: {v}" for k, v in headers]
         self.sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
         self.file = self.sock.makefile("rb")
         self.status = int(self.file.readline().split()[1])
@@ -286,17 +287,25 @@ class AppTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.app.choose_file(**bad)
 
-    def test_disconnect_handler_gets_the_renderer_and_is_reserved(self):
+    def test_connect_and_disconnect_handlers_are_reserved(self):
         import threading
         seen, done = [], threading.Event()
+        self.app.on("uikit.connect")(seen.append)
         self.app.on("uikit.disconnect")(lambda data: (seen.append(data), done.set()))
         self.app.on("*")(lambda name, data: seen.append(name))
         c, _ = self.connected(renderer="native")
-        c.send({"type": "event", "name": "uikit.disconnect"})
-        self.assertEqual(c.recv()["code"], "bad_message")  # a renderer cannot send it
+        for name in ("uikit.connect", "uikit.disconnect"):
+            c.send({"type": "event", "name": name})
+            self.assertEqual(c.recv()["code"], "bad_message")  # a renderer cannot send them
         c.close()
         self.assertTrue(done.wait(5))
-        self.assertEqual(seen, [{"renderer": "native"}])  # not routed to "*"
+        self.assertEqual(seen, [{"renderer": "native", "user": None}] * 2)  # not routed to "*"
+
+    def test_me_is_a_normal_path_without_users(self):
+        self.app.set("me.filter", "open")
+        self.assertEqual(self.app.state["me"], {"filter": "open"})
+        with self.assertRaisesRegex(ValueError, "user="):
+            self.app.set("me.filter", "x", user="anna")
 
     def test_own_routes(self):
         seen = []

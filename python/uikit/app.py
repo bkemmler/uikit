@@ -13,6 +13,7 @@ connect over WebSocket and speak the protocol in docs/protocol.md.
     app.run()
 """
 import base64
+import copy
 import hashlib
 import hmac
 import json
@@ -47,6 +48,13 @@ WRITABLE_PROPS = ("value", "selected", "open")
 DOWNLOAD_TTL = 60  # seconds a download link stays valid; the browser fetches it at once
 RESERVED_PATHS = ("/", "/ws", "/login")
 NATIVE_NAME = "uikit-native.exe" if os.name == "nt" else "uikit-native"
+RESERVED_EVENTS = ("uikit.connect", "uikit.disconnect")  # only the library sends them
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def _is_me(path):
+    """me.* is the state of one user (login option or user_header), the rest is shared."""
+    return path == "me" or path.startswith("me.")
 
 
 def find_native():
@@ -211,20 +219,35 @@ class App:
     host/port where to listen; port 0 = any free port
     token     True = random access token (local use); False = none (behind a reverse proxy
               that does TLS and login)
-    users     path of a user file (tools/uikit_user.py): switches the login option on. Web
-              renderer only; the access token is off then. Handlers read the name of the
-              user who caused the event from app.user.
+    users     path of a user file (tools/uikit_user.py), or a function check(name, password)
+              -> True for the application's own user database: switches the login option
+              on. Web renderer only; the access token is off then. Handlers read the name of
+              the user who caused the event from app.user.
+    user_header  name of the header in which a reverse proxy passes the logged-in user (e.g.
+              "Remote-User"); no own login, no access token. Only safe if nothing but the
+              proxy reaches the port, so host must be local unless trust_proxy=True.
     tls       (certificate file, key file): serve https/wss instead of http/ws
     session_idle  seconds without activity after which a login ends (default 8 hours)
+
+    With users or user_header every user has an own state under "me" (me.filter, me.role):
+    state["me"] holds the defaults each user starts with. Without them "me" is a normal path.
     """
 
     def __init__(self, template, state=None, theme=None, mode="system", lang=None,
                  host="127.0.0.1", port=0, token=True, renderer="web", doc=None,
-                 users=None, tls=None, session_idle=8 * 3600):
+                 users=None, tls=None, session_idle=8 * 3600, user_header=None, trust_proxy=False):
         if renderer not in ("web", "native"):
             raise ValueError(f"renderer must be 'web' or 'native', not {renderer!r}")
-        if renderer == "native" and (users or tls):
-            raise ValueError("users and tls are for the web renderer only")
+        if renderer == "native" and (users or tls or user_header):
+            raise ValueError("users, user_header and tls are for the web renderer only")
+        if users and user_header:
+            raise ValueError("users and user_header exclude each other")
+        if user_header and host not in LOCAL_HOSTS and not trust_proxy:
+            raise ValueError("user_header trusts whoever reaches the port: listen on 127.0.0.1 or ::1 "
+                             "behind the proxy, or pass trust_proxy=True if a firewall lets only the proxy in")
+        self.user_header = user_header
+        if user_header:
+            token = False  # the proxy decides who comes in
         self.renderer = renderer
         self.template_path = Path(template)
         self.theme_path = Path(theme) if theme else DEFAULT_THEME
@@ -239,8 +262,10 @@ class App:
             if not tls:
                 log.warning("login without TLS: passwords and session cookies cross the network unencrypted")
         self.token = secrets.token_urlsafe(32) if token else None
-        if not token and not self.login and host in ("127.0.0.1", "localhost", "::1"):
+        if not token and not self.login and not user_header and host in LOCAL_HOSTS:
             log.warning("running without access token on %s", host)
+        self._multi = bool(self.login or user_header)
+        self._mine, self._langs = {}, {}  # per user: {"me": state}, language
         self._handlers, self._rows, self._routes, self._downloads = {}, {}, {}, {}
         self._conns = set()
         self._lock = threading.RLock()
@@ -276,29 +301,36 @@ class App:
         self._reinit()
 
     def _lang_for(self, conn):
-        for lang in (self.lang, conn.lang, self.template.get("default_lang")):
+        for lang in (self._langs.get(conn.user), self.lang, conn.lang, self.template.get("default_lang")):
             if lang in self.i18n:
                 return lang
         return self.template.get("default_lang") or "en"
 
     def _init_message(self, conn):
         lang = self._lang_for(conn)
-        # {uikit.user} differs per connection, so it is added here and never part of self.state
-        state = {**self.state, "uikit": {"user": conn.user}} if conn.user else self.state
+        # me and {uikit.user} differ per user, so they are added here and never part of self.state
+        state = self.state
+        if conn.user:
+            state = {**self.state, "me": self._store(conn.user)["me"], "uikit": {"user": conn.user}}
         return {"type": "init", "protocol": PROTOCOL, "template": self.template, "theme": self.theme,
                 "mode": self.mode, "lang": lang, "i18n": self.i18n.get(lang, {}), "state": state}
 
-    def _reinit(self):
+    def _reinit(self, conns=None):
         with self._lock:
-            for conn in list(self._conns):
+            for conn in list(self._conns) if conns is None else conns:
                 self._send(conn, self._init_message(conn))
 
     def set_lang(self, lang):
-        """Switch all connected renderers to this language."""
+        """Switch to this language: inside a handler for the user who caused it (all users
+        without login), otherwise for everybody."""
         if lang not in self.i18n:
             raise ValueError(f"language {lang!r} is not declared in the template")
-        self.lang = lang
-        self._reinit()
+        user = getattr(self._local, "user", None)
+        if user is None:
+            self.lang = lang
+        else:
+            self._langs[user] = lang
+        self._reinit(self._user_conns())
 
     def set_mode(self, mode):
         if mode not in ("light", "dark", "system"):
@@ -308,36 +340,71 @@ class App:
 
     # ---- state ----------------------------------------------------------------------
 
-    def get(self, path, default=None):
-        with self._lock:
-            return get_path(self.state, path, default)
+    def _who(self, user):
+        """User whose me.* state is meant: user=, else the one who caused the handler."""
+        if user is not None and not self._multi:
+            raise ValueError("user= needs the login option or user_header")
+        user = user if user is not None else getattr(self._local, "user", None)
+        if self._multi and user is None:
+            raise ValueError("me.* outside a handler needs user=")
+        return user
 
-    def set(self, path, value):
-        """Set a state value and send the change to all renderers."""
-        self.update({path: value})
+    def _store(self, user):
+        """State dict that holds me.* for this user; without users it is the shared state."""
+        if user is None:
+            return self.state
+        # shortcut: the state of a user stays in memory until the restart; drop it in a
+        # uikit.disconnect handler if there are many short-lived users
+        return self._mine.setdefault(user, {"me": copy.deepcopy(self.state.get("me", {}))})
 
-    def update(self, values):
-        """Set several state values in one patch: {path: value, ...}."""
+    def _user_conns(self, user=None):
+        """Connections of this user (default: the one who caused the handler); all without."""
+        user = user if user is not None else getattr(self._local, "user", None)
+        return [c for c in self._conns if c.user == user] if user is not None else list(self._conns)
+
+    def get(self, path, default=None, user=None):
+        """A state value. me.* is the value of the user who caused the handler, or of user=."""
         with self._lock:
+            return get_path(self._store(self._who(user)) if _is_me(path) else self.state, path, default)
+
+    def set(self, path, value, user=None):
+        """Set a state value and send the change to all renderers (me.*: to that user's)."""
+        self.update({path: value}, user)
+
+    def update(self, values, user=None):
+        """Set several state values in one patch: {path: value, ...}. me.* as in set()."""
+        with self._lock:
+            who = self._who(user) if any(_is_me(p) for p in values) else None
+            shared, mine = [], []
             for path, value in values.items():
-                set_path(self.state, path, value)
-            self._broadcast({"type": "patch", "ops": [{"path": p, "value": v} for p, v in values.items()]})
+                set_path(self._store(who) if _is_me(path) else self.state, path, value)
+                (mine if _is_me(path) else shared).append({"path": path, "value": value})
+            if shared:
+                self._broadcast({"type": "patch", "ops": shared})
+            if mine:
+                self._broadcast({"type": "patch", "ops": mine}, conns=self._user_conns(who))
 
-    def remove(self, path):
+    def remove(self, path, user=None):
         with self._lock:
-            remove_path(self.state, path)
-            self._broadcast({"type": "patch", "ops": [{"path": path, "remove": True}]})
+            mine = _is_me(path)
+            who = self._who(user) if mine else None
+            remove_path(self._store(who) if mine else self.state, path)
+            self._broadcast({"type": "patch", "ops": [{"path": path, "remove": True}]},
+                            conns=self._user_conns(who) if mine else None)
 
     def notify(self, text, level="info", timeout=None):
-        """Show a short message (toast) in all renderers."""
+        """Show a short message (toast): inside a handler to the user who caused it (all
+        windows without login), otherwise in all renderers."""
         msg = {"type": "notify", "level": level, "text": text}
         if timeout is not None:
             msg["timeout"] = timeout
-        self._broadcast(msg)
+        self._broadcast(msg, conns=self._user_conns())
 
     def refresh_rows(self, table_id):
-        """Tell renderers that the rows of a paged table changed; they request them again."""
-        self._broadcast({"type": "rows", "id": table_id, "reset": True, "offset": 0, "total": 0, "rows": []})
+        """Tell renderers that the rows of a paged table changed; they request them again.
+        Inside a handler only those of the user who caused it (all without login)."""
+        self._broadcast({"type": "rows", "id": table_id, "reset": True, "offset": 0, "total": 0, "rows": []},
+                        conns=self._user_conns())
 
     def _targets(self):
         """Inside a handler: the connection that caused it; otherwise all connections."""
@@ -367,7 +434,7 @@ class App:
                     log.warning("download %r: the %s renderer cannot save files", name, conn.renderer)
                     continue
                 key = secrets.token_urlsafe(32)
-                self._downloads[key] = (name, mime, data, now + DOWNLOAD_TTL, conn.sid)
+                self._downloads[key] = (name, mime, data, now + DOWNLOAD_TTL, conn.sid or conn.user)
                 self._send(conn, {"type": "download", "url": f"/download/{key}", "name": name})
 
     def choose_file(self, event, mode="open", filters=None, name=None):
@@ -392,9 +459,11 @@ class App:
 
     def on(self, name):
         """Decorator: handler(data) for an event name from the template. "*" catches the rest;
-        that handler is called as handler(name, data). Reserved: "uikit.disconnect" is called
-        with {"renderer": "web"|"native"} when a window closes its connection (app.user is set
-        under the login option); it never reaches "*". Events from buttons and on_submit carry
+        that handler is called as handler(name, data). Reserved, never reaching "*":
+        "uikit.connect" when a window is connected and has its first picture, "uikit.disconnect"
+        when it closes its connection, both with {"renderer": "web"|"native", "user": name or
+        None}; app.user is set, so app.set("me.role", ...) there reaches that user only.
+        Events from buttons and on_submit carry
         the content of secret inputs of the same window or dialog in data["secrets"][id];
         never log or store them."""
         def register(func):
@@ -459,9 +528,9 @@ class App:
             log.debug("send failed, dropping connection: %s", e)
             self._conns.discard(conn)
 
-    def _broadcast(self, msg, skip=None):
+    def _broadcast(self, msg, skip=None, conns=None):
         with self._lock:
-            for conn in list(self._conns):
+            for conn in list(self._conns) if conns is None else conns:
                 if conn is not skip:
                     self._send(conn, msg)
 
@@ -487,9 +556,11 @@ class App:
             path = msg.get("path")
             if path not in self._writable or "value" not in msg:
                 raise ProtocolError("bad_message", f"change to {path!r} is not allowed by the template")
+            mine = _is_me(path)
             with self._lock:
-                set_path(self.state, path, msg["value"])
-                self._broadcast({"type": "patch", "ops": [{"path": path, "value": msg["value"]}]}, skip=conn)
+                set_path(self._store(conn.user) if mine else self.state, path, msg["value"])
+                self._broadcast({"type": "patch", "ops": [{"path": path, "value": msg["value"]}]}, skip=conn,
+                                conns=self._user_conns(conn.user) if mine else None)
         elif kind == "event":
             name = msg.get("name")
             data = msg.get("data") if isinstance(msg.get("data"), dict) else {}
@@ -500,8 +571,8 @@ class App:
                         for c in [c for c in self._conns if c.sid == conn.sid]:
                             self._kick(c)
                 return
-            if name == "uikit.disconnect":  # reserved: only the library sends it
-                raise ProtocolError("bad_message", "event 'uikit.disconnect' is reserved")
+            if name in RESERVED_EVENTS:
+                raise ProtocolError("bad_message", f"event {name!r} is reserved")
             handler = self._handlers.get(name)
             try:
                 if handler:
@@ -547,6 +618,7 @@ class App:
                         self._dispatch(conn, msg)
                     else:
                         self._hello(conn, msg)
+                        self._reserved("uikit.connect", {"renderer": conn.renderer, "user": conn.user})
                 except ProtocolError as e:
                     log.warning("protocol error %s: %s", e.code, e)
                     conn.send({"type": "error", "code": e.code, "message": str(e)})
@@ -558,12 +630,16 @@ class App:
             self._conns.discard(conn)
             if conn.ready:
                 log.info("renderer disconnected")
-                handler = self._handlers.get("uikit.disconnect")  # reserved, not routed to "*"
-                try:
-                    if handler:
-                        handler({"renderer": conn.renderer})
-                except Exception:
-                    log.exception("handler for event 'uikit.disconnect' failed")
+                self._reserved("uikit.disconnect", {"renderer": conn.renderer, "user": conn.user})
+
+    def _reserved(self, name, data):
+        """Call the handler of a reserved event; they never reach "*"."""
+        handler = self._handlers.get(name)
+        try:
+            if handler:
+                handler(data)
+        except Exception:
+            log.exception("handler for event %r failed", name)
 
     # ---- server ---------------------------------------------------------------------
 
@@ -607,6 +683,11 @@ class App:
                     ("Content-Security-Policy",
                      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")])
 
+            def header_user(self):
+                """user_header option: the user name the reverse proxy sent, else None."""
+                name = (self.headers.get(app.user_header) or "").strip() if app.user_header else ""
+                return name[:256] or None
+
             def session(self):
                 found = re.search(rf"(?:^|;\s*){cookie_name}=([\w-]+)", self.headers.get("Cookie", ""))
                 return found.group(1) if found else None
@@ -617,9 +698,9 @@ class App:
                     return False
                 func, methods, public = app._routes[path]
                 length = self.headers.get("Content-Length", "0")
-                user = None
-                if not public and app.login:
-                    user = app.login.user(self.session())
+                user = self.header_user()
+                if not public and (app.login or app.user_header):
+                    user = user or (app.login and app.login.user(self.session()))
                     allowed = user is not None
                 else:
                     allowed = public or app.token is None or hmac.compare_digest(
@@ -703,10 +784,13 @@ class App:
                     sid = self.session()
                     if not app.login.user(sid):
                         return self.send_error(401) if path == "/ws" else self.reply(303, headers=[("Location", "/login")])
+                user = self.header_user()
+                if app.user_header and not user:  # the proxy did not log in: nothing to redirect to
+                    return self.send_error(401)
                 if path == "/ws":
-                    return self.websocket(sid)
+                    return self.websocket(sid, user)
                 if path.startswith("/download/"):
-                    return self.download(path[len("/download/"):], sid)
+                    return self.download(path[len("/download/"):], sid or user)
                 rel = "index.html" if path == "/" else path.lstrip("/")
                 file = (WEB_DIR / rel).resolve()
                 if WEB_DIR.resolve() not in file.parents or not file.is_file():
@@ -721,7 +805,7 @@ class App:
                 self.end_headers()
                 self.wfile.write(body)
 
-            def websocket(self, sid):
+            def websocket(self, sid, user=None):
                 key = self.headers.get("Sec-WebSocket-Key")
                 if not self.same_origin():
                     return self.send_error(403)
@@ -735,6 +819,7 @@ class App:
                 self.end_headers()
                 self.close_connection = True
                 conn = _Connection(self.rfile, self.wfile)
+                conn.user = user
                 if sid:
                     conn.sid, conn.user = sid, app.login.user(sid)
                 app._serve_connection(conn)

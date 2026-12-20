@@ -1,5 +1,7 @@
 """Optional login for the web renderer: user file, password hashes, sessions, lockout and
-the login page. Standard library only. Switched on with App(..., users=FILE); see the README.
+the login page. Standard library only. Switched on with App(..., users=FILE) or, for the
+application's own user database, App(..., users=check) with check(name, password) -> bool;
+see the README.
 
 User file (JSON, owner-only): {"users": {"name": {"salt": b64, "hash": b64, "n": .., "r": .., "p": ..}}}
 """
@@ -125,14 +127,31 @@ class Login:
     restart logs everybody out."""
 
     def __init__(self, path, idle=8 * 3600):
-        self.path, self.idle = Path(path), idle
+        """path: the user file, or a function check(name, password) -> bool of the application
+        (its own user database); names reach it in the cleaned, lower-case form."""
+        self.idle = idle
         self.now = time.monotonic  # replaced in tests
         self._lock = threading.Lock()
-        self._sessions = {}  # sid -> [name, hash at login, last activity]
+        self._sessions = {}  # sid -> [name, hash at login (None with a check function), last activity]
         self._fails = {}     # name -> [fails, locked until, last lock seconds]
         self._stamp = None
+        self.check = path if callable(path) else None
+        if self.check:
+            return
+        self.path = Path(path)
         self._users = read_users(self.path)  # a broken file stops the start
         self._stamp = self._file_stamp()
+
+    def _verify(self, name, password):
+        """(ok, hash stored with the session)."""
+        if not self.check:
+            entry = self._current().get(name)
+            return check_password(entry, password), entry and entry["hash"]
+        try:
+            return self.check(name, password) is True, None
+        except Exception:
+            log.exception("the application's password check failed for %r", name)
+            return False, None
 
     def _file_stamp(self):
         try:
@@ -167,8 +186,7 @@ class Login:
             if fails and now < fails[1]:
                 log.warning("login refused for %s from %s (locked)", shown, addr)
                 return None, "locked"
-            entry = self._current().get(name)
-        ok = check_password(entry, password)  # slow, so outside the lock
+        ok, pw_hash = self._verify(name, password)  # slow, so outside the lock
         with self._lock:
             if not ok:
                 # shortcut: failures are counted per name and dropped all at once when the
@@ -189,7 +207,7 @@ class Login:
             for sid in [s for s, v in self._sessions.items() if now - v[2] > self.idle]:
                 del self._sessions[sid]
             sid = secrets.token_urlsafe(32)
-            self._sessions[sid] = [name, entry["hash"], now]
+            self._sessions[sid] = [name, pw_hash, now]
             log.info("login of %s from %s", shown, addr)
             return sid, None
 
@@ -201,7 +219,9 @@ class Login:
             if not session:
                 return None
             name, pw_hash, last = session
-            entry = self._current().get(name)
+            # shortcut: with a check function a removed user keeps the session until idle or
+            # logout; add an app call that ends a user's sessions when that must be at once
+            entry = {"hash": pw_hash} if self.check else self._current().get(name)
             if self.now() - last > self.idle or not entry or entry["hash"] != pw_hash:
                 del self._sessions[sid]
                 log.info("session of %r ended (%s)", name, "idle" if entry and entry["hash"] == pw_hash else "user changed")

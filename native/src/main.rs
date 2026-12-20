@@ -1096,7 +1096,18 @@ impl Rt {
         }
         let multiline = el["kind"] == "multiline";
         let label = el.get("label").map(|l| self.txt(l));
-        let hint = self.txt(&el["placeholder"]);
+        let mut hint = self.txt(&el["placeholder"]);
+        // shortcut: date and time are typed as text in the format the web renderer stores; add a
+        // picker if typing them gets in the way
+        if hint.is_empty() {
+            let format = match el["kind"].as_str() {
+                Some("date") => "YYYY-MM-DD",
+                Some("time") => "HH:MM",
+                Some("datetime") => "YYYY-MM-DDTHH:MM",
+                _ => "",
+            };
+            hint = format.to_string();
+        }
         let app_error = self.txt(&el["error"]);
         let mut text = self.text.remove(&n).unwrap_or_default();
         let response = ui

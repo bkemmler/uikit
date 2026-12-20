@@ -33,6 +33,13 @@ Status: implemented by the Python library (`python/uikit/app.py`), the PowerShel
     handled by the library and never reaches a handler; without the login option it does nothing.
   - When a session ends (logout, idle timeout, user removed or password changed) the
     application sends `error` with code `logged_out`; the renderer goes to `/login`.
+- User header option (Python): a reverse proxy names the logged-in user in a configured
+  header (e.g. `Remote-User`); without it every request gets HTTP 401. No token, no login page.
+  `init.state` gets `uikit.user` as with the login option.
+- Per-user state (login option or user header): the top-level key `me` belongs to each user.
+  `init.state.me` is that user's copy, and patches on `me.…` go only to that user's renderers.
+  A renderer's `change` on `me.…` changes only its own user's copy. Renderers need nothing
+  special for it.
 - Further HTTP paths on the same port (not part of the renderer protocol, Python library):
   - `/download/<key>`: one-time link of a `download` message (below). Valid once, for 60 s,
     and only with the session of the connection it was sent to (login option).
@@ -131,9 +138,10 @@ and when their dialog closes. Events without secret inputs in their window or di
 
 `on_focus` (input, select) is sent when the element gets the keyboard focus.
 
-The reserved event names `uikit.logout` (ends the own login) and `uikit.disconnect` are handled
-by the library. `uikit.disconnect` is refused from a renderer: the library calls its handler
-itself when a renderer connection ends, with `{ "renderer": "web" | "native" }`.
+The reserved event names `uikit.logout` (ends the own login), `uikit.connect` and
+`uikit.disconnect` are handled by the library. `uikit.connect` and `uikit.disconnect` are
+refused from a renderer: the library calls their handlers itself after a renderer got its
+`init` and when its connection ends, with `{ "renderer": "web" | "native", "user": name | null }`.
 
 ### rows_request
 

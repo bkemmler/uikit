@@ -302,7 +302,7 @@ const ELEMENTS = {
 
   grid(el, scope) {
     const node = box(el, scope, 'uk-grid');
-    node.style.gridTemplateColumns = `repeat(${el.columns}, minmax(0, 1fr))`;
+    node.style.setProperty('--uk-cols', el.columns); // uikit.css: at most this many, fewer when narrow
     return card(el, node);
   },
 
@@ -361,7 +361,7 @@ const ELEMENTS = {
   input(el, scope) {
     const multi = el.kind === 'multiline';
     const ctl = h(multi ? 'wa-textarea' : 'wa-input');
-    if (!multi) ctl.type = el.kind ?? (el.secret ? 'password' : 'text');
+    if (!multi) ctl.type = el.kind === 'datetime' ? 'datetime-local' : el.kind ?? (el.secret ? 'password' : 'text');
     const error = h('div', 'uk-error', { hidden: true });
     error.setAttribute('role', 'alert');
     const wrap = h('div', 'uk-field');
@@ -588,7 +588,7 @@ const ELEMENTS = {
     const showColumns = () => ready && conditional.forEach((c) => (core.cond(c.visible, ctx.state) ? tab.showColumn(c.key) : tab.hideColumn(c.key)));
     if (conditional.length) watch(conditional.flatMap((c) => core.condDeps(c.visible)), showColumns);
     // Tabulator calls label/disabled when the menu opens, so texts and conditions are current.
-    const menu = (items, k) => items.map((it) => (it.separator ? { separator: true } : {
+    const menu = (items, k) => items.filter((it) => it.visible === undefined || core.cond(it.visible, ctx.state)).map((it) => (it.separator ? { separator: true } : {
       label: () => document.createTextNode(T(it.text)), // a node, so the text is never parsed as HTML
       disabled: () => it.enabled !== undefined && !core.cond(it.enabled, ctx.state),
       ...(it.items ? { menu: menu(it.items, k) } : { action: () => event(el, it.on_click, { row_key: k }) }),
@@ -733,18 +733,24 @@ const ELEMENTS = {
     const bar = h('div', 'uk-menu');
     bar.setAttribute('role', 'menubar');
     const events = new WeakMap();
+    // hidden or inside a hidden entry: its shortcut does nothing
+    const off = (node) => node.disabled || node.closest('[hidden]');
+    const conds = (it, node, shown = node) => {
+      if (it.enabled !== undefined) watch(core.condDeps(it.enabled), () => { node.disabled = !core.cond(it.enabled, ctx.state); });
+      if (it.visible !== undefined) watch(core.condDeps(it.visible), () => { shown.hidden = !core.cond(it.visible, ctx.state); });
+    };
     const entry = (it) => {
       if (it.separator) return h('wa-divider');
       const node = h('wa-dropdown-item');
       const label = document.createTextNode('');
       node.append(label);
       bindText(it.text, (v) => { label.data = v; });
-      if (it.enabled !== undefined) watch(core.condDeps(it.enabled), () => { node.disabled = !core.cond(it.enabled, ctx.state); });
+      conds(it, node);
       if (it.items) node.append(...it.items.map((sub) => Object.assign(entry(sub), { slot: 'submenu' })));
       else events.set(node, it.on_click);
       if (it.shortcut) {
         node.append(h('span', '', { slot: 'details', textContent: keyLabel(it.shortcut) }));
-        addKey(scope, it.shortcut, () => !node.disabled && event(el, it.on_click));
+        addKey(scope, it.shortcut, () => !off(node) && event(el, it.on_click));
       }
       return node;
     };
@@ -752,15 +758,16 @@ const ELEMENTS = {
       if (top.separator) continue;
       const btn = h('wa-button', '', { appearance: 'plain', variant: 'neutral' });
       bindText(top.text, (v) => { btn.textContent = v; });
-      if (top.enabled !== undefined) watch(core.condDeps(top.enabled), () => { btn.disabled = !core.cond(top.enabled, ctx.state); });
       if (!top.items) {
-        const fire = () => !btn.disabled && event(el, top.on_click);
+        conds(top, btn);
+        const fire = () => !off(btn) && event(el, top.on_click);
         btn.addEventListener('click', fire);
         addKey(scope, top.shortcut, fire);
         bar.append(btn);
         continue;
       }
       const drop = h('wa-dropdown');
+      conds(top, btn, drop); // hiding the whole dropdown also silences the shortcuts inside
       btn.slot = 'trigger';
       drop.append(btn, ...top.items.map(entry));
       drop.addEventListener('wa-select', (e) => event(el, events.get(e.detail.item)));

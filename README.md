@@ -111,9 +111,17 @@ Additions of package C (2026-12-20):
 | `context_menu` | table | List of menu entries (like `menu` items, shortcuts ignored). A right click selects the row and opens the menu; `on_click` gets `{"row_key": …}`. | yes, see limits |
 | `image` element | anywhere | `src`: `data:image/png;base64,…` or `data:image/jpeg;base64,…` (usually `{path}`); anything else shows nothing. Optional `width`, `height` (px), `fit` (`contain`, `cover`), `alt` (native: for screen readers, untested). No images in table cells. | yes |
 
+Additions of package E1 (2026-12-20):
+
+| Property | Where | Meaning | Native |
+|---|---|---|---|
+| `visible` | menu item | Hides the entry (condition, e.g. `{"path": "me.role", "eq": "admin"}`); a hidden entry's shortcut does nothing. Table `context_menu` entries too. | yes |
+| `kind: "time"`, `kind: "datetime"` | input | Value `HH:MM` or `YYYY-MM-DDTHH:MM` (local time, no zone). | text field with format hint, no picker |
+| `columns` | grid | Now a maximum: on a narrow window the grid uses fewer columns (at least 10rem each). | fixed columns |
+
 Not planned for now: window control, tray icon, several windows, shortcuts without a button
-(package D); per-user state, deep links, bulk edit, row groups, native tree and rich text
-(package E). Never: free drawing surfaces and overlays.
+(package D); deep links, bulk edit, row groups, native tree and rich text (rest of package E).
+Never: free drawing surfaces and overlays.
 
 Dialogs close with Escape (same as ✕, sends `on_close`). Native windows and dialogs scroll when
 their content is taller than the window; `grow` elements still fill the free space otherwise.
@@ -169,23 +177,23 @@ app.run()                            # blocks; opens the browser
 
 | Call | Meaning |
 |---|---|
-| `App(template, state=None, theme=None, mode="system", lang=None, host="127.0.0.1", port=0, token=True, users=None, tls=None, session_idle=28800)` | `template`/`theme` are file paths; the template is checked on load (`ValueError` on problems). `mode`: `light`, `dark`, `system`. `port=0` picks a free port. `token=False` only behind a reverse proxy that authenticates. `users`, `tls`, `session_idle`: see "Login option". |
-| `user` | Inside a handler or row provider: login name of the user who caused the call (`None` without the login option). |
-| `get(path)`, `set(path, value)`, `update({path: value})`, `remove(path)` | Read and change the state; changes go to all connected renderers as `patch`. |
-| `on(name)` | Decorator for an event handler `handler(data)`. `on("*")` catches every event without its own handler: `handler(name, data)`. Reserved: `on("uikit.disconnect")` is called by the library when a renderer connection ends, with `{"renderer": "web" \| "native"}` (`user` is set with the login option); it never goes to `"*"`. Secret inputs arrive as `data["secrets"]` (see package C); never log them. |
+| `App(template, state=None, theme=None, mode="system", lang=None, host="127.0.0.1", port=0, token=True, users=None, tls=None, session_idle=28800, user_header=None, trust_proxy=False)` | `template`/`theme` are file paths; the template is checked on load (`ValueError` on problems). `mode`: `light`, `dark`, `system`. `port=0` picks a free port. `token=False` only behind a reverse proxy that authenticates. `users`, `tls`, `session_idle`, `user_header`, `trust_proxy`: see "Login option". |
+| `user` | Inside a handler or row provider: name of the user who caused the call (`None` without the login option or `user_header`). |
+| `get(path, default=None, user=None)`, `set(path, value, user=None)`, `update({path: value}, user=None)`, `remove(path, user=None)` | Read and change the state; changes go to all connected renderers as `patch`. Paths under `me.` are per user (see "Per-user state"): inside a handler they mean the caller, outside a handler `user="name"` is required. |
+| `on(name)` | Decorator for an event handler `handler(data)`. `on("*")` catches every event without its own handler: `handler(name, data)`. Reserved, called by the library and never going to `"*"`: `on("uikit.connect")` when a renderer is connected and has its first picture, `on("uikit.disconnect")` when its connection ends, both with `{"renderer": "web" \| "native", "user": name or None}`; `app.user` is set there too. Secret inputs arrive as `data["secrets"]` (see package C); never log them. |
 | `choose_file(event, mode="open", filters=None, name=None)` | Native only: opens the system's file dialog. `mode`: `open`, `save`, `folder`; `filters` e.g. `{"Tax case": "*.estcase"}`; `name` suggested file name. The answer comes as event `event` with `{"path": "…"}` or `{"path": None}` on cancel. Inside a handler only the caller's window, otherwise all native windows. Web renderers get nothing and the library logs a warning (use an `input` for a path there). |
 | `rows(table_id)` | Decorator for the row provider of a paged table; at most 1000 rows per request. |
-| `refresh_rows(table_id)` | Tell renderers to load a paged table again. |
-| `notify(text, level="info", timeout=None)` | Toast; `text` may be `@key`. |
+| `refresh_rows(table_id)` | Tell renderers to load a paged table again. Inside a handler only the caller's (with users: all windows of that user), otherwise all. |
+| `notify(text, level="info", timeout=None)` | Toast; `text` may be `@key`. Inside a handler only for the caller (with users: all windows of that user; without users: all), otherwise all. |
 | `focus(element_id)` | Moves the keyboard focus to the element with this `id`. Inside a handler only the renderer of the caller, otherwise all. Native: inputs only. |
 | `download(data, name, mime=None)` | Offers `data` (`bytes`, or `str` as UTF-8) as a file `name` to save. Inside a handler only the caller gets it, otherwise all web renderers. One-time link, valid 60 s, bound to the login session. The native renderer cannot save files: it gets nothing and the library logs a warning. |
 | `route(path, methods=("GET",), public=False)` | Decorator for an own HTTP path (exact match), e.g. a health check or an API for scripts. `handler(request)` gets `method`, `path`, `query` (dict of lists), `headers`, `body` (bytes), `user` (login name or `None`) and returns `(status, body)` or `(status, body, headers)`; a dict or list body becomes JSON, `str` text. Framework paths are refused (`ValueError`). `public=True`: no access check at all. Otherwise the login cookie (login option) or the access token as `Authorization: Bearer <token>` is required. |
-| `set_lang(lang)`, `set_mode(mode)`, `load(doc=None)` | Switch language or light/dark, or re-read template, theme and texts; renderers rebuild. `doc` shows a template given as dict instead of the file (used by the designer). |
+| `set_lang(lang)`, `set_mode(mode)`, `load(doc=None)` | Switch language or light/dark, or re-read template, theme and texts; renderers rebuild. `doc` shows a template given as dict instead of the file (used by the designer). With users, `set_lang` inside a handler switches only the caller's language. |
 | `start()`, `url`, `run(open_browser=True)`, `close()` | `start` serves in the background, `run` blocks until `close()` or Ctrl+C. |
 
 Behaviour worth knowing:
 
-- The state is shared by all connected browser tabs (single-user tool, no sessions).
+- The state is shared by all connected browser tabs, except `me.` with users (below).
 - Renderers may change only paths that the template binds through `value`, `selected` or
   `open`; anything else is refused.
 - An exception in a handler is logged (logger `uikit`) with traceback; the user sees a generic
@@ -224,13 +232,57 @@ def delete(data):
 | `tools/uikit_user.py` | `add`, `passwd`, `remove`, `list`. Passwords need 12 characters. The running application notices changes; `passwd` and `remove` end that user's sessions at their next request or message. |
 | User file | JSON with `scrypt` hashes, no plain passwords. Must be readable by its owner only (`chmod 600`, checked on Linux and macOS; not on Windows). Keep it and the key file out of Git, e.g. `users.json` and `*.key` in `.gitignore`. |
 
-Limits: no roles (every logged-in user may do everything; the application can decide by
-`app.user`), the state is still shared by all users, users cannot change their own password,
-no LDAP/Entra/OIDC, no login in the PowerShell library. Anybody who can reach the login page
-can lock a known name by wrong attempts. An idle window keeps its last picture after its
-session ended, until the next change or click.
+Limits: no built-in roles (set `me.role` yourself, see below), users cannot change their own
+password, no LDAP/Entra/OIDC, no login in the PowerShell library. Anybody who can reach the
+login page can lock a known name by wrong attempts. An idle window keeps its last picture
+after its session ended, until the next change or click.
 
 Try it with the catalog: `python3 catalog/app.py --users users.json`.
+
+**Own user database.** Pass a function instead of the file: `App(..., users=check)` with
+`check(name, password) -> bool`. Only `True` lets the user in; an exception counts as a failed
+attempt and is logged. Names reach it trimmed and in lower case. Login page, sessions and the
+lock stay the framework's. Hash and compare passwords there yourself (e.g. `auth.hash_password`
+/ `auth.check_password`). With a function, a user you delete keeps an open session until it
+idles out or logs out.
+
+**User from a reverse proxy.** `App(..., user_header="Remote-User")` takes the user name from
+that header, set by a proxy that does the login (Authelia, oauth2-proxy, Pangolin). No login
+page, no access token; a request without the header gets 401. Anybody who reaches the port
+directly could send the header, so the start is refused unless `host` is `127.0.0.1`, `::1` or
+`localhost`; pass `trust_proxy=True` if a firewall lets only the proxy in. Not together with
+`users`.
+
+### Per-user state
+
+With `users` or `user_header` the top-level key `me` belongs to each user (per user, not per
+browser tab): `state["me"]` holds the defaults every user starts with. Templates use it like
+any path, `{me.filter}`, also in `visible`/`enabled`. Without users `me` is a normal shared path,
+so one template runs both ways.
+
+```python
+app = App("tasks.ui.json", state={"tasks": [], "me": {"filter": "open", "role": "user"}}, users=check)
+
+@app.on("uikit.connect")
+def connected(data):
+    app.set("me.role", roles.get(data["user"], "user"))   # only this user's windows get it
+
+@app.on("filter.mine")
+def mine(data):
+    app.set("me.filter", "mine")                          # the caller's filter only
+    app.notify("Filter changed")                          # only the caller sees it
+
+app.set("me.role", "admin", user="anna")                  # outside a handler: name the user
+```
+
+```json
+{ "text": "Users", "on_click": "admin.users", "visible": { "path": "me.role", "eq": "admin" } }
+```
+
+Inside a handler `notify`, `set_lang`, `refresh_rows`, `focus` and `download` go to the caller
+only; outside a handler they go to all. Hiding a menu item or button is no access control:
+check `app.get("me.role")` in the handler too. The state of a user stays in memory until the
+restart.
 
 ## PowerShell library
 
@@ -300,7 +352,8 @@ Everything under "Behaviour worth knowing" above also holds here. Differences an
   another program can take it in between and `Start()` fails.
 - No module manifest (`.psd1`); import the folder or `uikit.psm1` by path.
 - Not yet: `focus`, `download`, own HTTP paths (`route`), `choose_file` and the reserved event
-  `uikit.disconnect` of the Python library. Secret inputs show and send `data.secrets`, but the
+  `uikit.disconnect`/`uikit.connect` of the Python library, and its user options (`users=check`,
+  `user_header`, per-user `me.` state). Secret inputs show and send `data.secrets`, but the
   PowerShell examples have not used them. The template additions (`progress`, `live`, table
   scrolling, `image`, card `title`, `on_focus`, table `context_menu`) work, they are renderer
   features.

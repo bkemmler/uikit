@@ -16,6 +16,7 @@
             "items": [
               { "text": "@menu.about", "on_click": "about.open", "shortcut": "F1" },
               { "separator": true },
+              { "text": "@btn.logout", "on_click": "uikit.logout", "visible": "{uikit.user}" },
               { "text": "@menu.quit", "on_click": "app.quit", "shortcut": "Ctrl+Q" }
             ]
           },
@@ -66,6 +67,8 @@
                   { "type": "input", "id": "mail", "label": "@form.mail", "value": "{form.mail}", "pattern": "^[^@ ]+@[^@ ]+$", "message": "@form.mail_error" },
                   { "type": "input", "id": "secret", "label": "@form.password", "value": "{form.password}", "kind": "password" },
                   { "type": "input", "id": "since", "label": "@form.date", "value": "{form.date}", "kind": "date" },
+                  { "type": "input", "id": "at", "label": "@form.time", "value": "{form.time}", "kind": "time" },
+                  { "type": "input", "id": "due", "label": "@form.due", "value": "{form.due}", "kind": "datetime" },
                   { "type": "select", "id": "kind", "label": "@form.kind", "value": "{form.kind}", "on_change": "form.kind_changed", "error": "{err.kind}", "options": [
                     { "value": "server", "label": "@kind.server" },
                     { "value": "client", "label": "@kind.client" },

@@ -27,6 +27,8 @@
   "form.mail_error": "Not a valid e-mail address.",
   "form.password": "Password",
   "form.date": "Since",
+  "form.time": "Daily check at",
+  "form.due": "Maintenance due",
   "form.kind": "Kind",
   "form.site": "Site",
   "form.notes": "Notes",

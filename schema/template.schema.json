@@ -122,7 +122,7 @@
     },
     "el_grid": {
       "type": "object",
-      "description": "Children fill the columns left to right, row by row.",
+      "description": "Children fill the columns left to right, row by row. In a narrow browser window the web renderer uses fewer columns (one on a phone).",
       "required": ["type", "columns", "children"],
       "additionalProperties": false,
       "properties": {
@@ -157,8 +157,8 @@
       "properties": {
         "type": { "const": "tab" },
         "id": { "$ref": "#/$defs/id" },
-        "visible": { "$ref": "#/$defs/condition", "description": "Hides the tab; if it is the active one, the first visible tab is shown. Web renderer only, the native program always shows it." },
-        "enabled": { "$ref": "#/$defs/condition", "description": "Web renderer only, the native program ignores it." },
+        "visible": { "$ref": "#/$defs/condition", "description": "Hides the tab; if it is the active one, the first visible tab is shown." },
+        "enabled": { "$ref": "#/$defs/condition" },
         "title": { "$ref": "#/$defs/text" },
         "children": { "$ref": "#/$defs/children" }
       }
@@ -205,7 +205,7 @@
         "grow": { "$ref": "#/$defs/grow" },
         "label": { "$ref": "#/$defs/text" },
         "value": { "$ref": "#/$defs/binding" },
-        "kind": { "enum": ["text", "number", "password", "date", "multiline"] },
+        "kind": { "enum": ["text", "number", "password", "date", "time", "datetime", "multiline"], "description": "date: YYYY-MM-DD, time: HH:MM, datetime: YYYY-MM-DDTHH:MM (local time) as string in the state." },
         "placeholder": { "$ref": "#/$defs/text" },
         "required": { "type": "boolean" },
         "min": { "type": "number" },
@@ -424,6 +424,7 @@
           "additionalProperties": false,
           "properties": {
             "text": { "$ref": "#/$defs/text" },
+            "visible": { "$ref": "#/$defs/condition", "description": "Hides the entry, e.g. { \"path\": \"me.role\", \"eq\": \"admin\" }. A hidden entry's shortcut does nothing." },
             "enabled": { "$ref": "#/$defs/condition" },
             "shortcut": { "$ref": "#/$defs/shortcut" },
             "on_click": { "$ref": "#/$defs/event" },

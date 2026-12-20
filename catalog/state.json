@@ -9,6 +9,8 @@
     "mail": "admin@example.org",
     "password": "",
     "date": "2026-12-19",
+    "time": "08:30",
+    "due": "2026-12-24T18:00",
     "kind": "server",
     "site": "hq",
     "vendor": "",

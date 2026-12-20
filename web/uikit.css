@@ -27,7 +27,9 @@ body {
 .uk-row { display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; }
 .uk-column { display: flex; flex-direction: column; }
 .uk-row > *, .uk-column > * { flex: none; min-width: 0; min-height: 0; }
-.uk-grid { display: grid; align-items: start; }
+/* at most --uk-cols columns (each wider than 1/(n+1)), fewer once a column would be under 10rem */
+.uk-grid { display: grid; align-items: start;
+  grid-template-columns: repeat(auto-fill, minmax(max(10rem, calc(100% / (var(--uk-cols) + 1) + 0.1%)), 1fr)); }
 .uk-gap-s { gap: var(--uk-s); }
 .uk-gap-m { gap: var(--uk-m); }
 .uk-gap-l { gap: var(--uk-l); }

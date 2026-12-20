@@ -27,6 +27,8 @@
   "form.mail_error": "Keine gültige E-Mail-Adresse.",
   "form.password": "Passwort",
   "form.date": "Seit",
+  "form.time": "Tägliche Prüfung um",
+  "form.due": "Wartung fällig",
   "form.kind": "Art",
   "form.site": "Standort",
   "form.notes": "Notizen",
