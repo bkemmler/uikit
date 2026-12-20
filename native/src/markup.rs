@@ -5,7 +5,7 @@
 //! Only numbers, colours and fixed words are written into the markup itself.
 //! Property names: t = text, p = placeholder, c = visible, d = enabled, v = value, e = error,
 //! m = option labels, r = rows, s = selected row, h = column title, o = dialog open,
-//! a = active (stat tile), x = error set by the application; each
+//! a = active (stat tile), x = error set by the application, i = image; each
 //! followed by the number of the element (position in `Plan::nodes`).
 use crate::rules::binding;
 use serde_json::Value as J;
@@ -14,7 +14,7 @@ use std::rc::Rc;
 /// Element types this renderer can show. Everything else is refused (protocol: web_only).
 pub const TYPES: &[&str] = &[
     "window", "row", "column", "grid", "tabs", "tab", "split", "text", "input", "select", "checkbox",
-    "switch", "button", "stat", "progress", "table", "menu", "toolbar", "dialog", "statusbar",
+    "switch", "button", "stat", "progress", "table", "menu", "toolbar", "dialog", "statusbar", "image",
 ];
 
 /// One element of the template, or one menu entry.
@@ -176,8 +176,12 @@ const TABLE: &str = r#"StandardTableView {
     sort-descending(col) => { root.ev($n, "sort", col + ":desc"); }
     row-pointer-event(row, event, pos) => {
         if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) { root.ev($n, "press", row); }
+        $right
     }
 }"#;
+
+// A right press selects the row first, so the context menu acts on it.
+const RIGHT: &str = r#"if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) { self.set-current-row(row); root.ev($n, "select", row); }"#;
 
 // The FocusScope takes the focus when the dialog opens: Esc and the dialog's shortcuts land here.
 // A body taller than the window scrolls.
@@ -359,6 +363,18 @@ impl Gen {
 
     fn body(&mut self, e: &J, n: usize, scope: usize, axis: char, x: &str) -> String {
         let (s, m) = (self.s, self.m);
+        if matches!(e["type"].as_str(), Some("column" | "grid")) && e["title"].is_string() {
+            // card: border and heading around the box
+            let t = self.text(format!("t{n}"), &e["title"]);
+            let mut plain = e.clone();
+            plain.as_object_mut().map(|o| o.remove("title"));
+            let inner = self.body(&plain, n, scope, axis, "");
+            let radius = self.radius;
+            return format!(
+                "Rectangle {{ {x} background: root.col-surface; border-width: 1px; border-color: root.col-border; border-radius: {radius}px; \
+                 VerticalLayout {{ padding: {m}px; spacing: {s}px; Text {{ text: {t}; color: root.col-text; font-weight: 600; }} {inner} }} }}"
+            );
+        }
         match e["type"].as_str().unwrap_or("") {
             "row" | "column" => {
                 let padding = format!("padding: {}px;", self.space(e, "padding", "none"));
@@ -450,14 +466,16 @@ impl Gen {
                 } else {
                     String::new()
                 };
-                let mut leave = format!("changed has-focus => {{ if (!self.has-focus) {{ root.ev({n}, \"change\", \"\"); }} }}");
+                let focus = if e["on_focus"].is_string() { format!(" else {{ root.ev({n}, \"focus\", \"\"); }}") } else { String::new() };
+                let mut leave = format!("changed has-focus => {{ if (!self.has-focus) {{ root.ev({n}, \"change\", \"\"); }}{focus} }}");
                 if e["live"] == true {
                     leave += &format!(" edited(text) => {{ root.ev({n}, \"live\", \"\"); }}");
                 }
                 if e["id"].is_string() {
                     leave += &format!(" property <int> want: root.fq == {n} ? root.fseq : -1; changed want => {{ if (self.want >= 0) {{ self.focus(); }} }}");
                 }
-                let field = match e["kind"].as_str().unwrap_or("text") {
+                // a secret input has no value binding: v{n} is only read and emptied by main.rs
+                let field = match e["kind"].as_str().unwrap_or(if e["secret"] == true { "password" } else { "text" }) {
                     "multiline" => format!("TextEdit {{ text <=> {v}; {hint} {enabled} min-height: 80px; {leave} }}"),
                     kind => {
                         let input_type = match kind {
@@ -481,7 +499,12 @@ impl Gen {
                 } else {
                     String::new()
                 };
-                format!("VerticalLayout {{ {x} spacing: 2px; {label} ComboBox {{ model: {labels}; current-index <=> {v}; {enabled} selected(value) => {{ root.ev({n}, \"change\", \"\"); }} }} {error} }}")
+                let focus = if e["on_focus"].is_string() {
+                    format!("changed has-focus => {{ if (self.has-focus) {{ root.ev({n}, \"focus\", \"\"); }} }}")
+                } else {
+                    String::new()
+                };
+                format!("VerticalLayout {{ {x} spacing: 2px; {label} ComboBox {{ model: {labels}; current-index <=> {v}; {enabled} selected(value) => {{ root.ev({n}, \"change\", \"\"); }} {focus} }} {error} }}")
             }
             "checkbox" | "switch" => {
                 let widget = if e["type"] == "switch" { "Switch" } else { "CheckBox" };
@@ -547,7 +570,8 @@ impl Gen {
                 }
                 let paged = e["paged"] == true;
                 self.prop("[[StandardListViewItem]]", format!("r{n}"), (!paged).then_some(Src::Rows(n)));
-                let mut more = self.enabled(e, n);
+                let enabled = self.enabled(e, n);
+                let mut more = enabled.clone();
                 // shortcut: in a paged table the selection only goes from the user to the state
                 if !paged && binding(e, "selected").is_some() {
                     // set-current-row brings the row into view; same row again changes nothing, so no loop
@@ -556,36 +580,58 @@ impl Gen {
                         self.prop("int", format!("s{n}"), Some(Src::Row(n)))
                     );
                 }
-                TABLE
-                    .replace("$n", &n.to_string())
-                    .replace("$x", x)
-                    .replace("$columns", &columns.join(", "))
-                    .replace("$more", &more)
+                let entries = match e["context_menu"].as_array() {
+                    // entries belong to the table (scope n): main.rs adds the row_key, no shortcuts
+                    Some(items) => items.iter().map(|it| self.entry(it, &e["id"], n)).collect::<String>(),
+                    None => String::new(),
+                };
+                let table = |x: &str, right: &str| {
+                    TABLE
+                        .replace("$right", right)
+                        .replace("$n", &n.to_string())
+                        .replace("$x", x)
+                        .replace("$columns", &columns.join(", "))
+                        .replace("$more", &more)
+                };
+                if entries.is_empty() {
+                    table(x, "")
+                } else {
+                    format!("ContextMenuArea {{ {x} {enabled} Menu {{ {entries} }} VerticalLayout {{ {} }} }}", table("", RIGHT))
+                }
+            }
+            "image" => {
+                let src = e["src"].as_str().map(|s| Src::Text(s.to_string()));
+                let i = self.prop("image", format!("i{n}"), src);
+                let fit = if e["fit"] == "cover" { "cover" } else { "contain" };
+                let size: String = ["width", "height"].iter().filter_map(|k| e[*k].as_u64().map(|v| format!("{k}: {v}px; "))).collect();
+                format!("Image {{ {x} source: {i}; image-fit: {fit}; {size} }}")
             }
             other => format!("Text {{ text: \"[{}]\"; }}", quote(other).trim_matches('"')),
         }
     }
 
-    // A menu entry inside a Menu.
-    fn entry(&mut self, item: &J, source: &J) -> String {
+    // A menu entry inside a Menu. scope: 0 for the menu bar, the table's number for its context menu.
+    fn entry(&mut self, item: &J, source: &J, scope: usize) -> String {
         if item["separator"] == true {
             return "MenuSeparator {}\n".to_string();
         }
-        let n = self.add(item, 0, source.clone());
+        let n = self.add(item, scope, source.clone());
         let title = self.text(format!("t{n}"), &item["text"]);
         match item["items"].as_array() {
             Some(items) => {
                 let mut inner = String::new();
                 for sub in items {
-                    inner += &self.entry(sub, source);
+                    inner += &self.entry(sub, source, scope);
                 }
                 format!("Menu {{ title: {title}; {inner} }}\n")
             }
             None => {
                 let enabled = self.enabled(item, n);
-                self.key(item, n, 0);
+                if scope == 0 {
+                    self.key(item, n, 0);
+                }
                 // the shortcut is shown after the title (only a checked one, see key_test)
-                let shown = match item["shortcut"].as_str().filter(|s| key_test(s).is_some()) {
+                let shown = match item["shortcut"].as_str().filter(|s| scope == 0 && key_test(s).is_some()) {
                     Some(s) if cfg!(target_os = "macos") => format!(" + \"   {}\"", s.replace("Ctrl+", "⌘")),
                     Some(s) => format!(" + \"   {s}\""),
                     None => String::new(),
@@ -604,11 +650,11 @@ impl Gen {
                 continue;
             }
             if top["items"].is_array() {
-                out += &self.entry(top, &source);
+                out += &self.entry(top, &source, 0);
             } else {
                 // a menu bar only holds menus: an entry without sub-entries becomes a menu with itself inside
                 let n = self.nodes.len();
-                let item = self.entry(top, &source);
+                let item = self.entry(top, &source, 0);
                 out += &format!("Menu {{ title: root.t{n}; {item} }}\n");
             }
         }
@@ -857,5 +903,37 @@ mod tests {
         assert_eq!(m.matches("\"live\"").count(), 1);
         assert_eq!(m.matches("property <int> want").count(), 1);
         assert!(m.contains("self.set-current-row(self.current-row);"));
+    }
+
+    #[test]
+    fn card_image_focus_secret_and_context_menu() {
+        let doc = json!({"uikit": 1, "root": {"type": "window", "title": "T", "children": [
+            {"type": "column", "title": "Card", "children": [
+                {"type": "input", "id": "pw", "secret": true, "on_focus": "f"},
+                {"type": "select", "value": "{v}", "options": [], "on_focus": "g"}]},
+            {"type": "image", "src": "{logo}", "width": 40, "fit": "cover"},
+            {"type": "table", "id": "t", "rows": "{rows}", "columns": [{"key": "a", "title": "A"}],
+             "context_menu": [{"text": "Edit", "on_click": "edit", "shortcut": "Ctrl+E"}, {"separator": true}]}
+        ]}});
+        // window, column, input, select, image, table, item
+        let plan = generate(&doc, &json!({}), "system");
+        let m = &plan.markup;
+        assert!(unsupported(&doc["root"]).is_empty());
+        assert_eq!(m.matches('{').count(), m.matches('}').count());
+        assert!(!m.contains('$'));
+        assert!(m.contains("border-color: root.col-border; border-radius: 6px; VerticalLayout { padding: "), "{m}");
+        assert!(m.contains("Text { text: root.t1; color: root.col-text; font-weight: 600; }"));
+        assert!(m.contains("input-type: password;"));
+        assert!(m.contains("else { root.ev(2, \"focus\", \"\"); }"));
+        assert!(m.contains("changed has-focus => { if (self.has-focus) { root.ev(3, \"focus\", \"\"); } }"));
+        assert!(m.contains("Image {") && m.contains("source: root.i4; image-fit: cover; width: 40px;"), "{m}");
+        let props: Vec<&str> = plan.binds.iter().map(|b| b.prop.as_str()).collect();
+        assert!(props.contains(&"i4") && props.contains(&"t1") && !props.contains(&"v2"), "{props:?}");
+        assert!(m.contains("ContextMenuArea {") && m.contains("MenuSeparator {}"));
+        assert!(m.contains("event.button == PointerEventButton.right) { self.set-current-row(row); root.ev(5, \"select\", row); }"));
+        assert_eq!(plan.nodes[6].scope, 5);
+        assert_eq!(plan.nodes[6].source, json!("t"));
+        // context entries get no shortcut
+        assert!(!m.contains("Key.E") && !m.contains("\"E\""));
     }
 }

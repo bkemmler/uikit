@@ -71,7 +71,8 @@
         { "$ref": "#/$defs/el_statusbar" },
         { "$ref": "#/$defs/el_chart" },
         { "$ref": "#/$defs/el_richtext" },
-        { "$ref": "#/$defs/el_embed" }
+        { "$ref": "#/$defs/el_embed" },
+        { "$ref": "#/$defs/el_image" }
       ]
     },
 
@@ -110,6 +111,7 @@
       "properties": {
         "type": { "const": "column" },
         "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/text", "description": "Shows the column as a card with a border and this heading." },
         "visible": { "$ref": "#/$defs/condition" },
         "grow": { "$ref": "#/$defs/grow" },
         "gap": { "$ref": "#/$defs/gap" },
@@ -126,6 +128,7 @@
       "properties": {
         "type": { "const": "grid" },
         "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/text", "description": "Shows the grid as a card with a border and this heading." },
         "visible": { "$ref": "#/$defs/condition" },
         "grow": { "$ref": "#/$defs/grow" },
         "columns": { "type": "integer", "minimum": 1, "maximum": 12 },
@@ -191,8 +194,8 @@
     },
     "el_input": {
       "type": "object",
-      "description": "Validation (required, min, max, min_length, max_length, pattern) is checked by the renderer before on_submit; message is shown on failure.",
-      "required": ["type", "value"],
+      "description": "Validation (required, min, max, min_length, max_length, pattern) is checked by the renderer before on_submit; message is shown on failure. Needs value, unless it is secret.",
+      "required": ["type"],
       "additionalProperties": false,
       "properties": {
         "type": { "const": "input" },
@@ -215,8 +218,10 @@
         "tooltip": { "$ref": "#/$defs/tooltip" },
         "suggestions": { "$ref": "#/$defs/binding", "description": "List of strings offered while typing; free text stays allowed. Web renderer only, the native program ignores it." },
         "live": { "type": "boolean", "description": "Send the value and on_change while typing (about 150 ms after the last key), not only on Enter or leaving the field." },
+        "secret": { "type": "boolean", "description": "Content never goes into the state: it is sent only as data.secrets.<id> with the button, on_submit or default-button events of the same window or dialog, then the field is cleared (also when the dialog closes). Needs id; value, live and on_change are not allowed." },
         "on_change": { "$ref": "#/$defs/event" },
-        "on_submit": { "$ref": "#/$defs/event" }
+        "on_submit": { "$ref": "#/$defs/event" },
+        "on_focus": { "$ref": "#/$defs/event", "description": "The field got the keyboard focus. No data." }
       }
     },
     "el_select": {
@@ -251,7 +256,8 @@
         },
         "error": { "$ref": "#/$defs/text", "description": "Error set by the application; shown under the field when not empty." },
         "tooltip": { "$ref": "#/$defs/tooltip" },
-        "on_change": { "$ref": "#/$defs/event" }
+        "on_change": { "$ref": "#/$defs/event" },
+        "on_focus": { "$ref": "#/$defs/event", "description": "The field got the keyboard focus. No data." }
       }
     },
     "el_checkbox": {
@@ -376,7 +382,13 @@
         },
         "on_select": { "$ref": "#/$defs/event" },
         "on_activate": { "$ref": "#/$defs/event", "description": "Double click or Enter on a row." },
-        "on_sort": { "$ref": "#/$defs/event", "description": "Sorting is done by the application." }
+        "on_sort": { "$ref": "#/$defs/event", "description": "Sorting is done by the application." },
+        "context_menu": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Right click on a row selects it and opens this menu; on_click of an entry gets {row_key}. Shortcuts are ignored here.",
+          "items": { "$ref": "#/$defs/menu_item" }
+        }
       }
     },
     "el_tree": {
@@ -525,6 +537,23 @@
         "grow": { "$ref": "#/$defs/grow" },
         "src": { "$ref": "#/$defs/text" },
         "height": { "type": "integer", "minimum": 20 }
+      }
+    },
+    "el_image": {
+      "type": "object",
+      "description": "Picture from a data URL (data:image/png;base64,... or data:image/jpeg;base64,...), usually a binding to the state. Other sources are not shown.",
+      "required": ["type", "src"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "image" },
+        "id": { "$ref": "#/$defs/id" },
+        "visible": { "$ref": "#/$defs/condition" },
+        "grow": { "$ref": "#/$defs/grow" },
+        "src": { "$ref": "#/$defs/text" },
+        "alt": { "$ref": "#/$defs/text", "description": "Text for screen readers. Web renderer only." },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "fit": { "enum": ["contain", "cover"], "description": "contain (default): whole picture visible; cover: fills the area, edges are cut." }
       }
     }
   }

@@ -75,5 +75,14 @@
   "tip.reload": "Reload the device list (F5)",
   "tip.show_web": "The Web tab holds the elements only the browser shows",
   "tip.save": "Enter in a field saves too (Ctrl+S)",
-  "tip.devices": "Click to mark the tile"
+  "tip.devices": "Click to mark the tile",
+  "btn.open_file": "Open file",
+  "tip.open_file": "System file dialog (native window only)",
+  "inputs.card": "Device",
+  "ctx.open": "Open",
+  "ctx.ping": "Ping (while Active is on)",
+  "about.logo": "uikit logo",
+  "about.pin": "PIN (secret field)",
+  "about.pin_hint": "never stored in the state",
+  "btn.check_pin": "Send PIN"
 }

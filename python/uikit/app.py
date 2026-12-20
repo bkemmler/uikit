@@ -370,11 +370,33 @@ class App:
                 self._downloads[key] = (name, mime, data, now + DOWNLOAD_TTL, conn.sid)
                 self._send(conn, {"type": "download", "url": f"/download/{key}", "name": name})
 
+    def choose_file(self, event, mode="open", filters=None, name=None):
+        """Let the user pick a file or folder in the native file dialog. The answer comes as
+        event `event` with {"path": "..."}, or {"path": None} if the user cancelled.
+        mode: "open", "save" or "folder". filters: {"Tax case": "*.estcase"}; name: suggested
+        file name for "save". Inside a handler only the window that caused the event,
+        otherwise all. Native renderer only: for the web renderer a warning is logged."""
+        if mode not in ("open", "save", "folder"):
+            raise ValueError(f"mode must be open, save or folder, not {mode!r}")
+        if not isinstance(event, str) or not event:
+            raise ValueError("event must be a non-empty event name")
+        msg = {"type": "choose_file", "event": event, "mode": mode, "filters": filters or {}, "name": name}
+        with self._lock:
+            for conn in self._targets():
+                if conn.renderer != "native":
+                    log.warning("choose_file %r: the %s renderer has no file dialog", event, conn.renderer)
+                    continue
+                self._send(conn, msg)
+
     # ---- handlers -------------------------------------------------------------------
 
     def on(self, name):
         """Decorator: handler(data) for an event name from the template. "*" catches the rest;
-        that handler is called as handler(name, data)."""
+        that handler is called as handler(name, data). Reserved: "uikit.disconnect" is called
+        with {"renderer": "web"|"native"} when a window closes its connection (app.user is set
+        under the login option); it never reaches "*". Events from buttons and on_submit carry
+        the content of secret inputs of the same window or dialog in data["secrets"][id];
+        never log or store them."""
         def register(func):
             self._handlers[name] = func
             return func
@@ -433,7 +455,7 @@ class App:
             return self._kick(conn)
         try:
             conn.send(msg)
-        except OSError as e:
+        except (OSError, ValueError) as e:  # ValueError: the connection was closed meanwhile
             log.debug("send failed, dropping connection: %s", e)
             self._conns.discard(conn)
 
@@ -478,6 +500,8 @@ class App:
                         for c in [c for c in self._conns if c.sid == conn.sid]:
                             self._kick(c)
                 return
+            if name == "uikit.disconnect":  # reserved: only the library sends it
+                raise ProtocolError("bad_message", "event 'uikit.disconnect' is reserved")
             handler = self._handlers.get(name)
             try:
                 if handler:
@@ -534,6 +558,12 @@ class App:
             self._conns.discard(conn)
             if conn.ready:
                 log.info("renderer disconnected")
+                handler = self._handlers.get("uikit.disconnect")  # reserved, not routed to "*"
+                try:
+                    if handler:
+                        handler({"renderer": conn.renderer})
+                except Exception:
+                    log.exception("handler for event 'uikit.disconnect' failed")
 
     # ---- server ---------------------------------------------------------------------
 

@@ -75,5 +75,14 @@
   "tip.reload": "Geräteliste neu laden (F5)",
   "tip.show_web": "Der Tab Web enthält die Elemente, die nur der Browser zeigt",
   "tip.save": "Enter in einem Feld speichert auch (Strg+S)",
-  "tip.devices": "Klicken markiert die Kachel"
+  "tip.devices": "Klicken markiert die Kachel",
+  "btn.open_file": "Datei öffnen",
+  "tip.open_file": "Dateiauswahl des Systems (nur im nativen Fenster)",
+  "inputs.card": "Gerät",
+  "ctx.open": "Öffnen",
+  "ctx.ping": "Ping (solange Aktiv an ist)",
+  "about.logo": "uikit-Logo",
+  "about.pin": "PIN (geheimes Feld)",
+  "about.pin_hint": "landet nie im Zustand",
+  "btn.check_pin": "PIN senden"
 }

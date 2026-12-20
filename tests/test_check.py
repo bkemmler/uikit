@@ -110,6 +110,17 @@ class BrokenTemplates(unittest.TestCase):
             d["root"]["children"].append(dict(button, shortcut=bad))
             self.assertProblem(d, "shortcut: ")
 
+    def test_secret_input(self):
+        d = broken()
+        d["root"]["children"].append({"type": "input", "id": "pw2", "secret": True})
+        self.assertEqual(check(d), [])
+        d["root"]["children"].append({"type": "input", "secret": True, "value": "{form.name}", "live": True})
+        for text in ("a secret input needs an id", "must not have value", "must not have live"):
+            self.assertProblem(d, text)
+        d = broken()
+        d["root"]["children"].append({"type": "input", "label": "x"})
+        self.assertProblem(d, "an input needs value (or secret: true)")
+
     def test_bad_binding_syntax(self):
         d = broken()
         d["root"]["children"].append({"type": "input", "value": "form.name"})

@@ -136,4 +136,11 @@ wa-split-panel { min-height: 200px; --min: 10%; --max: 90%; }
 .uk-richtext > :first-child { margin-top: 0; }
 .uk-richtext code { font-family: var(--uk-mono); background: var(--uk-surface-alt); padding: 0 var(--uk-s); border-radius: var(--uk-radius); }
 .uk-richtext a { color: var(--uk-primary); }
+.uk-card {
+  display: flex; flex-direction: column; gap: var(--uk-s); padding: var(--uk-m); box-sizing: border-box;
+  background: var(--uk-surface); border: 1px solid var(--uk-border); border-radius: var(--uk-radius);
+}
+.uk-card-title { margin: 0; font-size: 1rem; font-weight: 600; }
+.uk-card > :last-child { flex: 1 1 auto; min-height: 0; }
+.uk-image { display: block; max-width: 100%; }
 .uk-embed { width: 100%; border: 1px solid var(--uk-border); border-radius: var(--uk-radius); background: var(--uk-surface); box-sizing: border-box; }

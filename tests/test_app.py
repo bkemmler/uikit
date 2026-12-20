@@ -58,6 +58,7 @@ class Client:
         return self.recv()
 
     def close(self):
+        self.file.close()  # the file holds the socket open too
         self.sock.close()
 
 
@@ -270,6 +271,32 @@ class AppTest(unittest.TestCase):
         self.assertEqual(a.recv(), {"type": "focus", "id": "name"})
         self.app.focus("name")
         self.assertEqual(b.recv(), {"type": "focus", "id": "name"})
+
+    def test_choose_file_only_for_the_native_renderer(self):
+        n, _ = self.connected(renderer="native")
+        w, _ = self.connected()
+        with self.assertLogs("uikit", level="WARNING") as logs:
+            self.app.choose_file("case.open", filters={"Case": "*.estcase"})
+        self.assertIn("web renderer has no file dialog", "\n".join(logs.output))
+        self.assertEqual(n.recv(), {"type": "choose_file", "event": "case.open", "mode": "open",
+                                    "filters": {"Case": "*.estcase"}, "name": None})
+        self.app.notify("next")
+        self.assertEqual(w.recv()["type"], "notify")  # the web renderer got nothing
+        for bad in ({"event": "x", "mode": "delete"}, {"event": ""}):
+            with self.assertRaises(ValueError):
+                self.app.choose_file(**bad)
+
+    def test_disconnect_handler_gets_the_renderer_and_is_reserved(self):
+        import threading
+        seen, done = [], threading.Event()
+        self.app.on("uikit.disconnect")(lambda data: (seen.append(data), done.set()))
+        self.app.on("*")(lambda name, data: seen.append(name))
+        c, _ = self.connected(renderer="native")
+        c.send({"type": "event", "name": "uikit.disconnect"})
+        self.assertEqual(c.recv()["code"], "bad_message")  # a renderer cannot send it
+        c.close()
+        self.assertTrue(done.wait(5))
+        self.assertEqual(seen, [{"renderer": "native"}])  # not routed to "*"
 
     def test_own_routes(self):
         seen = []

@@ -60,6 +60,7 @@ renderer                         application
    | <----------------------- notify -- |     toast message
    | <------------------------ focus -- |     move the keyboard focus
    | <--------------------- download -- |     offer a file (web)
+   | <------------------ choose_file -- |     system file dialog (native)
    | <------------------------ close -- |
 ```
 
@@ -110,15 +111,29 @@ A named event from the template (`on_click`, `on_submit`, `on_select`, ...).
 
 | Template property | `data` |
 |---|---|
-| `on_click`, `on_submit`, `on_close` | none |
+| `on_click`, `on_submit`, `on_close`, `on_focus` | none (but see `secrets` below) |
 | `on_change` | `{ "value": … }` |
 | `on_select`, `on_activate` (table) | `{ "row_key": … }` |
+| `on_click` of a table's `context_menu` entry | `{ "row_key": … }`, the row that was right-clicked (`null` if none) |
 | `on_select`, `on_activate` (tree) | `{ "node_id": … }` |
 | `on_sort` | `{ "key": "name", "dir": "asc" }`, `dir` is `asc`, `desc` or `none` |
 
 `on_submit` is only sent when all inputs of the surrounding window or dialog pass their
 validation; otherwise the renderer shows the messages and sends nothing. The same applies to
 `on_click` of a button with `validate: true`.
+
+**Secret inputs** (`secret: true`): their text is never part of the state and never sent as
+`change`. A button's `on_click` and an input's `on_submit` carry the secret inputs of the same
+window or dialog as `data.secrets`, keyed by `id`:
+`{ "secrets": { "pin": "4711" } }`. The renderer empties those fields right after sending,
+and when their dialog closes. Events without secret inputs in their window or dialog have no
+`secrets` key.
+
+`on_focus` (input, select) is sent when the element gets the keyboard focus.
+
+The reserved event names `uikit.logout` (ends the own login) and `uikit.disconnect` are handled
+by the library. `uikit.disconnect` is refused from a renderer: the library calls its handler
+itself when a renderer connection ends, with `{ "renderer": "web" | "native" }`.
 
 ### rows_request
 
@@ -217,6 +232,24 @@ native connections and logs a warning instead.
 ```json
 { "type": "download", "url": "/download/Xb3…", "name": "devices.csv" }
 ```
+
+### choose_file
+
+Opens the system's file dialog (native renderer only; the library does not send it to web
+connections and logs a warning instead). The renderer answers with an `event` named `event`
+and `data` `{ "path": "/home/…/case.estcase" }`, or `{ "path": null }` when the user cancels.
+
+```json
+{ "type": "choose_file", "event": "case.opened", "mode": "open", "filters": { "Tax case": "*.estcase" }, "name": null }
+```
+
+| Field | Meaning |
+|---|---|
+| `mode` | `open` (pick a file), `save` (choose a new file name), `folder` (pick a folder) |
+| `filters` | display name -> patterns separated by `;`, `,` or spaces, e.g. `"*.png; *.jpg"` |
+| `name` | suggested file name (`save`), or `null` |
+
+The native window waits while the dialog is open.
 
 ### close
 

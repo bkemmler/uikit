@@ -197,6 +197,14 @@ def check_template(doc, base_dir, schema, target="web", state=None):
                 errs.append(f"{path}: a paged table needs an id")
             if not el.get("paged") and "rows" not in el:
                 errs.append(f"{path}: a table needs rows or paged: true")
+        if kind == "input" and el.get("secret"):
+            if "id" not in el:
+                errs.append(f"{path}: a secret input needs an id")
+            for key in ("value", "live", "on_change", "suggestions"):
+                if key in el:
+                    errs.append(f"{path}: a secret input must not have {key}")
+        elif kind == "input" and "value" not in el:
+            errs.append(f"{path}: an input needs value (or secret: true)")
         for value in el.get("y_labels", {}) if kind == "chart" else ():
             try:
                 float(value)

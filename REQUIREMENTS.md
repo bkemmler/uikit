@@ -67,6 +67,11 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 - ✅ R3.33 `live: true` am `input`: Änderung und `on_change` schon beim Tippen, gedrosselt auf etwa 150 ms. Web und nativ.
 - ✅ R3.34 Tabelle scrollt zur ausgewählten Zeile, wenn die Anwendung `selected` ändert. Immer an, keine neue Eigenschaft. Web und nativ (nativ nicht bei `paged`).
 - ✅ R3.35 Neues Element `progress`: `value` 0–100, leer/`null` = unbestimmt (läuft), optional `label`. Nur lesend (wird nicht vom Renderer beschrieben). Web und nativ.
+- 🔧 R3.36 Geheimfeld: `secret: true` am `input` (Pflicht `id`, kein `value`). Inhalt nie im Zustand; geht nur mit Events desselben Fensters/Dialogs als `data.secrets.<id>` mit; danach und beim Schließen des Dialogs geleert. Aus TaxMe G7. Web und nativ.
+- 🔧 R3.37 `on_focus` an `input` und `select`: Event ohne Daten, wenn das Feld den Fokus bekommt. Aus TaxMe G5. Web und nativ.
+- 🔧 R3.38 `title` an `column` und `grid`: Karte mit Rahmen und Überschrift; ohne `title` unverändert. Aus TaxMe G12. Web und nativ.
+- 🔧 R3.39 `context_menu` an `table` (Einträge wie im Menü): Rechtsklick wählt die Zeile und öffnet das Menü; `on_click` bekommt `{row_key}`. Aus Clipboard G6. Web und nativ (nativ, falls Slint 1.19 es in der Tabelle erlaubt, sonst ignoriert und dokumentiert).
+- 🔧 R3.40 Neues Element `image`: `src` Data-URL (PNG/JPEG, meist `{pfad}`), optional `width`, `height`, `fit` (`contain`/`cover`). Keine Bilder in Tabellenzellen. Aus Clipboard G4, Screenshot G2. Web und nativ.
 
 ## 4 Darstellungen
 - ✅ R4.1 Web-Darstellung läuft im Browser (kein eigenes Webview-Fenster). Katalog vom Nutzer im Browser angesehen 2026-12-19.
@@ -88,6 +93,9 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 - ✅ R5.8 `app.download(daten, name, mime)` aus einem Handler: Browser speichert die Datei. Einmal-URL, kurzlebig (60 s), an die Sitzung gebunden. Nur Web; beim nativen Programm Warnung im Log, nichts passiert. Aus G7. Nur Python.
 - ✅ R5.9 `@app.route(pfad, methods, public)`: eigene HTTP-Routen neben der Oberfläche, nur feste Pfade. Feste Pfade des Frameworks haben Vorrang (Anmeldung wirft Fehler). `public=True`: keine Prüfung durch die Bibliothek (Handler prüft z. B. selbst ein Bearer-Token); sonst Login-Cookie (mit Login-Option) bzw. App-Token als `Authorization: Bearer`. Aus G14. Nur Python.
 - ✅ R5.10 `app.focus(id)`: setzt den Fokus auf ein Element. Web alle Elemente; nativ nur Eingabefelder. Nur Python.
+- 🔧 R5.11 `app.choose_file(event, mode, filters, name)`: Dateiauswahl des Betriebssystems (`open`, `save`, `folder`) im nativen Programm (Rust `rfd`); Ergebnis als Event `{path}` bzw. `{path: null}` bei Abbruch. Im Web nur Warnung im Log. Aus TaxMe G1. Nur Python.
+- 🔧 R5.12 Reserviertes Event `uikit.disconnect` mit `{renderer}`, wenn eine Verbindung endet; `app.user` ist gesetzt (Login-Option). Aus TaxMe G8. Nur Python.
+- ⬜ R5.13 Später: Paket D (Fenstersteuerung, Tray, mehrere Fenster, Tastenkürzel ohne Knopf; nur nativ) und Paket E (Zustand je Nutzer, Deep Links, Mehrfachbearbeitung, Gruppen hinzufügen/entfernen, Baum und formatierter Text nativ). Nie: frei gezeichnete Flächen und Overlays (R1.2).
 
 ## 6 Designer
 - ✅ R6.1 Designer als Web-Anwendung (läuft unter Linux und macOS). `python3 designer/app.py <template>`; Server getestet (`tests/test_designer.py`, 10 Tests), Sichtprüfung im Browser unter Linux durch den Nutzer bestanden 2026-12-19. macOS nicht geprüft.

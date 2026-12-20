@@ -37,6 +37,7 @@
           { "type": "button", "text": "@btn.reload", "on_click": "data.reload", "shortcut": "F5", "tooltip": "@tip.reload" },
           { "type": "button", "text": "@btn.notify", "on_click": "demo.notify" },
           { "type": "button", "text": "@menu.about", "on_click": "about.open" },
+          { "type": "button", "text": "@btn.open_file", "on_click": "file.choose", "tooltip": "@tip.open_file" },
           { "type": "checkbox", "label": "@tabs.show_web", "value": "{ui.show_web}", "tooltip": "@tip.show_web" },
           { "type": "button", "text": "@btn.logout", "on_click": "uikit.logout", "visible": "{uikit.user}" }
         ]
@@ -56,10 +57,11 @@
               { "type": "text", "text": "@inputs.hint", "style": "muted" },
               {
                 "type": "grid",
+                "title": "@inputs.card",
                 "columns": 2,
                 "gap": "m",
                 "children": [
-                  { "type": "input", "id": "name", "label": "@form.name", "value": "{form.name}", "placeholder": "@form.name_hint", "required": true, "min_length": 2, "max_length": 40, "message": "@form.name_error", "error": "{err.name}" },
+                  { "type": "input", "id": "name", "label": "@form.name", "value": "{form.name}", "placeholder": "@form.name_hint", "required": true, "min_length": 2, "max_length": 40, "message": "@form.name_error", "error": "{err.name}", "on_focus": "form.name_focus" },
                   { "type": "input", "id": "port", "label": "@form.port", "value": "{form.port}", "kind": "number", "min": 1, "max": 65535, "message": "@form.port_error" },
                   { "type": "input", "id": "mail", "label": "@form.mail", "value": "{form.mail}", "pattern": "^[^@ ]+@[^@ ]+$", "message": "@form.mail_error" },
                   { "type": "input", "id": "secret", "label": "@form.password", "value": "{form.password}", "kind": "password" },
@@ -69,7 +71,7 @@
                     { "value": "client", "label": "@kind.client" },
                     { "value": "printer", "label": "@kind.printer" }
                   ] },
-                  { "type": "select", "id": "site", "label": "@form.site", "value": "{form.site}", "options": "{sites}" },
+                  { "type": "select", "id": "site", "label": "@form.site", "value": "{form.site}", "options": "{sites}", "on_focus": "form.site_focus" },
                   { "type": "input", "id": "vendor", "label": "@form.vendor", "value": "{form.vendor}", "placeholder": "@form.vendor_hint", "suggestions": "{vendors}" },
                   { "type": "input", "id": "notes", "label": "@form.notes", "value": "{form.notes}", "kind": "multiline", "enabled": "{form.active}" }
                 ]
@@ -140,6 +142,11 @@
                         "on_select": "device.selected",
                         "on_activate": "device.open",
                         "on_sort": "device.sort",
+                        "context_menu": [
+                          { "text": "@ctx.open", "on_click": "device.open" },
+                          { "separator": true },
+                          { "text": "@ctx.ping", "on_click": "device.ping", "enabled": { "path": "form.active", "eq": true } }
+                        ],
                         "columns": [
                           { "key": "name", "title": "@col.name", "sortable": true },
                           { "key": "ip", "title": "@col.ip", "width": 140, "sortable": true },
@@ -210,9 +217,16 @@
         "open": "{ui.about_open}",
         "on_close": "about.closed",
         "children": [
-          { "type": "text", "text": "@about.text" },
+          { "type": "row", "gap": "m", "align": "center", "children": [
+            { "type": "image", "src": "{logo}", "alt": "@about.logo", "width": 48, "height": 48 },
+            { "type": "text", "text": "@about.text" }
+          ] },
           { "type": "text", "text": "@about.version", "style": "muted" },
-          { "type": "button", "text": "@btn.close", "variant": "primary", "on_click": "about.close", "default": true }
+          { "type": "input", "id": "pin", "label": "@about.pin", "secret": true, "placeholder": "@about.pin_hint" },
+          { "type": "row", "gap": "s", "children": [
+            { "type": "button", "text": "@btn.check_pin", "on_click": "about.pin" },
+            { "type": "button", "text": "@btn.close", "variant": "primary", "on_click": "about.close", "default": true }
+          ] }
         ]
       },
       {

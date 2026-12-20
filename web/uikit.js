@@ -202,6 +202,18 @@ function event(el, name, data) {
 // shortcuts (not "keys": arrays have a keys() method), its default button (submit) and, for a dialog, whether it is open (open).
 const validate = (scope) => scope.map((check) => check()).every(Boolean);
 
+// Secret inputs (scope.secrets) never touch the state: their content only travels as event
+// data of the scope's buttons and on_submit, and the fields are emptied right after.
+function takeSecrets(scope) {
+  if (!scope.secrets) return undefined;
+  const secrets = {};
+  for (const { id, ctl } of scope.secrets) {
+    secrets[id] = ctl.value ?? '';
+    ctl.value = '';
+  }
+  return { secrets };
+}
+
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 const keyLabel = (spec) => (MAC ? spec.replace('Ctrl+', '⌘') : spec);
 const addKey = (scope, spec, fire) => spec && (scope.shortcuts ??= []).push({ spec, fire });
@@ -253,6 +265,18 @@ function box(el, scope, cls) {
   return node;
 }
 
+// column/grid with a title: a card with a border and a heading around the box.
+function card(el, node) {
+  if (el.title === undefined) return node;
+  const wrap = h('section', 'uk-card');
+  const head = h('h3', 'uk-card-title');
+  bindText(el.title, (v) => { head.textContent = v; });
+  wrap.append(head, node);
+  return wrap;
+}
+
+const DATA_IMAGE = /^data:image\/(png|jpeg);base64,/;
+
 // --- elements ------------------------------------------------------------
 
 const ELEMENTS = {
@@ -272,14 +296,14 @@ const ELEMENTS = {
   },
 
   row: (el, scope) => box(el, scope, 'uk-row'),
-  column: (el, scope) => box(el, scope, 'uk-column'),
+  column: (el, scope) => card(el, box(el, scope, 'uk-column')),
   toolbar: (el, scope) => box({ ...el, gap: 's' }, scope, 'uk-toolbar'),
   statusbar: (el, scope) => box({ ...el, gap: 'l' }, scope, 'uk-statusbar'),
 
   grid(el, scope) {
     const node = box(el, scope, 'uk-grid');
     node.style.gridTemplateColumns = `repeat(${el.columns}, minmax(0, 1fr))`;
-    return node;
+    return card(el, node);
   },
 
   tabs(el, scope) {
@@ -337,7 +361,7 @@ const ELEMENTS = {
   input(el, scope) {
     const multi = el.kind === 'multiline';
     const ctl = h(multi ? 'wa-textarea' : 'wa-input');
-    if (!multi) ctl.type = el.kind ?? 'text';
+    if (!multi) ctl.type = el.kind ?? (el.secret ? 'password' : 'text');
     const error = h('div', 'uk-error', { hidden: true });
     error.setAttribute('role', 'alert');
     const wrap = h('div', 'uk-field');
@@ -345,11 +369,15 @@ const ELEMENTS = {
     controls.set(wrap, ctl);
     if (el.label) bindText(el.label, (v) => { ctl.label = v; });
     if (el.placeholder) bindText(el.placeholder, (v) => { ctl.placeholder = v; });
-    watch([core.bindingPath(el.value)], () => {
-      const v = read(el.value);
-      const s = v === undefined || v === null ? '' : String(v);
-      if (ctl.value !== s) ctl.value = s; // do not disturb the cursor
-    });
+    if (el.secret) (scope.secrets ??= []).push({ id: el.id, ctl });
+    else {
+      watch([core.bindingPath(el.value)], () => {
+        const v = read(el.value);
+        const s = v === undefined || v === null ? '' : String(v);
+        if (ctl.value !== s) ctl.value = s; // do not disturb the cursor
+      });
+    }
+    if (el.on_focus) ctl.addEventListener('focus', () => event(el, el.on_focus));
     const value = () => {
       const s = ctl.value ?? '';
       return el.kind === 'number' ? (s === '' ? null : Number(s)) : s;
@@ -370,6 +398,7 @@ const ELEMENTS = {
     if (el.error) watch(core.textDeps(String(el.error), ctx.i18n), paint);
     scope.push(check);
     const commit = () => {
+      if (el.secret) return check();
       const v = value();
       if (!change(el.value, v)) return;
       check();
@@ -423,7 +452,7 @@ const ELEMENTS = {
         if (e.key !== 'Enter') return;
         commit();
         if (!el.on_submit) scope.submit?.();
-        else if (validate(scope)) event(el, el.on_submit);
+        else if (validate(scope)) event(el, el.on_submit, takeSecrets(scope));
       });
     }
     return wrap;
@@ -431,6 +460,7 @@ const ELEMENTS = {
 
   select(el) {
     const ctl = h('wa-select');
+    if (el.on_focus) ctl.addEventListener('focus', () => event(el, el.on_focus));
     if (el.label) bindText(el.label, (v) => { ctl.label = v; });
     const bound = typeof el.options === 'string';
     const options = () => (bound ? read(el.options) : el.options) ?? [];
@@ -476,7 +506,7 @@ const ELEMENTS = {
     // checkVisibility: also false inside a hidden tab or a closed dialog
     const fire = () => {
       if (btn.disabled || !btn.checkVisibility() || (el.validate && !validate(scope))) return;
-      event(el, el.on_click);
+      event(el, el.on_click, takeSecrets(scope));
     };
     btn.addEventListener('click', fire);
     addKey(scope, el.shortcut, fire);
@@ -557,6 +587,12 @@ const ELEMENTS = {
     const conditional = el.columns.filter((c) => c.visible !== undefined);
     const showColumns = () => ready && conditional.forEach((c) => (core.cond(c.visible, ctx.state) ? tab.showColumn(c.key) : tab.hideColumn(c.key)));
     if (conditional.length) watch(conditional.flatMap((c) => core.condDeps(c.visible)), showColumns);
+    // Tabulator calls label/disabled when the menu opens, so texts and conditions are current.
+    const menu = (items, k) => items.map((it) => (it.separator ? { separator: true } : {
+      label: () => document.createTextNode(T(it.text)), // a node, so the text is never parsed as HTML
+      disabled: () => it.enabled !== undefined && !core.cond(it.enabled, ctx.state),
+      ...(it.items ? { menu: menu(it.items, k) } : { action: () => event(el, it.on_click, { row_key: k }) }),
+    }));
     const badgeCell = (map) => (cell) => {
       const box = h('span', 'uk-badges');
       box.append(...core.badges(cell.getValue(), map).map((b) => h('span', `uk-badge uk-badge-${b.color}`, { textContent: b.text })));
@@ -608,6 +644,9 @@ const ELEMENTS = {
           row.getElement().classList.toggle('uk-selected', on);
           row.getElement().setAttribute('aria-selected', String(on));
         },
+        ...(el.context_menu
+          ? { rowContextMenu: (_e, row) => { select(keyOf(row)); return menu(el.context_menu, keyOf(row)); } }
+          : {}),
         ...(el.paged
           ? { ajaxURL: 'rows', ajaxRequestFunc: request, progressiveLoad: 'scroll', paginationSize: size, sortMode: 'remote' }
           : { data: rows() }),
@@ -739,11 +778,16 @@ const ELEMENTS = {
     ctx.dialogs.push(scope);
     kids(el, body, scope);
     dlg.append(body);
-    watch([core.bindingPath(el.open)], () => { dlg.open = !!read(el.open); });
+    watch([core.bindingPath(el.open)], () => {
+      dlg.open = !!read(el.open);
+      if (!dlg.open) takeSecrets(scope); // closed by the application: empty secret fields
+    });
     // Closed by the user (X, Escape, click outside). A close ordered by the application finds
     // the state already false and sends nothing.
     dlg.addEventListener('wa-hide', (e) => {
-      if (e.target === dlg && change(el.open, false)) event(el, el.on_close);
+      if (e.target !== dlg) return;
+      takeSecrets(scope);
+      if (change(el.open, false)) event(el, el.on_close);
     });
     return dlg;
   },
@@ -830,6 +874,17 @@ const ELEMENTS = {
     frame.style.height = `${el.height ?? 300}px`;
     bindText(el.src, (v) => { frame.src = /^https?:\/\//.test(v) ? v : 'about:blank'; });
     return frame;
+  },
+
+  image(el) {
+    const img = h('img', 'uk-image', { alt: '' });
+    if (el.width) img.style.width = `${el.width}px`;
+    if (el.height) img.style.height = `${el.height}px`;
+    img.style.objectFit = el.fit ?? 'contain';
+    if (el.alt) bindText(el.alt, (v) => { img.alt = v; });
+    // only pictures carried in the data: no request to another server
+    bindText(el.src, (v) => (DATA_IMAGE.test(v) ? (img.src = v) : img.removeAttribute('src')));
+    return img;
   },
 };
 

@@ -79,6 +79,35 @@ fn to_value(v: &J) -> Value {
     }
 }
 
+/// A data URL (png or jpeg, base64) -> Slint image; anything else is an empty image.
+fn image_value(v: &J) -> Value {
+    let s = v.as_str().unwrap_or("");
+    let data = s.strip_prefix("data:image/png;base64,").or_else(|| s.strip_prefix("data:image/jpeg;base64,"));
+    let decoded = data.and_then(|d| data_encoding::BASE64.decode(d.trim().as_bytes()).ok());
+    match decoded.and_then(|bytes| image::load_from_memory(&bytes).ok()) {
+        Some(img) => {
+            let rgba = img.to_rgba8();
+            let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(rgba.as_raw(), rgba.width(), rgba.height());
+            Value::Image(slint::Image::from_rgba8(buf))
+        }
+        None => {
+            if !s.is_empty() {
+                eprintln!("uikit-native: image ignored: not a png or jpeg data URL");
+            }
+            Value::Image(slint::Image::default())
+        }
+    }
+}
+
+/// File dialog filter "*.estcase; *.txt" -> ["estcase", "txt"].
+fn extensions(patterns: &str) -> Vec<String> {
+    patterns
+        .split(|c: char| c == ';' || c == ',' || c.is_whitespace())
+        .map(|p| p.trim_start_matches('*').trim_start_matches('.').to_string())
+        .filter(|p| !p.is_empty() && p != "*")
+        .collect()
+}
+
 fn column_keys(el: &J) -> Vec<String> {
     let columns = el["columns"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     columns.iter().map(|c| c["key"].as_str().unwrap_or("").to_string()).collect()
@@ -323,7 +352,9 @@ impl Rt {
     /// Brings every property of the window in line with the state.
     fn refresh(&mut self) {
         let Some(ui) = self.ui.as_ref() else { return };
+        let nodes = ui.nodes.clone();
         let mut todo = Vec::new();
+        let mut closed = Vec::new();
         let mut force = String::new();
         for bind in &ui.binds {
             let value = self.source(&bind.src, &ui.nodes);
@@ -333,14 +364,38 @@ impl Rt {
             if let Some(n) = bind.prop.strip_prefix('m') {
                 force = format!("v{n}"); // new options: the list forgets its position, set it again
             }
+            if let Some(n) = bind.prop.strip_prefix('o').and_then(|n| n.parse::<usize>().ok()) {
+                if value == J::Bool(false) {
+                    closed.push(n); // a dialog that closes forgets what was typed in its secret fields
+                }
+            }
             todo.push((bind.prop.clone(), value));
         }
         for (prop, value) in todo {
-            self.set(&prop, to_value(&value));
+            let shown = if prop.starts_with('i') { image_value(&value) } else { to_value(&value) };
+            self.set(&prop, shown);
             if let Some(ui) = self.ui.as_mut() {
                 ui.cache.insert(prop, value);
             }
         }
+        for n in closed {
+            self.take_secrets(&nodes, n);
+        }
+    }
+
+    /// The secret inputs of a window or dialog as {"secrets": {id: text}}; empties them.
+    fn take_secrets(&self, nodes: &[Node], scope: usize) -> Option<J> {
+        let mut secrets = serde_json::Map::new();
+        for (n, node) in nodes.iter().enumerate() {
+            if node.scope == scope && node.el["type"] == "input" && node.el["secret"] == true {
+                let name = format!("v{n}");
+                if let Value::String(text) = self.prop(&name) {
+                    secrets.insert(node.el["id"].as_str().unwrap_or("").to_string(), J::String(text.to_string()));
+                }
+                self.set(&name, Value::String("".into()));
+            }
+        }
+        (!secrets.is_empty()).then(|| json!({"secrets": secrets}))
     }
 
     /// Checks one input and shows or clears its message.
@@ -434,17 +489,31 @@ impl Rt {
                     }
                     None => {
                         if self.validate(&nodes, node.scope) {
-                            self.event(&el["on_submit"], &node.source, None);
+                            let secrets = self.take_secrets(&nodes, node.scope);
+                            self.event(&el["on_submit"], &node.source, secrets);
                         }
                     }
                 }
             }
             ("button" | "stat", "click") => {
                 if el["validate"] != true || self.validate(&nodes, node.scope) {
-                    self.event(&el["on_click"], &node.source, None);
+                    let secrets = self.take_secrets(&nodes, node.scope);
+                    self.event(&el["on_click"], &node.source, secrets);
                 }
             }
-            ("item", "click") => self.event(&el["on_click"], &node.source, None),
+            ("item", "click") => {
+                // an entry of a table's context menu acts on the row selected by the right press
+                let table = nodes.get(node.scope).filter(|t| t.el["type"] == "table");
+                let data = table.map(|t| {
+                    let key = match rules::binding(&t.el, "selected") {
+                        Some(path) => rules::get(&self.state, &path).cloned(),
+                        None => self.sel.get(&node.scope).cloned(),
+                    };
+                    json!({"row_key": key.unwrap_or(J::Null)})
+                });
+                self.event(&el["on_click"], &node.source, data)
+            }
+            ("input" | "select", "focus") => self.event(&el["on_focus"], &node.source, None),
             ("checkbox" | "switch", "change") => {
                 let value = J::Bool(self.prop(&format!("v{n}")) == Value::Bool(true));
                 if changed(&mut *self,"value", &value) {
@@ -469,6 +538,7 @@ impl Rt {
                 }
             }
             ("dialog", "close") => {
+                self.take_secrets(&nodes, n);
                 if changed(&mut *self,"open", &J::Bool(false)) {
                     self.event(&el["on_close"], &node.source, None);
                 }
@@ -654,6 +724,27 @@ impl Rt {
                     self.set("fseq", Value::Number(seq));
                 }
             }
+            "choose_file" => {
+                // shortcut: the dialog blocks the window until it closes; switch to rfd's
+                // AsyncFileDialog with slint::spawn_local if live updates must go on meanwhile.
+                let mut dialog = rfd::FileDialog::new();
+                for (name, patterns) in msg["filters"].as_object().into_iter().flatten() {
+                    let exts = extensions(patterns.as_str().unwrap_or(""));
+                    if !exts.is_empty() {
+                        dialog = dialog.add_filter(name.as_str(), &exts);
+                    }
+                }
+                if let Some(name) = msg["name"].as_str() {
+                    dialog = dialog.set_file_name(name);
+                }
+                let path = match msg["mode"].as_str().unwrap_or("open") {
+                    "save" => dialog.save_file(),
+                    "folder" => dialog.pick_folder(),
+                    _ => dialog.pick_file(),
+                };
+                let path = path.map_or(J::Null, |p| J::String(p.to_string_lossy().into_owned()));
+                self.event(&msg["event"], &J::Null, Some(json!({"path": path})));
+            }
             "download" => eprintln!("uikit-native: download '{}' ignored: only the web renderer saves files", rules::show(msg.get("name"))),
             "close" => {
                 let _ = slint_interpreter::quit_event_loop();
@@ -806,6 +897,25 @@ mod tests {
         assert_eq!(host_of("ws://localhost:1/ws"), Some("localhost:1"));
         assert_eq!(host_of("https://example.org/"), None);
         assert_eq!(host_of("http://"), None);
+    }
+
+    #[test]
+    fn file_dialog_extensions() {
+        assert_eq!(extensions("*.estcase"), vec!["estcase"]);
+        assert_eq!(extensions("*.png; *.JPG,.txt  csv"), vec!["png", "JPG", "txt", "csv"]);
+        assert!(extensions("*.*").is_empty() && extensions("*").is_empty() && extensions("").is_empty());
+    }
+
+    #[test]
+    fn images_only_from_png_or_jpeg_data_urls() {
+        // 1x1 transparent PNG
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+        let Value::Image(img) = image_value(&json!(png)) else { panic!("no image") };
+        assert_eq!((img.size().width, img.size().height), (1, 1));
+        for bad in [json!("data:image/svg+xml;base64,PHN2Zz4="), json!("data:image/png;base64,!!"), json!(null)] {
+            let Value::Image(img) = image_value(&bad) else { panic!("no image") };
+            assert_eq!(img.size().width, 0, "{bad}");
+        }
     }
 
     #[test]

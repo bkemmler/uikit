@@ -102,6 +102,20 @@ Additions of package B (2026-12-19):
 | `live` | input | `true`: sends the value and `on_change` while typing (about 150 ms after the last key), e.g. for a search field. | yes |
 | `selected` | table | A change by the application now scrolls the row into view. | yes, not for `paged` tables |
 
+Additions of package C (2026-12-20):
+
+| Property | Where | Meaning | Native |
+|---|---|---|---|
+| `secret` | input | `true`: password field whose text never enters the state. Needs an `id`; no `value`, `live`, `on_change`, `suggestions`. Its text arrives only with the `on_click`/`on_submit` events of the same window or dialog, as `data["secrets"][id]`; the field is emptied then and when its dialog closes. | yes |
+| `on_focus` | input, select | Event when the element gets the keyboard focus. | yes |
+| `title` | column, grid | Shows the box as a card: border, surface colour and this heading. | yes |
+| `context_menu` | table | List of menu entries (like `menu` items, shortcuts ignored). A right click selects the row and opens the menu; `on_click` gets `{"row_key": …}`. | yes, see limits |
+| `image` element | anywhere | `src`: `data:image/png;base64,…` or `data:image/jpeg;base64,…` (usually `{path}`); anything else shows nothing. Optional `width`, `height` (px), `fit` (`contain`, `cover`), `alt` (web only). No images in table cells. | yes |
+
+Not planned for now: window control, tray icon, several windows, shortcuts without a button
+(package D); per-user state, deep links, bulk edit, row groups, native tree and rich text
+(package E). Never: free drawing surfaces and overlays.
+
 Dialogs close with Escape (same as ✕, sends `on_close`). Native windows and dialogs scroll when
 their content is taller than the window; `grow` elements still fill the free space otherwise.
 
@@ -159,7 +173,8 @@ app.run()                            # blocks; opens the browser
 | `App(template, state=None, theme=None, mode="system", lang=None, host="127.0.0.1", port=0, token=True, users=None, tls=None, session_idle=28800)` | `template`/`theme` are file paths; the template is checked on load (`ValueError` on problems). `mode`: `light`, `dark`, `system`. `port=0` picks a free port. `token=False` only behind a reverse proxy that authenticates. `users`, `tls`, `session_idle`: see "Login option". |
 | `user` | Inside a handler or row provider: login name of the user who caused the call (`None` without the login option). |
 | `get(path)`, `set(path, value)`, `update({path: value})`, `remove(path)` | Read and change the state; changes go to all connected renderers as `patch`. |
-| `on(name)` | Decorator for an event handler `handler(data)`. `on("*")` catches every event without its own handler: `handler(name, data)`. |
+| `on(name)` | Decorator for an event handler `handler(data)`. `on("*")` catches every event without its own handler: `handler(name, data)`. Reserved: `on("uikit.disconnect")` is called by the library when a renderer connection ends, with `{"renderer": "web" \| "native"}` (`user` is set with the login option); it never goes to `"*"`. Secret inputs arrive as `data["secrets"]` (see package C); never log them. |
+| `choose_file(event, mode="open", filters=None, name=None)` | Native only: opens the system's file dialog. `mode`: `open`, `save`, `folder`; `filters` e.g. `{"Tax case": "*.estcase"}`; `name` suggested file name. The answer comes as event `event` with `{"path": "…"}` or `{"path": None}` on cancel. Inside a handler only the caller's window, otherwise all native windows. Web renderers get nothing and the library logs a warning (use an `input` for a path there). |
 | `rows(table_id)` | Decorator for the row provider of a paged table; at most 1000 rows per request. |
 | `refresh_rows(table_id)` | Tell renderers to load a paged table again. |
 | `notify(text, level="info", timeout=None)` | Toast; `text` may be `@key`. |
@@ -285,8 +300,11 @@ Everything under "Behaviour worth knowing" above also holds here. Differences an
 - With `-Port 0` the free port is looked up and then opened in a second step; in rare cases
   another program can take it in between and `Start()` fails.
 - No module manifest (`.psd1`); import the folder or `uikit.psm1` by path.
-- Not yet: `focus`, `download` and own HTTP paths (`route`) of the Python library. The template
-  additions (`progress`, `live`, table scrolling) work, they are renderer features.
+- Not yet: `focus`, `download`, own HTTP paths (`route`), `choose_file` and the reserved event
+  `uikit.disconnect` of the Python library. Secret inputs show and send `data.secrets`, but the
+  PowerShell examples have not used them. The template additions (`progress`, `live`, table
+  scrolling, `image`, card `title`, `on_focus`, table `context_menu`) work, they are renderer
+  features.
 
 ## Web renderer
 
@@ -409,6 +427,11 @@ Known limits of version 0.1:
   button and shortcuts check only the button's own `visible`/`enabled` (and the open tab),
   not those of its containers.
 - A new `init` (language or mode switch) closes and re-opens the window.
+- Table `context_menu` uses Slint's `ContextMenuArea`; the row under a right click is selected
+  first. If a later Slint version lets the menu take the click before the table sees it, the
+  menu acts on the row that was selected before.
+- `choose_file`: the window waits while the system's file dialog is open (live updates pause).
+  On Linux the dialog comes from the XDG desktop portal.
 - The menu always gets a `?` entry with "About Slint"; the royalty-free Slint licence
   requires this attribution.
 

@@ -68,6 +68,23 @@ def main():
     def about_close(data):
         app.set("ui.about_open", False)
 
+    @app.on("about.pin")
+    def about_pin(data):  # a secret input: its text arrives only here, never in the state; never log it
+        pin = data.get("secrets", {}).get("pin", "")
+        app.notify(f"PIN received ({len(pin)} characters); the field is empty again.", "success" if pin else "warning")
+
+    @app.on("file.choose")
+    def file_choose(data):  # native only: the browser has no file dialog the application can open
+        app.choose_file("file.chosen", filters={"uikit template": "*.ui.json", "JSON": "*.json"})
+
+    @app.on("file.chosen")
+    def file_chosen(data):
+        app.set("status.message", data["path"] or "no file chosen")
+
+    @app.on("uikit.disconnect")
+    def disconnected(data):  # reserved event: a window or browser tab went away
+        logging.getLogger("catalog").info("%s renderer disconnected", data["renderer"])
+
     @app.on("app.quit")
     def quit_(data):
         app.close()
