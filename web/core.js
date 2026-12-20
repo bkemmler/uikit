@@ -75,17 +75,23 @@ export function condDeps(c) {
 }
 
 // repeat (R3.49): a copy of the entry template for entry `index` of the list at `list`, with
-// {.x}, {!.x}, {.} and condition paths ".x" made absolute; every element gets _index (sent as data.index).
-export function expand(node, list, index) {
+// {.x}, {!.x}, {.} and condition paths ".x" made absolute; every element gets _index (sent as data.index)
+// and _indexes (outer entries first, R3.52). The children of an inner repeat keep their {.x}: they
+// belong to the inner entries and are expanded when the inner repeat draws them.
+export function expand(node, list, index, outer = []) {
   const abs = (p) => `${list}.${index}${p === '.' ? '' : p}`;
   if (typeof node === 'string') return node.replace(/\{(!?)(\.[A-Za-z0-9_.]*)\}/g, (_, neg, p) => `{${neg}${abs(p)}}`);
-  if (Array.isArray(node)) return node.map((v) => expand(v, list, index));
+  if (Array.isArray(node)) return node.map((v) => expand(v, list, index, outer));
   if (node === null || typeof node !== 'object') return node;
   const out = {};
   for (const [k, v] of Object.entries(node)) {
-    out[k] = k === 'path' && typeof v === 'string' && v.startsWith('.') ? abs(v) : expand(v, list, index);
+    if (k === 'children' && node.type === 'repeat') out[k] = v;
+    else out[k] = k === 'path' && typeof v === 'string' && v.startsWith('.') ? abs(v) : expand(v, list, index, outer);
   }
-  if (typeof node.type === 'string') out._index = index;
+  if (typeof node.type === 'string') {
+    out._index = index;
+    out._indexes = [...outer, index];
+  }
   return out;
 }
 

@@ -182,6 +182,11 @@ class BrokenTemplates(unittest.TestCase):
         d["root"]["children"].append({"type": "table", "paged": True, "columns": [{"key": "a", "title": "A"}]})
         self.assertProblem(d, "paged table needs an id")
 
+    def test_tree_table_not_paged(self):
+        d = broken()
+        d["root"]["children"].append({"type": "table", "id": "t", "paged": True, "tree": True, "columns": [{"key": "a", "title": "A"}]})
+        self.assertProblem(d, "a tree table cannot be paged")
+
     def test_table_needs_rows(self):
         d = broken()
         d["root"]["children"].append({"type": "table", "columns": [{"key": "a", "title": "A"}]})
@@ -213,10 +218,12 @@ class BrokenTemplates(unittest.TestCase):
         self.assertProblem(d, "only work inside repeat")
         d = broken()
         d["root"]["children"].append({"type": "repeat", "items": "{contacts}", "children": [
-            {"type": "column", "children": [{"type": "input", "value": "{.pw}", "secret": True}, {"type": "repeat", "items": "{.x}", "children": [{"type": "text", "text": "{.}"}]}]}]})
+            {"type": "column", "children": [{"type": "input", "value": "{.pw}", "secret": True}, {"type": "repeat", "items": "{.x}", "children": [
+                {"type": "column", "children": [{"type": "text", "text": "{.}"}, {"type": "table", "id": "t", "rows": "{.r}", "columns": [{"key": "a", "title": "A"}]}]}]}]}]})
         errs = check(d)
         self.assertTrue(any("secret input is not allowed inside repeat" in e for e in errs), errs)
-        self.assertTrue(any("repeat is not allowed inside repeat" in e for e in errs), errs)
+        self.assertTrue(any("table is not allowed inside repeat" in e for e in errs), errs)
+        self.assertFalse(any("repeat is not allowed" in e or "only work inside" in e for e in errs), errs)  # R3.52: nested repeat is fine
         d = broken()
         d["root"]["children"].append({"type": "repeat", "items": "{contacts_total}", "children": [{"type": "text", "text": "{.}"}]})
         self.assertProblem(d, "is not a list in the state file", state=STATE)

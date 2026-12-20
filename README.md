@@ -137,7 +137,7 @@ Additions of package E2 (2026-12-20):
 
 | Property | Where | Meaning | Native |
 |---|---|---|---|
-| `repeat` element | anywhere | `{"type": "repeat", "items": "{list}", "children": [one child]}`, with `gap`/`padding`: draws the child once per list entry, one below the other. Inside, `{.field}` and `{.}` (also a condition `path` like `".paid"`) refer to the entry; `change` arrives with the full path (`list.2.field`), events from an entry carry `data.index`. The application adds and removes entries itself with `app.set("list", …)`; for an empty list use a `text` with `"visible": "{!list}"`. Allowed inside: `row`, `column`, `grid`, `text`, `input` (not `secret`), `select`, `checkbox`, `switch`, `button`, `stat`, `progress`, `image`. An `id` inside an entry is not unique. | yes |
+| `repeat` element | anywhere | `{"type": "repeat", "items": "{list}", "children": [one child]}`, with `gap`/`padding`: draws the child once per list entry, one below the other. Inside, `{.field}` and `{.}` (also a condition `path` like `".paid"`) refer to the entry; `change` arrives with the full path (`list.2.field`), events from an entry carry `data.index`. The application adds and removes entries itself with `app.set("list", …)`; for an empty list use a `text` with `"visible": "{!list}"`. Allowed inside: `row`, `column`, `grid`, `text`, `input` (not `secret`), `select`, `checkbox`, `switch`, `button`, `stat`, `progress`, `image`, and since E4 `repeat`. An `id` inside an entry is not unique. | yes |
 | `align` | input, text | `start` (default), `center`, `end`, e.g. `end` for amounts. | yes; a text only where it is wider than its words (in a column, or with `grow`) |
 
 Additions of package E3 (2026-12-20):
@@ -147,9 +147,16 @@ Additions of package E3 (2026-12-20):
 | `width` | dialog | Width in pixels (at least 200), never wider than the window. Without it the default width (web about 31rem). | yes |
 | `rows` | input | Visible lines (1–30) of a `kind: "multiline"` input; the check refuses it on other inputs. The field does not grow with its text. | yes |
 
+Additions of package E4 (2026-12-20):
+
+| Property | Where | Meaning | Native |
+|---|---|---|---|
+| nested `repeat` | inside a `repeat` entry | A `repeat` may hold another `repeat`, e.g. `"items": "{.phones}"`. Inside the inner one, `{.x}` refers to the innermost entry. Events carry `data.index` (innermost) and `data.indexes` (all levels, outer first, e.g. `[contact, phone]`). `table`, `tabs` and `dialog` stay refused inside an entry. | not yet (step 2) |
+| `tree` | table | `true`: rows may have `children` (a list of rows, any depth); the first column is indented and gets an open/close toggle. Rows start closed; the renderer remembers which are open across new rows as long as their `row_key` stays. `row_key` must be unique over all levels. `selected`, `on_select`, `on_activate`, `context_menu` work as before; sorting stays with the application (`on_sort`, sort the children too). Not with `paged` (the check refuses it). | not yet (step 2) |
+
 Not planned for now: several windows, tray messages, tray on macOS/Windows, mouse position
-outside X11 (rest of package D); deep links, bulk edit, row groups, native tree and rich text
-(rest of package E). Never: free drawing surfaces and overlays.
+outside X11 (rest of package D); deep links, bulk edit, row groups (rest of package E).
+Never: free drawing surfaces and overlays.
 
 Dialogs close with Escape (same as ✕, sends `on_close`). Native windows and dialogs scroll when
 their content is taller than the window; `grow` elements still fill the free space otherwise.
@@ -447,8 +454,10 @@ while scrolling, so jumping to the end of 100,000 rows takes a while; column tit
 table follow a language switch only through the rebuild that `set_lang` triggers; values
 sent by a renderer are not type-checked by the library, the application must check them.
 A `repeat` rebuilds its entries only when the list's length changes (entries are matched by
-position), so a field inside loses the focus then; `{.x}` works in template strings, not inside
-`@key` translations. No `repeat` inside a `repeat`.
+position). Text typed into an entry is taken over before a button click, so add/remove buttons
+lose nothing; only when the length changes from outside while someone types does the field
+lose the focus and the text not yet taken over. `{.x}` works in template strings, not inside
+`@key` translations. Table cells show one line; longer text is cut off (web and native).
 
 ## Designer (stage 1)
 

@@ -30,8 +30,9 @@ CHECKED = {"$ref", "type", "const", "enum", "pattern", "minimum", "maximum", "re
 PLACEHOLDER = re.compile(r"\{!?([A-Za-z_][A-Za-z0-9_.]*)\}")
 WINDOW_ONLY = {"menu", "toolbar", "statusbar", "dialog", "tray"}
 BROWSER_KEYS = {"Ctrl+N", "Ctrl+T", "Ctrl+W", "Ctrl+Tab"}  # the browser never hands them to the page
-# shortcut: no repeat inside repeat and nothing that needs a unique id or keeps own state; widen when an app needs it
-IN_REPEAT = {"row", "column", "grid", "text", "input", "select", "checkbox", "switch", "button", "stat", "progress", "image"}
+# shortcut: nothing that needs a unique id or keeps own state (table, tabs, dialog); widen when an app needs it
+IN_REPEAT = {"row", "column", "grid", "text", "input", "select", "checkbox", "switch", "button", "stat", "progress",
+             "image", "repeat"}
 RELATIVE = re.compile(r"\{!?\.")
 
 
@@ -211,7 +212,7 @@ def check_template(doc, base_dir, schema, target="web", state=None):
                 errs.append(f"{path}: {'secret input' if kind == 'input' else kind} is not allowed inside repeat")
         elif relative(el):
             errs.append(f"{path}: {{.…}} and path '.…' only work inside repeat")
-        if kind == "repeat" and state is not None:
+        if kind == "repeat" and state is not None and id(el) not in inside:
             items = get(state, el["items"][1:-1])
             if items is not None and not isinstance(items, list):
                 errs.append(f"warning: {path}: items {el['items']} is not a list in the state file")
@@ -227,6 +228,8 @@ def check_template(doc, base_dir, schema, target="web", state=None):
                 errs.append(f"{path}: a paged table needs an id")
             if not el.get("paged") and "rows" not in el:
                 errs.append(f"{path}: a table needs rows or paged: true")
+            if el.get("paged") and el.get("tree"):
+                errs.append(f"{path}: a tree table cannot be paged")
         if kind == "input" and el.get("secret"):
             if "id" not in el:
                 errs.append(f"{path}: a secret input needs an id")

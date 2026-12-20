@@ -129,14 +129,37 @@
                     "gap": "s",
                     "children": [
                       {
-                        "type": "row",
+                        "type": "column",
                         "gap": "s",
-                        "align": "end",
                         "children": [
-                          { "type": "input", "label": "@contacts.name", "value": "{.name}", "grow": 2 },
-                          { "type": "input", "label": "@contacts.amount", "value": "{.amount}", "kind": "number", "align": "end", "grow": 1, "on_change": "contacts.changed" },
-                          { "type": "checkbox", "label": "@contacts.paid", "value": "{.paid}" },
-                          { "type": "button", "text": "@contacts.remove", "on_click": "contacts.remove" }
+                          {
+                            "type": "row",
+                            "gap": "s",
+                            "align": "end",
+                            "children": [
+                              { "type": "input", "label": "@contacts.name", "value": "{.name}", "grow": 2 },
+                              { "type": "input", "label": "@contacts.amount", "value": "{.amount}", "kind": "number", "align": "end", "grow": 1, "on_change": "contacts.changed" },
+                              { "type": "checkbox", "label": "@contacts.paid", "value": "{.paid}" },
+                              { "type": "button", "text": "@contacts.remove", "on_click": "contacts.remove" }
+                            ]
+                          },
+                          {
+                            "type": "repeat",
+                            "items": "{.phones}",
+                            "gap": "s",
+                            "children": [
+                              {
+                                "type": "row",
+                                "gap": "s",
+                                "align": "end",
+                                "children": [
+                                  { "type": "input", "label": "@contacts.phone", "value": "{.number}", "grow": 1 },
+                                  { "type": "button", "text": "@contacts.phone_remove", "on_click": "contacts.phone_remove" }
+                                ]
+                              }
+                            ]
+                          },
+                          { "type": "button", "text": "@contacts.phone_add", "on_click": "contacts.phone_add" }
                         ]
                       }
                     ]
@@ -227,6 +250,20 @@
                           { "key": "nr", "title": "@col.nr", "width": 90, "align": "end", "sortable": true },
                           { "key": "time", "title": "@col.time", "width": 180, "sortable": true },
                           { "key": "text", "title": "@col.text" }
+                        ]
+                      },
+                      { "type": "text", "text": "@tables.tree", "style": "subheading" },
+                      {
+                        "type": "table",
+                        "id": "receipts",
+                        "grow": 1,
+                        "tree": true,
+                        "rows": "{receipts}",
+                        "selected": "{ui.receipt}",
+                        "columns": [
+                          { "key": "name", "title": "@col.name" },
+                          { "key": "date", "title": "@col.date", "width": 120 },
+                          { "key": "amount", "title": "@col.amount", "width": 100, "align": "end" }
                         ]
                       }
                     ]

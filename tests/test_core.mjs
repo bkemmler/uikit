@@ -75,6 +75,18 @@ test('expand: {.x}, {!.x}, {.} and path .x become absolute, nested elements get 
   assert.equal(el.children[0].value, '{.name}');
 });
 
+test('expand: a nested repeat gets its items absolute, keeps its children, and carries the outer indexes', () => {
+  const inner = { type: 'repeat', items: '{.phones}', children: [{ type: 'input', value: '{.number}' }] };
+  const out = core.expand({ type: 'column', children: [inner] }, 'contacts', 1);
+  assert.equal(out.children[0].items, '{contacts.1.phones}');
+  assert.equal(out.children[0].children[0].value, '{.number}');  // expanded later, per inner entry
+  assert.deepEqual(out.children[0]._indexes, [1]);
+  const entry = core.expand(out.children[0].children[0], 'contacts.1.phones', 0, out.children[0]._indexes);
+  assert.equal(entry.value, '{contacts.1.phones.0.number}');
+  assert.deepEqual(entry._indexes, [1, 0]);
+  assert.equal(entry._index, 0);
+});
+
 test('valid: required, number range, length, pattern', () => {
   assert.equal(core.valid({ required: true }, ''), false);
   assert.equal(core.valid({ required: true }, null), false);

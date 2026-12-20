@@ -220,7 +220,7 @@
     },
     "el_repeat": {
       "type": "object",
-      "description": "Draws its one child once per entry of the list in items, one below the other. Inside, {.name} and {.} refer to the entry, and events get data.index. Rebuilt only when the list's length changes. Allowed inside: row, column, grid, text, input (not secret), select, checkbox, switch, button, stat, progress, image.",
+      "description": "Draws its one child once per entry of the list in items, one below the other. Inside, {.name} and {.} refer to the innermost entry, and events get data.index (innermost) and data.indexes (all levels, outer first). Rebuilt only when the list's length changes. Allowed inside: row, column, grid, text, input (not secret), select, checkbox, switch, button, stat, progress, image, repeat (its items then usually {.list}).",
       "required": ["type", "items", "children"],
       "additionalProperties": false,
       "properties": {
@@ -405,6 +405,7 @@
         "grow": { "$ref": "#/$defs/grow" },
         "rows": { "$ref": "#/$defs/binding" },
         "paged": { "type": "boolean" },
+        "tree": { "type": "boolean", "description": "Rows may have children (a list of rows); the first column is indented and has an expand toggle. Collapsed at start. row_key must be unique over all levels. Not with paged." },
         "row_key": { "type": "string", "description": "Field that identifies a row. Default: id." },
         "selected": { "$ref": "#/$defs/binding", "description": "row_key value of the selected row." },
         "columns": {

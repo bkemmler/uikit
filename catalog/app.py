@@ -174,7 +174,20 @@ def main():
 
     @app.on("contacts.add")
     def contacts_add(data):  # repeat: a longer list is all it takes, no new template
-        app.set("contacts", app.get("contacts") + [{"name": "", "amount": None, "paid": False}])
+        app.set("contacts", app.get("contacts") + [{"name": "", "amount": None, "paid": False, "phones": []}])
+
+    def set_phones(i, change):  # replace one contact's phone list, the rest stays
+        contacts = app.get("contacts")
+        app.set("contacts", [{**c, "phones": change(c.get("phones", []))} if n == i else c for n, c in enumerate(contacts)])
+
+    @app.on("contacts.phone_add")
+    def phone_add(data):  # button in the outer entry: data.index is the contact
+        set_phones(data.get("index"), lambda p: p + [{"number": ""}])
+
+    @app.on("contacts.phone_remove")
+    def phone_remove(data):  # nested repeat: data.indexes = [contact, phone]
+        c, p = data["indexes"]
+        set_phones(c, lambda phones: [x for n, x in enumerate(phones) if n != p])
 
     @app.on("contacts.remove")
     def contacts_remove(data):  # data.index: the entry whose button was clicked

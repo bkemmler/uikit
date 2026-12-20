@@ -195,7 +195,7 @@ function change(binding, value) {
 }
 
 function event(el, name, data) {
-  if (el._index !== undefined) data = { ...data, index: el._index }; // inside repeat
+  if (el._index !== undefined) data = { ...data, index: el._index, indexes: el._indexes }; // inside repeat
   if (name) send({ type: 'event', name, source: el.id, data });
 }
 
@@ -371,24 +371,35 @@ const ELEMENTS = {
   },
 
   // Rebuilt only when the list's length changes; values follow through the normal bindings of
-  // the expanded entries. What the old entries registered (watchers, checks, shortcuts) goes.
+  // the expanded entries. What the old entries registered (watchers, checks, shortcuts) goes,
+  // including what inner repeats (R3.52) registered since; they hand their drop to ctx.drops.
   repeat(el, scope) {
     const node = h('div', `uk-column uk-gap-${el.gap ?? 'm'} uk-pad-${el.padding ?? 'none'}`);
     const list = core.bindingPath(el.items);
     let length = -1;
+    let dead = false; // dropped by an outer repeat; refresh() may still call this watcher once
     let mine = { watchers: [], checks: [], keys: [] };
+    let inner = [];
+    const drop = () => {
+      inner.forEach((d) => d());
+      ctx.watchers = ctx.watchers.filter((w) => !mine.watchers.includes(w));
+      for (const c of mine.checks) if (scope.includes(c)) scope.splice(scope.indexOf(c), 1);
+      if (scope.shortcuts) scope.shortcuts = scope.shortcuts.filter((k) => !mine.keys.includes(k));
+    };
+    ctx.drops?.push(() => { dead = true; drop(); });
     watch([list], () => {
       const items = read(el.items);
       const n = Array.isArray(items) ? items.length : 0;
-      if (n === length) return;
+      if (dead || n === length) return;
       length = n;
-      ctx.watchers = ctx.watchers.filter((w) => !mine.watchers.includes(w));
-      for (const c of mine.checks) scope.splice(scope.indexOf(c), 1);
-      if (scope.shortcuts) scope.shortcuts = scope.shortcuts.filter((k) => !mine.keys.includes(k));
+      drop();
       const w0 = ctx.watchers.length;
       const c0 = scope.length;
       const k0 = scope.shortcuts?.length ?? 0;
-      node.replaceChildren(...Array.from({ length: n }, (_, i) => render(core.expand(el.children[0], list, i), scope)));
+      const outer = ctx.drops;
+      ctx.drops = inner = [];
+      node.replaceChildren(...Array.from({ length: n }, (_, i) => render(core.expand(el.children[0], list, i, el._indexes), scope)));
+      ctx.drops = outer;
       mine = { watchers: ctx.watchers.slice(w0), checks: scope.slice(c0), keys: scope.shortcuts?.slice(k0) ?? [] };
     });
     return node;
@@ -606,7 +617,9 @@ const ELEMENTS = {
     const keyOf = (row) => row.getData()[key];
     const align = { start: 'left', center: 'center', end: 'right' };
     const size = 100; // rows per request of a paged table
-    const rows = () => (el.rows ? read(el.rows) ?? [] : []).map((r) => ({ ...r }));
+    // copies, Tabulator writes into its row data (children too in a tree table)
+    const rows = () => (el.rows ? read(el.rows) ?? [] : []).map((r) => structuredClone(r));
+    const open = new Set(); // row keys of expanded tree rows (R3.53), kept over new rows
     let tab;
     let ready = false;
     let selected = null;
@@ -696,7 +709,12 @@ const ELEMENTS = {
         ...(el.paged
           ? { ajaxURL: 'rows', ajaxRequestFunc: request, progressiveLoad: 'scroll', paginationSize: size, sortMode: 'remote' }
           : { data: rows() }),
+        ...(el.tree
+          ? { dataTree: true, dataTreeChildField: 'children', dataTreeStartExpanded: (row) => open.has(keyOf(row)) }
+          : {}),
       });
+      tab.on('dataTreeRowExpanded', (row) => open.add(keyOf(row)));
+      tab.on('dataTreeRowCollapsed', (row) => open.delete(keyOf(row)));
       tab.on('tableBuilt', () => {
         ready = true;
         showColumns();
@@ -722,7 +740,7 @@ const ELEMENTS = {
       const page = Math.max(1, Math.floor(node.clientHeight / ctx.init.theme.row_height) - 2); // minus header
       const step = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page }[key];
       if (!step || !ready) return false;
-      const list = tab.getRows('active');
+      const list = tab.getRows(el.tree ? 'display' : 'active'); // display: with the open child rows
       const next = list[Math.max(0, Math.min(list.length - 1, list.findIndex((r) => keyOf(r) === selected) + step))];
       if (next) {
         select(keyOf(next));
