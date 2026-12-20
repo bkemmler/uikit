@@ -168,7 +168,6 @@ fn visuals(theme: &J, dark: bool) -> egui::Visuals {
     v.window_fill = surface;
     v.extreme_bg_color = surface; // text fields and tables
     v.faint_bg_color = col("surface_alt"); // table stripes
-    v.code_bg_color = col("surface_alt");
     v.window_stroke.color = border;
     v.window_corner_radius = radius;
     v.menu_corner_radius = radius;
@@ -1209,8 +1208,8 @@ fn cell(ui: &mut egui::Ui, column: &J, data: &J, palette: &J) {
     };
     ui.with_layout(layout, |ui| match column.get("badges") {
         Some(map) => {
-            for (text, color) in badges(data.get(key), map) {
-                let name = if color == "neutral" { "border" } else { color.as_str() };
+            for (text, tint) in badges(data.get(key), map) {
+                let name = if tint == "neutral" { "border" } else { tint.as_str() };
                 let fill = color(&palette[name]);
                 let bright = 299 * fill.r() as u32 + 587 * fill.g() as u32 + 114 * fill.b() as u32 > 150_000;
                 let ink = if bright { egui::Color32::BLACK } else { egui::Color32::WHITE };
