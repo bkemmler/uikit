@@ -994,6 +994,8 @@ impl eframe::App for Rt {
             return;
         }
         if let Some(mode) = self.mode.take() {
+            // "system" on a desktop that does not tell its setting: light, as the Slint program (egui's own default is dark)
+            ctx.options_mut(|o| o.fallback_theme = egui::Theme::Light);
             ctx.set_theme(match mode.as_str() {
                 "dark" => egui::ThemePreference::Dark,
                 "light" => egui::ThemePreference::Light,
