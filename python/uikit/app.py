@@ -445,7 +445,7 @@ class App:
         self._conns.discard(conn)
         try:
             conn.send({"type": "error", "code": "logged_out", "message": "login ended"})
-        except OSError:
+        except (OSError, ValueError):  # ValueError: the connection was closed meanwhile
             pass
 
     def _send(self, conn, msg):
