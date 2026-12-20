@@ -1214,11 +1214,11 @@ impl Rt {
             ui.allocate_exact_size(egui::vec2(width.unwrap_or(0.0), height.unwrap_or(0.0)), egui::Sense::hover());
             return;
         };
-        let (frame, picture, uv) = image_box(texture.size_vec2(), width, height, el["fit"] == "cover");
+        let (frame, picture, uv) = image_box(texture.resolution_vec2(), width, height, el["fit"] == "cover");
         let (rect, response) = ui.allocate_exact_size(frame, egui::Sense::hover());
         egui::Image::new(texture).uv(uv).paint_at(ui, egui::Rect::from_center_size(rect.center(), picture));
         // shortcut: alt reaches screen readers through accesskit, untested without one
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, &alt));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &alt));
     }
 
     fn tabs(&mut self, ui: &mut egui::Ui, n: usize, nodes: &[Node]) {
@@ -1762,7 +1762,7 @@ mod tests {
     #[test]
     fn images_only_from_png_or_jpeg_data_urls_and_sized_as_object_fit() {
         let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
-        assert_eq!(decode_image(png).map(|p| p.size), Some([1, 1]));
+        assert_eq!(decode_image(png).map(|p| p.resolution()), Some([1, 1]));
         for bad in ["data:image/svg+xml;base64,PHN2Zz4=", "data:image/png;base64,!!", ""] {
             assert!(decode_image(bad).is_none(), "{bad}");
         }

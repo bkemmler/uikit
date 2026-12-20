@@ -1653,6 +1653,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3391,8 +3393,10 @@ dependencies = [
 name = "uikit-native-egui"
 version = "0.1.0"
 dependencies = [
+ "data-encoding",
  "eframe",
  "egui_extras",
+ "image",
  "regex",
  "rfd",
  "serde_json",
