@@ -156,6 +156,16 @@ fn row_key(el: &J) -> &str {
     el["row_key"].as_str().unwrap_or("id")
 }
 
+/// Event data of an element; inside a repeat entry with `index` (R3.49) and `indexes`, all levels
+/// outer first (R3.52).
+fn indexed(el: &J, data: Option<J>) -> Option<J> {
+    let Some(i) = el.get("_index") else { return data };
+    let mut d = data.unwrap_or_else(|| json!({}));
+    d["index"] = i.clone();
+    d["indexes"] = el["_indexes"].clone();
+    Some(d)
+}
+
 /// The rows as shown: each level sorted, open rows followed by their `children` (R3.53). Every
 /// row gets `_depth` and `_kids` (has children) for the first column; without a tree all are 0/false.
 fn tree_rows(mut rows: Vec<J>, sort: Option<&(String, bool)>, open: &HashSet<String>, key: &str, depth: usize, out: &mut Vec<J>) {
@@ -766,16 +776,7 @@ impl Rt {
     /// Event `key` of an element; inside a repeat entry with `data.index` (R3.49) and
     /// `data.indexes`, all levels outer first (R3.52).
     fn fire(&self, el: &J, key: &str, data: Option<J>) {
-        let data = match el.get("_index") {
-            Some(i) => {
-                let mut d = data.unwrap_or_else(|| json!({}));
-                d["index"] = i.clone();
-                d["indexes"] = el["_indexes"].clone();
-                Some(d)
-            }
-            None => data,
-        };
-        self.event(&el[key], &el["id"], data);
+        self.event(&el[key], &el["id"], indexed(el, data));
     }
 
     /// Bound: writes the value and says whether it changed. Unbound: always true.
@@ -923,7 +924,7 @@ impl Rt {
         if !scroll {
             self.last_sel.insert(n, k.clone()); // a clicked row is in view already
         }
-        self.event(&el["on_select"], &el["id"], Some(json!({"row_key": k})));
+        self.fire(el, "on_select", Some(json!({"row_key": k})));
     }
 
     /// An arrow or page key in an input with `navigates` moves the selection of that table (R3.46).
@@ -1105,6 +1106,12 @@ impl Rt {
         self.sel.retain(|k, _| keep(k));
         self.sizes.retain(|k, _| keep(k));
         self.images.retain(|k, _| keep(k));
+        // tabs and tables in entries (R3.56): unbound, they start over as in the web
+        self.tab.retain(|k, _| keep(k));
+        self.sort.retain(|k, _| keep(k));
+        self.open.retain(|k, _| keep(k));
+        self.last_sel.retain(|k, _| keep(k));
+        self.pages.retain(|k, _| keep(k));
         self.focus = self.focus.filter(keep);
     }
 
@@ -1881,11 +1888,19 @@ impl Rt {
             self.tab.insert(n, i);
             let value = json!(i);
             if self.changed(el, "value", &value) {
-                self.event(&el["on_change"], &el["id"], Some(json!({"value": value})));
+                self.fire(el, "on_change", Some(json!({"value": value})));
             }
         }
         let tab = &nodes[node.kids[pick.unwrap_or(shown)]];
-        ui.push_id(("tab", pick.unwrap_or(shown)), |ui| self.area(ui, &tab.kids, nodes));
+        ui.push_id(("tab", pick.unwrap_or(shown)), |ui| {
+            if el.get("_index").is_some() {
+                // in a repeat entry as tall as its content, no own scrollbar (R3.56)
+                let gap = self.space("m");
+                self.flex(ui, &tab.kids, false, gap, None, nodes);
+            } else {
+                self.area(ui, &tab.kids, nodes);
+            }
+        });
     }
 
     fn table(&mut self, ui: &mut egui::Ui, n: usize, nodes: &[Node]) {
@@ -1915,7 +1930,13 @@ impl Rt {
         let row_height = self.theme["row_height"].as_f64().unwrap_or(28.0) as f32;
         // 240 px with the header as `.uk-table` in the web; a growing table fills what its row or column gave it
         let header = row_height + 4.0;
-        let body = (if self.grows(n, nodes) { ui.available_height() } else { 240.0 } - header).max(row_height);
+        // in a repeat entry as tall as its rows, no own scrollbar (R3.56)
+        let fit = el.get("_index").is_some();
+        let body = if fit {
+            rows.len().max(1) as f32 * (row_height + ui.spacing().item_spacing.y)
+        } else {
+            (if self.grows(n, nodes) { ui.available_height() } else { 240.0 } - header).max(row_height)
+        };
         // a page key moves one row less than fit, as in the web
         self.pages.insert(n, ((body / row_height) as i64 - 1).max(1));
         let context = context_items(el["context_menu"].as_array().map(Vec::as_slice).unwrap_or(&[]), &self.i18n, &self.state);
@@ -1927,7 +1948,8 @@ impl Rt {
             .id_salt(("table", n))
             .striped(true)
             .sense(egui::Sense::click())
-            .auto_shrink([false, false])
+            .auto_shrink([false, fit])
+            .vscroll(!fit)
             .min_scrolled_height(body)
             .max_scroll_height(body);
         for c in &columns {
@@ -2028,18 +2050,18 @@ impl Rt {
                     self.sort.insert(n, (k.clone(), dir == "desc"));
                 }
             }
-            self.event(&el["on_sort"], &el["id"], Some(json!({"key": k, "dir": dir})));
+            self.fire(el, "on_sort", Some(json!({"key": k, "dir": dir})));
         }
         if let Some(k) = select.and_then(|row| self.key_at(n, el, row)) {
             self.select_row(n, el, k, nodes, false);
         }
         if let Some(k) = activate.and_then(|row| self.key_at(n, el, row)) {
-            self.event(&el["on_activate"], &el["id"], Some(json!({"row_key": k})));
+            self.fire(el, "on_activate", Some(json!({"row_key": k})));
         }
         if let Some((row, on_click)) = picked {
             if let Some(k) = self.key_at(n, el, row) {
                 self.flush(nodes);
-                self.event(&on_click, &el["id"], Some(json!({"row_key": k})));
+                self.event(&on_click, &el["id"], indexed(el, Some(json!({"row_key": k}))));
             }
         }
     }
@@ -2658,6 +2680,24 @@ mod tests {
     }
 
     #[test]
+    fn tabs_and_table_in_an_entry_are_bound_to_it_and_events_carry_its_index() {
+        let root = json!({"type": "window", "children": [
+            {"type": "repeat", "items": "{c}", "children": [{"type": "tabs", "value": "{.tab}", "children": [
+                {"type": "tab", "title": "x", "children": [{"type": "table", "rows": "{.inv}", "selected": "{.sel}", "on_select": "pick",
+                    "columns": [{"key": "no", "title": "@no"}]}]}]}]}
+        ]});
+        let mut nodes = Vec::new();
+        flatten(&root, 0, &mut nodes);
+        let grown = entries(&nodes, 2, &json!({"c": [{}, {}]}));
+        let tabs: Vec<&J> = grown.iter().filter(|n| n.el["type"] == "tabs").map(|n| &n.el).collect();
+        assert_eq!(tabs[1]["value"], "{c.1.tab}");
+        let table = &grown.iter().rfind(|n| n.el["type"] == "table").unwrap().el;
+        assert_eq!((&table["rows"], &table["selected"], &table["columns"][0]["key"]), (&json!("{c.1.inv}"), &json!("{c.1.sel}"), &json!("no")));
+        assert_eq!(indexed(table, Some(json!({"row_key": 7}))), Some(json!({"row_key": 7, "index": 1, "indexes": [1]})));
+        assert_eq!(indexed(&json!({"type": "table"}), None), None); // outside a repeat: unchanged
+    }
+
+    #[test]
     fn date_picker_opens_on_the_field_date_or_today() {
         assert_eq!(picker_date(" 2024-02-29 ").to_string(), "2024-02-29");
         let today = jiff::ZonedDateTime::now().date();
@@ -2735,8 +2775,12 @@ mod tests {
         let overflow = egui::Id::unique("overflow");
         let tabs = rt.nodes.iter().find(|n| n.el["type"] == "tabs").map_or(0, |n| n.kids.len());
         assert!(tabs >= 2, "the native catalog has the inputs and tables tabs");
-        for i in 0..tabs {
-            rt.state["ui"]["tab"] = json!(i);
+        // each tab twice: the contacts on their first tab, then on their invoices table (R3.56)
+        for i in 0..tabs * 2 {
+            rt.state["ui"]["tab"] = json!(i % tabs);
+            for c in rt.state["contacts"].as_array_mut().unwrap() {
+                c["tab"] = json!(i / tabs);
+            }
             // row and column sizes come from the frame before, so a few frames to settle
             for frame in 0..6 {
                 if frame == 5 {
@@ -2746,7 +2790,7 @@ mod tests {
                 ctx.run_ui(input(), |ui| rt.page(ui)).textures_delta.clear();
             }
             let wider = ctx.data(|d| d.get_temp::<f32>(overflow));
-            assert_eq!(wider, None, "tab {i}: content wider than its space by this many points");
+            assert_eq!(wider, None, "tab {} (contacts on tab {}): content wider than its space by this many points", i % tabs, i / tabs);
         }
     }
 }
