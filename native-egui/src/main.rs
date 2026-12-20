@@ -162,6 +162,44 @@ fn extensions(patterns: &str) -> Vec<String> {
         .collect()
 }
 
+/// A template shortcut like "Ctrl+S" as (Ctrl, Alt, Shift, key); None if R3.32 does not allow it.
+fn key_spec(spec: &str) -> Option<(bool, bool, bool, egui::Key)> {
+    let mut mods: Vec<&str> = spec.split('+').collect();
+    let name = mods.pop()?;
+    if mods.iter().any(|m| !matches!(*m, "Ctrl" | "Alt" | "Shift")) {
+        return None;
+    }
+    let plain = name.len() == 1 && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+    let fkey = (1..=12).any(|i| name == format!("F{i}"));
+    if !(plain || fkey || matches!(name, "Delete" | "Enter")) || (mods.is_empty() && !(fkey || name == "Delete")) {
+        return None;
+    }
+    let has = |m: &str| mods.contains(&m);
+    Some((has("Ctrl"), has("Alt"), has("Shift"), egui::Key::from_name(name)?))
+}
+
+/// Whether the shortcut was pressed in this frame; takes the key press so nothing else acts on it.
+/// Modifiers must match exactly; a key that Shift or Alt turned into another character counts by its
+/// position, as keyMatch() in web/core.js.
+fn pressed(ctx: &egui::Context, spec: &J) -> bool {
+    let Some((ctrl, alt, shift, want)) = spec.as_str().and_then(key_spec) else { return false };
+    // Delete without modifiers belongs to the text field that has the focus
+    if want == egui::Key::Delete && !(ctrl || alt || shift) && ctx.wants_keyboard_input() {
+        return false;
+    }
+    ctx.input_mut(|i| {
+        let hit = i.events.iter().position(|e| match e {
+            egui::Event::Key { key, physical_key, pressed: true, repeat: false, modifiers } => {
+                let typed = key.name().len() == 1 && key.name().chars().all(|c| c.is_ascii_alphanumeric());
+                (modifiers.ctrl, modifiers.alt, modifiers.shift) == (ctrl, alt, shift)
+                    && (*key == want || (!typed && *physical_key == Some(want)))
+            }
+            _ => false,
+        });
+        hit.map(|k| i.events.remove(k)).is_some()
+    })
+}
+
 fn color(v: &J) -> egui::Color32 {
     v.as_str().and_then(|h| egui::Color32::from_hex(h).ok()).unwrap_or(egui::Color32::GRAY)
 }
@@ -293,6 +331,8 @@ struct Rt {
     sizes: HashMap<usize, egui::Vec2>,
     /// Ratio of each split the user dragged, until the next `init` (R3.4).
     ratios: HashMap<usize, f32>,
+    /// Scope whose shortcuts work in this frame: an open dialog, else the window (0) (R3.32).
+    keys: usize,
     focus: Option<usize>,
     toast: Option<(String, String, Option<Instant>)>,
     quit: bool,
@@ -646,7 +686,9 @@ impl Rt {
                 if !tip.is_empty() {
                     response = response.on_hover_text(tip);
                 }
-                if response.clicked() {
+                // drawn means shown (its tab open, its parents visible); is_enabled() also counts the parents
+                let key = node.scope == self.keys && ui.is_enabled() && pressed(ui.ctx(), &el["shortcut"]);
+                if response.clicked() || key {
                     self.click(n, nodes);
                 }
             }
@@ -1047,8 +1089,19 @@ impl Rt {
         }
     }
 
+    /// Shortcuts of the menu entries: checked every frame, as the entries are only drawn while their menu is open.
+    fn menu_keys(&mut self, ctx: &egui::Context, items: &[J], nodes: &[Node]) {
+        for item in items.iter().filter(|i| self.on(i, "visible") && self.on(i, "enabled")) {
+            if let Some(sub) = item["items"].as_array() {
+                self.menu_keys(ctx, sub, nodes);
+            } else if pressed(ctx, &item["shortcut"]) {
+                self.flush(nodes);
+                self.event(&item["on_click"], &J::Null, None);
+            }
+        }
+    }
+
     /// The entries of a menu or submenu.
-    // shortcut: shortcuts (R3.32) are neither shown nor taken yet
     fn menu(&mut self, ui: &mut egui::Ui, items: &[J], nodes: &[Node]) {
         for item in items {
             if item["separator"] == true {
@@ -1056,7 +1109,15 @@ impl Rt {
             } else if !self.on(item, "visible") {
             } else if let Some(sub) = item["items"].as_array() {
                 ui.menu_button(self.txt(&item["text"]), |ui| self.menu(ui, sub, nodes));
-            } else if ui.add_enabled(self.on(item, "enabled"), egui::Button::new(self.txt(&item["text"]))).clicked() {
+            } else if ui
+                .add_enabled(
+                    self.on(item, "enabled"),
+                    // only a valid shortcut is shown, as it is the only one that works
+                    egui::Button::new(self.txt(&item["text"]))
+                        .shortcut_text(item["shortcut"].as_str().filter(|s| key_spec(s).is_some()).unwrap_or("")),
+                )
+                .clicked()
+            {
                 self.flush(nodes);
                 self.event(&item["on_click"], &J::Null, None);
                 ui.close();
@@ -1328,11 +1389,17 @@ impl eframe::App for Rt {
             return;
         }
         let nodes = self.nodes.clone();
+        // while a dialog is open only its shortcuts work (R3.32)
+        let open = |d: &Node| d.el["type"] == "dialog" && self.on(&d.el, "visible") && d.el.get("open").is_some_and(|c| rules::cond(Some(c), &self.state));
+        self.keys = nodes.iter().position(open).unwrap_or(0);
         // menu, toolbar and status bar stay in place while the content scrolls, as outside `.uk-body` in the web
         for (n, node) in nodes.iter().enumerate() {
             if !self.on(&node.el, "visible") {
             } else if node.el["type"] == "menu" {
                 let items = node.el["items"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+                if self.keys == 0 {
+                    self.menu_keys(ui.ctx(), items, &nodes);
+                }
                 egui::Panel::top("menu").show(ui, |ui| {
                     egui::containers::menu::MenuBar::new().ui(ui, |ui| self.menu(ui, items, &nodes));
                 });
@@ -1506,6 +1573,7 @@ fn main() {
         last_sel: HashMap::new(),
         sizes: HashMap::new(),
         ratios: HashMap::new(),
+        keys: 0,
         paged: HashMap::new(),
         focus: None,
         toast: None,
@@ -1563,6 +1631,20 @@ mod tests {
         assert_eq!(host_of("ws://localhost:1/ws"), Some("localhost:1"));
         assert_eq!(host_of("https://example.org/"), None);
         assert_eq!(host_of("http://"), None);
+    }
+
+    #[test]
+    fn shortcuts_follow_r3_32() {
+        use egui::Key;
+        assert_eq!(key_spec("Ctrl+S"), Some((true, false, false, Key::S)));
+        assert_eq!(key_spec("Ctrl+Alt+Shift+1"), Some((true, true, true, Key::Num1)));
+        assert_eq!(key_spec("F1"), Some((false, false, false, Key::F1)));
+        assert_eq!(key_spec("Delete"), Some((false, false, false, Key::Delete)));
+        assert_eq!(key_spec("Ctrl+Enter"), Some((true, false, false, Key::Enter)));
+        // without a modifier only F1–F12 and Delete; no other keys or modifiers
+        for bad in ["S", "Enter", "F13", "Ctrl+s", "Meta+S", "Ctrl+Space", "Ctrl+", ""] {
+            assert_eq!(key_spec(bad), None, "{bad}");
+        }
     }
 
     #[test]

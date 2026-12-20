@@ -475,7 +475,8 @@ Limits of the prototype:
 - `choose_file` opens the system's file dialog through the XDG desktop portal, as the Slint
   program does; the window waits while it is open. Without a running `xdg-desktop-portal` the
   application gets `{"path": null}`, the same as a cancel.
-- No shortcuts, tooltips on buttons only, no table context menu.
+- Shortcuts work as in the web; a button also counts its parents' `enabled`. Tooltips on buttons
+  only, no table context menu.
 - The theme file sets colours, radius, font size and row height; the font itself is the system
   font found at start, not `font.family`.
 
