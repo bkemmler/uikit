@@ -256,20 +256,70 @@ fn context_menu(ui: &mut egui::Ui, items: &[J]) -> Option<J> {
     pick
 }
 
-/// A template shortcut like "Ctrl+S" as (Ctrl, Alt, Shift, key); None if R3.32 does not allow it.
+/// A template key like "Ctrl+S" as (Ctrl, Alt, Shift, key); None if R3.32/R3.45 do not allow it.
 fn key_spec(spec: &str) -> Option<(bool, bool, bool, egui::Key)> {
     let mut mods: Vec<&str> = spec.split('+').collect();
     let name = mods.pop()?;
     if mods.iter().any(|m| !matches!(*m, "Ctrl" | "Alt" | "Shift")) {
         return None;
     }
+    let has = |m: &str| mods.contains(&m);
     let plain = name.len() == 1 && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
     let fkey = (1..=12).any(|i| name == format!("F{i}"));
-    if !(plain || fkey || matches!(name, "Delete" | "Enter")) || (mods.is_empty() && !(fkey || name == "Delete")) {
+    // these work alone too; letters, digits, Enter and Tab need Ctrl or Alt, as the schema's key pattern
+    let free = fkey || matches!(name, "Delete" | "Escape" | "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "PageUp" | "PageDown");
+    let needs = plain || matches!(name, "Enter" | "Tab");
+    if !(free || (needs && (has("Ctrl") || has("Alt")))) {
         return None;
     }
-    let has = |m: &str| mods.contains(&m);
     Some((has("Ctrl"), has("Alt"), has("Shift"), egui::Key::from_name(name)?))
+}
+
+/// Row an arrow or page key moves the selection to (R3.46), as move() in web/uikit.js: from no
+/// selection one step down is the first row; never past either end.
+fn next_row(at: Option<usize>, step: i64, len: usize) -> Option<usize> {
+    (len > 0).then(|| (at.map_or(-1, |a| a as i64) + step).clamp(0, len as i64 - 1) as usize)
+}
+
+/// Top-left corner for a window of `size` wanted at `at`, moved so it stays on a monitor of
+/// `monitor` (all in points; R5.17).
+// shortcut: one monitor starting at 0,0; upgrade when a window must land on a second monitor
+fn keep_on_screen(at: egui::Vec2, size: egui::Vec2, monitor: Option<egui::Vec2>) -> egui::Pos2 {
+    let max = monitor.map_or(egui::Vec2::INFINITY, |m| (m - size).max(egui::Vec2::ZERO));
+    at.max(egui::Vec2::ZERO).min(max).to_pos2()
+}
+
+/// Mouse position in screen pixels; X11 only (R5.17).
+#[cfg(target_os = "linux")]
+fn pointer() -> Option<egui::Vec2> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::ConnectionExt;
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let root = conn.setup().roots.get(screen)?.root;
+    let p = conn.query_pointer(root).ok()?.reply().ok()?;
+    Some(egui::vec2(p.root_x as f32, p.root_y as f32))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn pointer() -> Option<egui::Vec2> {
+    None
+}
+
+/// Where the window is, in screen pixels, for the window's on_close (R3.47); x and y only where the
+/// system tells them (not on Wayland).
+fn geometry(ctx: &egui::Context) -> J {
+    ctx.input(|i| {
+        let v = i.viewport();
+        let px = |p: f32| json!((p * v.native_pixels_per_point.unwrap_or(1.0)).round() as i64);
+        let mut g = json!({});
+        if let Some(r) = v.outer_rect {
+            (g["x"], g["y"]) = (px(r.min.x), px(r.min.y));
+        }
+        if let Some(r) = v.inner_rect {
+            (g["width"], g["height"]) = (px(r.width()), px(r.height()));
+        }
+        g
+    })
 }
 
 /// Whether the shortcut was pressed in this frame; takes the key press so nothing else acts on it.
@@ -439,6 +489,14 @@ struct Rt {
     images: HashMap<usize, (String, Option<egui::TextureHandle>)>,
     /// Scope whose shortcuts work in this frame: an open dialog, else the window (0) (R3.32).
     keys: usize,
+    /// Rows a page key moves in each table, from its height in the last frame (R3.46).
+    pages: HashMap<usize, i64>,
+    /// `window` messages for the next frame, which has the window's context (R5.17).
+    window: Vec<J>,
+    /// Keyboard focus of the window in the last frame, for on_blur (R3.47).
+    focused: Option<bool>,
+    /// Whether the log already says that a window command had no effect here.
+    noted: bool,
     focus: Option<usize>,
     toast: Option<(String, String, Option<Instant>)>,
     quit: bool,
@@ -618,6 +676,90 @@ impl Rt {
         }
     }
 
+    /// Selects a row of table `n` as the user did; `scroll`: bring it into view (keys, not clicks).
+    fn select_row(&mut self, n: usize, el: &J, k: J, nodes: &[Node], scroll: bool) {
+        self.flush(nodes);
+        if rules::same(&self.selected(n, el), &k) {
+            return;
+        }
+        self.sel.insert(n, k.clone());
+        if let Some(path) = rules::binding(el, "selected") {
+            self.change(&path, k.clone());
+        }
+        if !scroll {
+            self.last_sel.insert(n, k.clone()); // a clicked row is in view already
+        }
+        self.event(&el["on_select"], &el["id"], Some(json!({"row_key": k})));
+    }
+
+    /// An arrow or page key in an input with `navigates` moves the selection of that table (R3.46).
+    fn navigate(&mut self, table: &J, key: egui::Key, nodes: &[Node]) {
+        let Some(n) = nodes.iter().position(|x| x.el["type"] == "table" && x.el["id"] == *table) else { return };
+        let el = &nodes[n].el;
+        let page = self.pages.get(&n).copied().unwrap_or(1);
+        let step = match key {
+            egui::Key::ArrowDown => 1,
+            egui::Key::ArrowUp => -1,
+            egui::Key::PageDown => page,
+            egui::Key::PageUp => -page,
+            _ => return,
+        };
+        let id = row_key(el);
+        // shortcut: in a paged table only loaded rows can be reached and the view does not follow; upgrade when Clipboard pages
+        let keys: Vec<Option<J>> = match self.paged.get(&n) {
+            Some(p) => (0..p.total).map(|r| p.peek(r).and_then(|d| d.get(id).cloned())).collect(),
+            None => self.rows(n, el).iter().map(|d| d.get(id).cloned()).collect(),
+        };
+        let selected = self.selected(n, el);
+        let at = keys.iter().position(|k| k.as_ref().is_some_and(|k| rules::same(k, &selected)));
+        if let Some(k) = next_row(at, step, keys.len()).and_then(|t| keys[t].clone()) {
+            self.select_row(n, el, k, nodes, true);
+        }
+    }
+
+    /// A `window` message of the application (R5.17), in the order size, position, on_top, visible, focus.
+    fn window_cmd(&mut self, ctx: &egui::Context, msg: &J) {
+        use egui::ViewportCommand as V;
+        // winit uses Wayland whenever it is there
+        let wayland = cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some();
+        let (ppp, monitor, current) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.native_pixels_per_point.unwrap_or(1.0), v.monitor_size, v.outer_rect.or(v.inner_rect).map(|r| r.size()))
+        });
+        let pair = |v: &J| Some(egui::vec2(v[0].as_f64()? as f32, v[1].as_f64()? as f32) / ppp);
+        let mut size = current.unwrap_or_default();
+        if let Some(s) = pair(&msg["size"]) {
+            size = monitor.map_or(s, |m| s.min(m));
+            ctx.send_viewport_cmd(V::InnerSize(size));
+        }
+        let mut note = |what: &str| {
+            if !self.noted {
+                eprintln!("uikit-native:window: {what}");
+                self.noted = true;
+            }
+        };
+        if wayland && (msg.get("position").is_some() || msg["focus"] == true) {
+            note("position and focus have no effect on Wayland");
+        } else if msg["position"] == "pointer" {
+            match pointer() {
+                Some(at) => ctx.send_viewport_cmd(V::OuterPosition(keep_on_screen(at / ppp, size, monitor))),
+                None => note("the mouse position is only known under X11"),
+            }
+        } else if let Some(at) = pair(&msg["position"]) {
+            ctx.send_viewport_cmd(V::OuterPosition(keep_on_screen(at, size, monitor)));
+        }
+        if let Some(top) = msg["on_top"].as_bool() {
+            ctx.send_viewport_cmd(V::WindowLevel(if top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal }));
+        }
+        if let Some(visible) = msg["visible"].as_bool() {
+            ctx.send_viewport_cmd(V::Visible(visible));
+        }
+        if msg["focus"] == true && !wayland {
+            ctx.send_viewport_cmd(V::Focus);
+        }
+        ctx.request_repaint();
+    }
+
     /// Builds the element tree for an init message and replaces the one shown so far.
     fn build(&mut self, init: &J) -> Result<(), (&'static str, String)> {
         if init["protocol"] != 1 {
@@ -716,6 +858,7 @@ impl Rt {
                 let path = path.map_or(J::Null, |p| J::String(p.to_string_lossy().into_owned()));
                 self.event(&msg["event"], &J::Null, Some(json!({"path": path})));
             }
+            "window" => self.window.push(msg),
             "download" => eprintln!("uikit-native:download '{}' ignored: only the web renderer saves files", rules::show(msg.get("name"))),
             "close" => self.quit = true,
             "error" => {
@@ -1127,6 +1270,14 @@ impl Rt {
             hint = format.to_string();
         }
         let app_error = self.txt(&el["error"]);
+        let id = ui.make_persistent_id(("input", n));
+        // R3.46: taken before the field sees them, so its cursor stays where it is
+        let nav = (el["navigates"].is_string() && !multiline && ui.memory(|m| m.has_focus(id)))
+            .then(|| {
+                use egui::Key::*;
+                [ArrowUp, ArrowDown, PageUp, PageDown].into_iter().find(|&k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k)))
+            })
+            .flatten();
         let mut text = self.text.remove(&n).unwrap_or_default();
         let response = ui
             .vertical(|ui| {
@@ -1134,7 +1285,7 @@ impl Rt {
                     ui.label(label);
                 }
                 let edit = if multiline { egui::TextEdit::multiline(&mut text) } else { egui::TextEdit::singleline(&mut text) };
-                let edit = edit.id_salt(("input", n)).password(el["kind"] == "password" || el["secret"] == true).hint_text(hint);
+                let edit = edit.id(id).password(el["kind"] == "password" || el["secret"] == true).hint_text(hint);
                 let response = ui.add(edit);
                 let own = self.errors.get(&n).filter(|m| !m.is_empty()).cloned();
                 if let Some(message) = own.or((!app_error.is_empty()).then_some(app_error)) {
@@ -1144,6 +1295,9 @@ impl Rt {
             })
             .inner;
         self.text.insert(n, text);
+        if let Some(key) = nav {
+            self.navigate(&el["navigates"], key, nodes);
+        }
         if self.focus == Some(n) {
             response.request_focus();
             self.focus = None;
@@ -1353,6 +1507,8 @@ impl Rt {
         // 240 px with the header as `.uk-table` in the web; a growing table fills what its row or column gave it
         let header = row_height + 4.0;
         let body = (if self.grows(n, nodes) { ui.available_height() } else { 240.0 } - header).max(row_height);
+        // a page key moves one row less than fit, as in the web
+        self.pages.insert(n, ((body / row_height) as i64 - 1).max(1));
         let context = context_items(el["context_menu"].as_array().map(Vec::as_slice).unwrap_or(&[]), &self.i18n, &self.state);
         let mut paged = self.paged.get_mut(&n);
         let total = paged.as_ref().map_or(rows.len(), |p| p.total);
@@ -1447,15 +1603,7 @@ impl Rt {
             self.event(&el["on_sort"], &el["id"], Some(json!({"key": k, "dir": dir})));
         }
         if let Some(k) = select.and_then(|row| self.key_at(n, el, row)) {
-            self.flush(nodes);
-            if !rules::same(&self.selected(n, el), &k) {
-                self.sel.insert(n, k.clone());
-                if let Some(path) = rules::binding(el, "selected") {
-                    self.change(&path, k.clone());
-                }
-                self.last_sel.insert(n, k.clone()); // the user's own choice is in view already
-                self.event(&el["on_select"], &el["id"], Some(json!({"row_key": k})));
-            }
+            self.select_row(n, el, k, nodes, false);
         }
         if let Some(k) = activate.and_then(|row| self.key_at(n, el, row)) {
             self.event(&el["on_activate"], &el["id"], Some(json!({"row_key": k})));
@@ -1539,8 +1687,23 @@ impl eframe::App for Rt {
                 .into();
             });
         }
-        // live inputs: the typed text is sent 150 ms after the last key
+        for msg in std::mem::take(&mut self.window) {
+            self.window_cmd(ctx, &msg);
+        }
         let nodes = self.nodes.clone();
+        let root = &nodes[0].el;
+        let (close, focused) = ctx.input(|i| (i.viewport().close_requested(), i.viewport().focused));
+        // R3.47: with on_close the application decides what ✕ does, e.g. hide the window
+        if close && root["on_close"].is_string() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.flush(&nodes);
+            self.event(&root["on_close"], &root["id"], Some(json!({"geometry": geometry(ctx)})));
+        }
+        if self.focused == Some(true) && focused == Some(false) {
+            self.event(&root["on_blur"], &root["id"], None);
+        }
+        self.focused = focused;
+        // live inputs: the typed text is sent 150 ms after the last key
         let due: Vec<usize> = self.edited.iter().filter(|(_, at)| at.elapsed() >= LIVE).map(|(n, _)| *n).collect();
         for n in due {
             self.commit(n, &nodes[n].el);
@@ -1569,6 +1732,14 @@ impl eframe::App for Rt {
         // while a dialog is open only its shortcuts work (R3.32)
         let open = |d: &Node| d.el["type"] == "dialog" && self.on(&d.el, "visible") && d.el.get("open").is_some_and(|c| rules::cond(Some(c), &self.state));
         self.keys = nodes.iter().position(open).unwrap_or(0);
+        // keys without a button of that window or dialog (R3.45)
+        let scope = &nodes[self.keys].el;
+        for k in scope["keys"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
+            if self.on(k, "enabled") && pressed(ui.ctx(), &k["key"]) {
+                self.flush(&nodes);
+                self.event(&k["on_key"], &scope["id"], k.get("data").cloned());
+            }
+        }
         // menu, toolbar and status bar stay in place while the content scrolls, as outside `.uk-body` in the web
         for (n, node) in nodes.iter().enumerate() {
             if !self.on(&node.el, "visible") {
@@ -1752,6 +1923,10 @@ fn main() {
         ratios: HashMap::new(),
         images: HashMap::new(),
         keys: 0,
+        pages: HashMap::new(),
+        window: Vec::new(),
+        focused: None,
+        noted: false,
         paged: HashMap::new(),
         focus: None,
         toast: None,
@@ -1778,7 +1953,11 @@ fn main() {
         }
     });
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title(rt.title.clone()).with_inner_size([1100.0, 750.0]).with_app_id("uikit"),
+        viewport: egui::ViewportBuilder::default()
+            .with_title(rt.title.clone())
+            .with_inner_size([1100.0, 750.0])
+            .with_app_id("uikit")
+            .with_visible(rt.nodes[0].el["hidden"] != true), // R3.47: until app.window(visible=True)
         ..Default::default()
     };
     let result = eframe::run_native(
@@ -1819,10 +1998,38 @@ mod tests {
         assert_eq!(key_spec("F1"), Some((false, false, false, Key::F1)));
         assert_eq!(key_spec("Delete"), Some((false, false, false, Key::Delete)));
         assert_eq!(key_spec("Ctrl+Enter"), Some((true, false, false, Key::Enter)));
-        // without a modifier only F1–F12 and Delete; no other keys or modifiers
-        for bad in ["S", "Enter", "F13", "Ctrl+s", "Meta+S", "Ctrl+Space", "Ctrl+", ""] {
+        // R3.45: Escape, arrows and page keys also alone, Tab with Ctrl or Alt
+        assert_eq!(key_spec("Escape"), Some((false, false, false, Key::Escape)));
+        assert_eq!(key_spec("Alt+Shift+ArrowUp"), Some((false, true, true, Key::ArrowUp)));
+        assert_eq!(key_spec("PageDown"), Some((false, false, false, Key::PageDown)));
+        assert_eq!(key_spec("Ctrl+Tab"), Some((true, false, false, Key::Tab)));
+        // letters, digits, Enter and Tab need Ctrl or Alt; no other keys or modifiers
+        for bad in ["S", "Enter", "Shift+S", "Tab", "Shift+Tab", "F13", "Ctrl+s", "Meta+S", "Ctrl+Space", "Up", "Ctrl+", ""] {
             assert_eq!(key_spec(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn navigation_keys_stay_within_the_table() {
+        assert_eq!(next_row(None, 1, 5), Some(0)); // no selection: down is the first row
+        assert_eq!(next_row(None, -1, 5), Some(0));
+        assert_eq!(next_row(Some(1), 1, 5), Some(2));
+        assert_eq!(next_row(Some(1), 8, 5), Some(4)); // page past the end
+        assert_eq!(next_row(Some(3), -8, 5), Some(0));
+        assert_eq!(next_row(None, 1, 0), None);
+    }
+
+    #[test]
+    fn windows_are_kept_on_the_screen() {
+        let (v, p) = (egui::vec2, egui::pos2);
+        let screen = Some(v(1920.0, 1080.0));
+        assert_eq!(keep_on_screen(v(100.0, 200.0), v(400.0, 300.0), screen), p(100.0, 200.0));
+        // the pointer at the lower right corner: the window opens left of and above it
+        assert_eq!(keep_on_screen(v(1900.0, 1000.0), v(400.0, 300.0), screen), p(1520.0, 780.0));
+        assert_eq!(keep_on_screen(v(-50.0, -5.0), v(400.0, 300.0), screen), p(0.0, 0.0));
+        // bigger than the screen: top left; monitor unknown: as asked, but not negative
+        assert_eq!(keep_on_screen(v(10.0, 10.0), v(3000.0, 300.0), screen), p(0.0, 10.0));
+        assert_eq!(keep_on_screen(v(5000.0, -1.0), v(400.0, 300.0), None), p(5000.0, 0.0));
     }
 
     #[test]

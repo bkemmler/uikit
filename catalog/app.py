@@ -16,6 +16,7 @@ import json
 import logging
 import random
 import sys
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -177,6 +178,15 @@ def main():
             rows.append({"nr": nr, "time": (LOG_START + timedelta(seconds=37 * nr)).strftime("%Y-%m-%d %H:%M:%S"),
                          "text": f"log entry {nr}"})
         return LOG_ROWS, rows
+
+    @app.on("key.slot")
+    def key_slot(data):  # Alt+1: window to the mouse, Alt+2: hidden for 2 s; native only, the web just shows the event
+        app.set("status.message", f"key.slot {json.dumps(data)}")
+        if data.get("slot") == 1:
+            app.window(position="pointer", focus=True)
+        else:
+            app.window(visible=False)
+            threading.Timer(2, app.window, kwargs={"visible": True, "focus": True}).start()
 
     @app.on("*")
     def other(name, data):  # selections, tab changes, ...: just show what arrived
