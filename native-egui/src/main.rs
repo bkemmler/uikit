@@ -162,6 +162,38 @@ fn extensions(patterns: &str) -> Vec<String> {
         .collect()
 }
 
+/// A data URL (png or jpeg, base64) -> pixels; anything else None, as image_value() in native/.
+fn decode_image(src: &str) -> Option<egui::ColorImage> {
+    let data = src.strip_prefix("data:image/png;base64,").or_else(|| src.strip_prefix("data:image/jpeg;base64,"))?;
+    let bytes = data_encoding::BASE64.decode(data.trim().as_bytes()).ok()?;
+    let rgba = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    Some(egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
+}
+
+/// An image element's box, the picture's size in it and the part of the picture shown (uv), as
+/// `object-fit` in the web: contain shows all of it centred, cover fills the box and crops.
+fn image_box(natural: egui::Vec2, width: Option<f32>, height: Option<f32>, cover: bool) -> (egui::Vec2, egui::Vec2, egui::Rect) {
+    let full = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    if natural.x <= 0.0 || natural.y <= 0.0 {
+        return (egui::Vec2::ZERO, egui::Vec2::ZERO, full);
+    }
+    // one side given: the other keeps the picture's aspect ratio
+    let frame = match (width, height) {
+        (Some(w), Some(h)) => egui::vec2(w, h),
+        (Some(w), None) => egui::vec2(w, w * natural.y / natural.x),
+        (None, Some(h)) => egui::vec2(h * natural.x / natural.y, h),
+        (None, None) => natural,
+    };
+    let (sx, sy) = (frame.x / natural.x, frame.y / natural.y);
+    if cover {
+        let scale = sx.max(sy);
+        let part = egui::vec2(frame.x / (natural.x * scale), frame.y / (natural.y * scale));
+        (frame, frame, egui::Rect::from_center_size(egui::pos2(0.5, 0.5), part))
+    } else {
+        (frame, natural * sx.min(sy), full)
+    }
+}
+
 /// A table's `context_menu` with its texts and `enabled` worked out: the rows are drawn while the
 /// table holds `self`. Hidden entries are left out, as in the main menu.
 fn context_items(items: &[J], i18n: &J, state: &J) -> Vec<J> {
@@ -366,6 +398,8 @@ struct Rt {
     sizes: HashMap<usize, egui::Vec2>,
     /// Ratio of each split the user dragged, until the next `init` (R3.4).
     ratios: HashMap<usize, f32>,
+    /// Each image element's source and its picture, decoded once per new source (R3.40).
+    images: HashMap<usize, (String, Option<egui::TextureHandle>)>,
     /// Scope whose shortcuts work in this frame: an open dialog, else the window (0) (R3.32).
     keys: usize,
     focus: Option<usize>,
@@ -817,6 +851,7 @@ impl Rt {
                     }
                 }
             }
+            "image" => self.image(ui, n, el),
             _ => {
                 // not drawn yet: a marker, and the children (if any) as usual
                 ui.weak(format!("[{ty}]"));
@@ -1159,6 +1194,31 @@ impl Rt {
                 ui.close();
             }
         }
+    }
+
+    fn image(&mut self, ui: &mut egui::Ui, n: usize, el: &J) {
+        let src = self.txt(&el["src"]);
+        if self.images.get(&n).map_or(true, |(shown, _)| *shown != src) {
+            let picture = decode_image(&src);
+            if picture.is_none() && !src.is_empty() {
+                eprintln!("uikit-native-egui: image ignored: not a png or jpeg data URL");
+            }
+            let texture = picture.map(|p| ui.ctx().load_texture(format!("image{n}"), p, Default::default()));
+            self.images.insert(n, (src, texture));
+        }
+        let alt = self.txt(&el["alt"]);
+        let size = |k: &str| el[k].as_f64().map(|v| v as f32);
+        let (width, height) = (size("width"), size("height"));
+        let Some(texture) = &self.images[&n].1 else {
+            // no picture: the box stays empty, as an <img> without src
+            ui.allocate_exact_size(egui::vec2(width.unwrap_or(0.0), height.unwrap_or(0.0)), egui::Sense::hover());
+            return;
+        };
+        let (frame, picture, uv) = image_box(texture.size_vec2(), width, height, el["fit"] == "cover");
+        let (rect, response) = ui.allocate_exact_size(frame, egui::Sense::hover());
+        egui::Image::new(texture).uv(uv).paint_at(ui, egui::Rect::from_center_size(rect.center(), picture));
+        // shortcut: alt reaches screen readers through accesskit, untested without one
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, &alt));
     }
 
     fn tabs(&mut self, ui: &mut egui::Ui, n: usize, nodes: &[Node]) {
@@ -1624,6 +1684,7 @@ fn main() {
         last_sel: HashMap::new(),
         sizes: HashMap::new(),
         ratios: HashMap::new(),
+        images: HashMap::new(),
         keys: 0,
         paged: HashMap::new(),
         focus: None,
@@ -1696,6 +1757,24 @@ mod tests {
         for bad in ["S", "Enter", "F13", "Ctrl+s", "Meta+S", "Ctrl+Space", "Ctrl+", ""] {
             assert_eq!(key_spec(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn images_only_from_png_or_jpeg_data_urls_and_sized_as_object_fit() {
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+        assert_eq!(decode_image(png).map(|p| p.size), Some([1, 1]));
+        for bad in ["data:image/svg+xml;base64,PHN2Zz4=", "data:image/png;base64,!!", ""] {
+            assert!(decode_image(bad).is_none(), "{bad}");
+        }
+        let v = egui::vec2;
+        let full = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        // 200x100 picture in a 50x50 box: contain shows it 50x25, cover fills and shows the middle half
+        assert_eq!(image_box(v(200.0, 100.0), Some(50.0), Some(50.0), false), (v(50.0, 50.0), v(50.0, 25.0), full));
+        let (_, shown, uv) = image_box(v(200.0, 100.0), Some(50.0), Some(50.0), true);
+        assert_eq!((shown, uv), (v(50.0, 50.0), egui::Rect::from_min_max(egui::pos2(0.25, 0.0), egui::pos2(0.75, 1.0))));
+        // only the width: the height follows the aspect ratio; nothing given: natural size
+        assert_eq!(image_box(v(200.0, 100.0), Some(80.0), None, false).0, v(80.0, 40.0));
+        assert_eq!(image_box(v(24.0, 24.0), None, None, false).0, v(24.0, 24.0));
     }
 
     #[test]

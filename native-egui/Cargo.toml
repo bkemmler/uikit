@@ -18,3 +18,6 @@ regex = "1"
 tungstenite = "0.30"
 # Default features: the XDG desktop portal over D-Bus (zbus, already here through accesskit), no GTK.
 rfd = "0.15"
+# image element: png/jpeg data URLs, as in native/ (both crates are already in the lock file)
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+data-encoding = "2"

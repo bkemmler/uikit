@@ -463,7 +463,7 @@ column, grid, split, toolbar, menu and statusbar (fixed at the top and bottom), 
 default button), select, checkbox and switch (as checkbox), stat, progress, tabs with
 `visible`/`enabled` per tab, dialog (modal; Esc, a click beside it or `✕` close it), table
 (virtual scrolling, row selection, double click, sort by header click, paged loading, column
-`visible`, `align`, `badges`, `context_menu`). Image shows as a grey `[image]` marker.
+`visible`, `align`, `badges`, `context_menu`), image (png/jpeg data URL, `width`, `height`, `fit`).
 
 Limits of the prototype:
 
@@ -479,6 +479,8 @@ Limits of the prototype:
   only.
 - Table `context_menu`: a right click selects the row and opens the menu, as in the web; unlike
   the web, entries with `visible` false are left out, as in the main menu.
+- An image's `alt` goes to screen readers (accesskit), untested; a `src` that is no png/jpeg
+  data URL leaves the box empty and prints a note on stderr.
 - The theme file sets colours, radius, font size and row height; the font itself is the system
   font found at start, not `font.family`.
 
