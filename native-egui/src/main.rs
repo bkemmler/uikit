@@ -42,7 +42,6 @@ const TYPES: &[&str] = &[
     "switch", "button", "stat", "progress", "table", "menu", "toolbar", "dialog", "statusbar", "image",
 ];
 const LIVE: Duration = Duration::from_millis(150);
-const ROW_HEIGHT: f32 = 22.0;
 // Only fonts under free licences that need no notice in the program (R12.2); egui's bundled
 // fonts are switched off in Cargo.toml.
 const SANS: &[&str] = &[
@@ -151,6 +150,47 @@ const DIVIDER: f32 = 6.0;
 /// `length` including the divider), kept within 10 % to 90 % as `--min`/`--max` in the web (R3.4).
 fn drag_ratio(pointer: f32, length: f32) -> f32 {
     ((pointer - DIVIDER / 2.0) / (length - DIVIDER).max(1.0)).clamp(0.1, 0.9)
+}
+
+/// A colour of the theme file (`#rrggbb`); anything else becomes grey, as in the Slint program.
+fn color(v: &J) -> egui::Color32 {
+    v.as_str().and_then(|h| egui::Color32::from_hex(h).ok()).unwrap_or(egui::Color32::GRAY)
+}
+
+/// egui's look for one mode from the theme file, mapped as the web maps it onto its components (R12.6).
+fn visuals(theme: &J, dark: bool) -> egui::Visuals {
+    let c = &theme[if dark { "dark" } else { "light" }];
+    let col = |key: &str| color(&c[key]);
+    let radius = egui::CornerRadius::same(theme["radius"].as_f64().unwrap_or(6.0).clamp(0.0, 255.0) as u8);
+    let (text, border, surface) = (col("text"), col("border"), col("surface"));
+    let mut v = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+    v.panel_fill = col("background");
+    v.window_fill = surface;
+    v.extreme_bg_color = surface; // text fields and tables
+    v.faint_bg_color = col("surface_alt"); // table stripes
+    v.code_bg_color = col("surface_alt");
+    v.window_stroke.color = border;
+    v.window_corner_radius = radius;
+    v.menu_corner_radius = radius;
+    v.weak_text_color = Some(col("text_muted"));
+    v.hyperlink_color = col("primary");
+    v.error_fg_color = col("danger");
+    v.warn_fg_color = col("warning");
+    v.text_cursor.stroke.color = text;
+    v.selection.bg_fill = col("selection");
+    // egui draws a focused field's frame with this stroke; text on a selection gets `on_selection` where drawn
+    v.selection.stroke = egui::Stroke::new(1.0, col("focus"));
+    let w = &mut v.widgets;
+    for state in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+        state.fg_stroke.color = text;
+        state.corner_radius = radius;
+    }
+    w.noninteractive.bg_stroke.color = border; // separators, cards, the split's divider
+    w.inactive.bg_stroke = egui::Stroke::new(1.0, border);
+    w.inactive.bg_fill = surface;
+    w.inactive.weak_bg_fill = surface; // buttons
+    w.hovered.bg_stroke.color = col("focus");
+    v
 }
 
 /// Rows of a paged table: fetched from the application in pages while the user scrolls.
@@ -562,14 +602,22 @@ impl Rt {
                 let t = self.txt(&el["text"]);
                 match el["style"].as_str() {
                     Some("heading") => ui.heading(t),
-                    Some("subheading") => ui.strong(t),
+                    Some("subheading") => ui.label(egui::RichText::new(t).strong().size(self.font_size() * 1.15)),
                     Some("muted") => ui.weak(t),
                     Some("mono") => ui.monospace(t),
                     _ => ui.label(t),
                 };
             }
             "button" => {
-                let mut response = ui.button(self.txt(&el["text"]));
+                let text = self.txt(&el["text"]);
+                // primary and danger are filled, as in the web
+                let button = match el["variant"].as_str() {
+                    Some(v @ ("primary" | "danger")) => {
+                        egui::Button::new(egui::RichText::new(text).color(self.tone(ui, &format!("on_{v}")))).fill(self.tone(ui, v))
+                    }
+                    _ => egui::Button::new(text),
+                };
+                let mut response = ui.add(button);
                 let tip = self.txt(&el["tooltip"]);
                 if !tip.is_empty() {
                     response = response.on_hover_text(tip);
@@ -593,7 +641,8 @@ impl Rt {
                     match value {
                         Some(v) => {
                             // a growing bar takes the width its row gave it, else 8rem as `min-width` in the web
-                            let bar = egui::ProgressBar::new((v / 100.0) as f32).show_percentage();
+                            // filled with `primary`, which visuals() put into hyperlink_color
+                            let bar = egui::ProgressBar::new((v / 100.0) as f32).show_percentage().fill(ui.visuals().hyperlink_color);
                             ui.add(if grow { bar } else { bar.desired_width(128.0) });
                         }
                         // no value: running, end unknown
@@ -685,6 +734,15 @@ impl Rt {
                 _ => 8.0,
             }) as f32,
         }
+    }
+
+    fn font_size(&self) -> f32 {
+        self.theme["font"]["size"].as_f64().unwrap_or(14.0) as f32
+    }
+
+    /// A colour of the theme for the mode the window shows now.
+    fn tone(&self, ui: &egui::Ui, key: &str) -> egui::Color32 {
+        color(&self.theme[if ui.visuals().dark_mode { "dark" } else { "light" }][key])
     }
 
     fn grows(&self, k: usize, nodes: &[Node]) -> bool {
@@ -920,6 +978,7 @@ impl Rt {
         let label = el.get("label").map(|l| self.txt(l));
         let error = self.txt(&el["error"]);
         let mut pick = None;
+        let on_selection = self.tone(ui, "on_selection");
         let response = ui
             .vertical(|ui| {
                 if let Some(label) = label {
@@ -929,7 +988,9 @@ impl Rt {
                     .selected_text(shown)
                     .show_ui(ui, |ui| {
                         for (value, text) in &options {
-                            if ui.selectable_label(rules::same(value, &current), text.clone()).clicked() {
+                            let on = rules::same(value, &current);
+                            let text = egui::RichText::new(text.clone()).color(if on { on_selection } else { ui.visuals().text_color() });
+                            if ui.selectable_label(on, text).clicked() {
                                 pick = Some(value.clone());
                             }
                         }
@@ -985,7 +1046,10 @@ impl Rt {
         ui.horizontal_wrapped(|ui| {
             for (i, &k) in node.kids.iter().enumerate() {
                 if visible[i] {
-                    let title = self.txt(&nodes[k].el["title"]);
+                    let mut title = egui::RichText::new(self.txt(&nodes[k].el["title"]));
+                    if i == shown {
+                        title = title.color(self.tone(ui, "on_selection"));
+                    }
                     let enabled = self.on(&nodes[k].el, "enabled");
                     if ui.add_enabled_ui(enabled, |ui| ui.selectable_label(i == shown, title)).inner.clicked() {
                         pick = Some(i);
@@ -1028,9 +1092,12 @@ impl Rt {
         };
         let dark = ui.visuals().dark_mode;
         let palette = self.theme[if dark { "dark" } else { "light" }].clone();
+        let on_selection = color(&palette["on_selection"]);
+        // row height of the theme file, as `rowHeight` in the web
+        let row_height = self.theme["row_height"].as_f64().unwrap_or(28.0) as f32;
         // 240 px with the header as `.uk-table` in the web; a growing table fills what its row or column gave it
-        let header = ROW_HEIGHT + 4.0;
-        let body = (if self.grows(n, nodes) { ui.available_height() } else { 240.0 } - header).max(ROW_HEIGHT);
+        let header = row_height + 4.0;
+        let body = (if self.grows(n, nodes) { ui.available_height() } else { 240.0 } - header).max(row_height);
         let mut paged = self.paged.get_mut(&n);
         let total = paged.as_ref().map_or(rows.len(), |p| p.total);
         let (mut sort_click, mut select, mut activate) = (None, None, None);
@@ -1051,7 +1118,7 @@ impl Rt {
             builder = builder.scroll_to_row(row, None);
         }
         builder
-            .header(ROW_HEIGHT + 4.0, |mut header| {
+            .header(header, |mut header| {
                 for (c, title) in columns.iter().zip(&titles) {
                     header.col(|ui| {
                         let k = c["key"].as_str().unwrap_or("");
@@ -1071,16 +1138,22 @@ impl Rt {
                 }
             })
             .body(|body| {
-                body.rows(ROW_HEIGHT, total, |mut row| {
+                body.rows(row_height, total, |mut row| {
                     let i = row.index();
                     let data = match paged.as_mut() {
                         Some(p) => p.row(i).cloned(),
                         None => rows.get(i).cloned(),
                     }
                     .unwrap_or(J::Null);
-                    row.set_selected(!selected.is_null() && rules::same(&data[key], &selected));
+                    let chosen = !selected.is_null() && rules::same(&data[key], &selected);
+                    row.set_selected(chosen);
                     for c in &columns {
-                        row.col(|ui| cell(ui, c, &data, &palette));
+                        row.col(|ui| {
+                            if chosen {
+                                ui.visuals_mut().override_text_color = Some(on_selection);
+                            }
+                            cell(ui, c, &data, &palette)
+                        });
                     }
                     let response = row.response();
                     if response.clicked() || response.secondary_clicked() {
@@ -1138,7 +1211,7 @@ fn cell(ui: &mut egui::Ui, column: &J, data: &J, palette: &J) {
         Some(map) => {
             for (text, color) in badges(data.get(key), map) {
                 let name = if color == "neutral" { "border" } else { color.as_str() };
-                let fill = palette[name].as_str().and_then(|h| egui::Color32::from_hex(h).ok()).unwrap_or(egui::Color32::GRAY);
+                let fill = color(&palette[name]);
                 let bright = 299 * fill.r() as u32 + 587 * fill.g() as u32 + 114 * fill.b() as u32 > 150_000;
                 let ink = if bright { egui::Color32::BLACK } else { egui::Color32::WHITE };
                 egui::Frame::new()
@@ -1178,6 +1251,22 @@ impl eframe::App for Rt {
                 "dark" => egui::ThemePreference::Dark,
                 "light" => egui::ThemePreference::Light,
                 _ => egui::ThemePreference::System,
+            });
+            // both palettes at once, so switching the mode or the desktop's setting needs no new message
+            ctx.set_visuals_of(egui::Theme::Light, visuals(&self.theme, false));
+            ctx.set_visuals_of(egui::Theme::Dark, visuals(&self.theme, true));
+            // shortcut: the size comes from the theme, the font stays the system's (fonts()); load `font.family` when the look must match exactly
+            let size = self.font_size();
+            ctx.all_styles_mut(|style| {
+                use egui::{FontId, TextStyle};
+                style.text_styles = [
+                    (TextStyle::Small, FontId::proportional(size * 0.85)),
+                    (TextStyle::Body, FontId::proportional(size)),
+                    (TextStyle::Button, FontId::proportional(size)),
+                    (TextStyle::Heading, FontId::proportional(size * 1.4)),
+                    (TextStyle::Monospace, FontId::monospace(size)),
+                ]
+                .into();
             });
         }
         // live inputs: the typed text is sent 150 ms after the last key
@@ -1497,6 +1586,21 @@ mod tests {
         // too little space: the growing one gets nothing, the others keep their size
         assert_eq!(distribute(50.0, 0.0, &[(60.0, 0.0), (10.0, 2.0)]), [60.0, 0.0]);
         assert!(distribute(100.0, 8.0, &[]).is_empty());
+    }
+
+    #[test]
+    fn theme_colours_reach_egui_and_bad_ones_turn_grey() {
+        assert_eq!(color(&json!("#2563eb")), egui::Color32::from_rgb(0x25, 0x63, 0xeb));
+        assert_eq!(color(&json!("blue")), egui::Color32::GRAY);
+        assert_eq!(color(&json!(null)), egui::Color32::GRAY);
+        let theme = json!({"radius": 6, "light": {"background": "#f4f4f5", "selection": "#2563eb"}, "dark": {"background": "#18181b"}});
+        let light = visuals(&theme, false);
+        assert_eq!(light.panel_fill, egui::Color32::from_rgb(0xf4, 0xf4, 0xf5));
+        assert_eq!(light.selection.bg_fill, egui::Color32::from_rgb(0x25, 0x63, 0xeb));
+        assert_eq!(light.widgets.inactive.corner_radius, egui::CornerRadius::same(6));
+        let dark = visuals(&theme, true);
+        assert!(dark.dark_mode);
+        assert_eq!(dark.panel_fill, egui::Color32::from_rgb(0x18, 0x18, 0x1b));
     }
 
     #[test]

@@ -473,7 +473,9 @@ Limits of the prototype:
 - A split's divider is dragged with the mouse only (no arrow keys); the dragged ratio lasts
   until the application sends a new template.
 - No file dialog (`choose_file` is answered as cancelled), no shortcuts, tooltips on buttons
-  only, no table context menu, no theme colours except light/dark and the badge colours.
+  only, no table context menu.
+- The theme file sets colours, radius, font size and row height; the font itself is the system
+  font found at start, not `font.family`.
 
 ## Self-test
 
