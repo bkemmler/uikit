@@ -74,6 +74,7 @@
             "children": [
               { "type": "text", "text": "@inputs.heading", "style": "heading" },
               { "type": "text", "text": "@inputs.hint", "style": "muted" },
+              { "type": "richtext", "text": "@inputs.markdown" },
               {
                 "type": "grid",
                 "title": "@inputs.card",
@@ -291,7 +292,6 @@
                     "children": [
                       { "type": "chart", "id": "latency", "kind": "line", "data": "{latency}", "x": "hour", "y": [ { "key": "avg", "label": "@chart.avg" }, { "key": "max", "label": "@chart.max" } ] },
                       { "type": "chart", "id": "uptime", "kind": "line", "stepped": true, "data": "{uptime}", "x": "hour", "y": [ { "key": "up", "label": "@chart.state" } ], "y_labels": { "0": "@chart.down", "1": "@chart.up" } },
-                      { "type": "richtext", "text": "@web.markdown" },
                       { "type": "embed", "src": "{embed_url}", "height": 200 }
                     ]
                   }

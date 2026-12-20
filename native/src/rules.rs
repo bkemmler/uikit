@@ -198,30 +198,109 @@ pub fn valid(el: &J, value: &J) -> bool {
 }
 
 /// One entry of a `repeat` (R3.49), as `expand` in web/core.js: `{.x}`, `{!.x}`, `{.}` and a
-/// condition `path` ".x" become absolute (`list.2.x`); every element gets `_index` for its events.
-pub fn expand(node: &J, list: &str, index: usize) -> J {
+/// condition `path` ".x" become absolute (`list.2.x`); every element gets `_index` and
+/// `_indexes` (`outer` plus `index`) for its events. The pattern of an inner repeat stays as it
+/// is and is expanded per inner entry (R3.52).
+pub fn expand(node: &J, list: &str, index: usize, outer: &[J]) -> J {
     let abs = |p: &str| format!("{list}.{index}{}", if p == "." { "" } else { p });
     match node {
         J::String(s) => {
             let re = regex::Regex::new(r"\{(!?)(\.[A-Za-z0-9_.]*)\}").expect("fixed pattern");
             J::String(re.replace_all(s, |c: &regex::Captures| format!("{{{}{}}}", &c[1], abs(&c[2]))).into_owned())
         }
-        J::Array(a) => J::Array(a.iter().map(|v| expand(v, list, index)).collect()),
+        J::Array(a) => J::Array(a.iter().map(|v| expand(v, list, index, outer)).collect()),
         J::Object(o) => {
+            let inner = o.get("type").is_some_and(|t| t == "repeat");
             let mut out: serde_json::Map<String, J> = o
                 .iter()
                 .map(|(k, v)| match v.as_str() {
                     Some(p) if k == "path" && p.starts_with('.') => (k.clone(), J::String(abs(p))),
-                    _ => (k.clone(), expand(v, list, index)),
+                    _ if k == "children" && inner => (k.clone(), v.clone()),
+                    _ => (k.clone(), expand(v, list, index, outer)),
                 })
                 .collect();
             if o.get("type").is_some_and(J::is_string) {
                 out.insert("_index".into(), J::from(index));
+                out.insert("_indexes".into(), J::Array(outer.iter().cloned().chain([J::from(index)]).collect()));
             }
             J::Object(out)
         }
         other => other.clone(),
     }
+}
+
+/// A piece of inline text of `richtext`: bold, italic, code or a link (http/https only).
+#[derive(Debug, PartialEq, Default)]
+pub struct Part {
+    pub t: String,
+    pub b: bool,
+    pub i: bool,
+    pub code: bool,
+    pub href: Option<String>,
+}
+
+/// A block of `richtext`: kind "h1".."h3" or "p" with `parts`, or "ul" with `items`.
+#[derive(Debug, PartialEq)]
+pub struct Block {
+    pub kind: String,
+    pub parts: Vec<Part>,
+    pub items: Vec<Vec<Part>>,
+}
+
+/// The Markdown subset of `markdown` in web/core.js (R3.54), with the same results.
+// shortcut: headings, paragraphs, lists, bold, italic, code, links only, as in the web.
+pub fn markdown(src: &str) -> Vec<Block> {
+    let head = regex::Regex::new(r"^(#{1,3})\s+(.*)$").expect("fixed pattern");
+    let item = regex::Regex::new(r"^\s*[-*]\s+(.*)$").expect("fixed pattern");
+    let mut blocks: Vec<Block> = Vec::new();
+    let mut para: Vec<&str> = Vec::new();
+    fn flush(para: &mut Vec<&str>, blocks: &mut Vec<Block>) {
+        if !para.is_empty() {
+            blocks.push(Block { kind: "p".into(), parts: inline(&para.join(" ")), items: Vec::new() });
+        }
+        para.clear();
+    }
+    for line in src.split('\n') {
+        if let Some(h) = head.captures(line) {
+            flush(&mut para, &mut blocks);
+            blocks.push(Block { kind: format!("h{}", h[1].len()), parts: inline(&h[2]), items: Vec::new() });
+        } else if let Some(li) = item.captures(line) {
+            flush(&mut para, &mut blocks);
+            match blocks.last_mut() {
+                Some(last) if last.kind == "ul" => last.items.push(inline(&li[1])),
+                _ => blocks.push(Block { kind: "ul".into(), parts: Vec::new(), items: vec![inline(&li[1])] }),
+            }
+        } else if line.trim().is_empty() {
+            flush(&mut para, &mut blocks);
+        } else {
+            para.push(line.trim());
+        }
+    }
+    flush(&mut para, &mut blocks);
+    blocks
+}
+
+fn inline(s: &str) -> Vec<Part> {
+    let re = regex::Regex::new(r"\*\*(.+?)\*\*|\*(.+?)\*|`(.+?)`|\[(.+?)\]\((https?://[^\s)]+)\)").expect("fixed pattern");
+    let mut parts = Vec::new();
+    let mut pos = 0;
+    for m in re.captures_iter(s) {
+        let all = m.get(0).expect("whole match");
+        if all.start() > pos {
+            parts.push(Part { t: s[pos..all.start()].into(), ..Default::default() });
+        }
+        parts.push(match (m.get(1), m.get(2), m.get(3)) {
+            (Some(t), _, _) => Part { t: t.as_str().into(), b: true, ..Default::default() },
+            (_, Some(t), _) => Part { t: t.as_str().into(), i: true, ..Default::default() },
+            (_, _, Some(t)) => Part { t: t.as_str().into(), code: true, ..Default::default() },
+            _ => Part { t: m[4].into(), href: Some(m[5].into()), ..Default::default() },
+        });
+        pos = all.end();
+    }
+    if pos < s.len() {
+        parts.push(Part { t: s[pos..].into(), ..Default::default() });
+    }
+    parts
 }
 
 #[cfg(test)]
@@ -308,7 +387,7 @@ mod tests {
         let el = json!({"type": "row", "visible": {"path": ".paid", "eq": true}, "children": [
             {"type": "input", "value": "{.name}", "label": "Name {q}"},
             {"type": "checkbox", "value": "{.}", "enabled": "{!.paid}"}]});
-        let out = expand(&el, "rows", 2);
+        let out = expand(&el, "rows", 2, &[]);
         assert_eq!(out["visible"], json!({"path": "rows.2.paid", "eq": true}));
         assert_eq!(out["children"][0]["value"], "{rows.2.name}");
         assert_eq!(out["children"][0]["label"], "Name {q}");
@@ -316,5 +395,35 @@ mod tests {
         assert_eq!(out["children"][1]["enabled"], "{!rows.2.paid}");
         assert_eq!(out["_index"], 2);
         assert_eq!(out["children"][1]["_index"], 2);
+        assert_eq!(out["_indexes"], json!([2]));
+    }
+
+    #[test]
+    fn markdown_as_in_the_web() {
+        // same input and expectations as the markdown test in tests/test_core.mjs
+        let blocks = markdown("# Title\n\nSome **bold** and *it* and `code`.\nsame paragraph\n\n- one\n- [two](https://example.org)\n");
+        assert_eq!(blocks.iter().map(|b| b.kind.as_str()).collect::<Vec<_>>(), ["h1", "p", "ul"]);
+        let p = |t: &str| Part { t: t.into(), ..Default::default() };
+        assert_eq!(blocks[1].parts, [
+            p("Some "), Part { b: true, ..p("bold") }, p(" and "), Part { i: true, ..p("it") }, p(" and "),
+            Part { code: true, ..p("code") }, p(". same paragraph"),
+        ]);
+        assert_eq!(blocks[2].items, [vec![p("one")], vec![Part { href: Some("https://example.org".into()), ..p("two") }]]);
+        let evil = markdown("[x](javascript:alert(1)) <img src=x onerror=alert(1)>");
+        assert!(evil.iter().all(|b| b.parts.iter().all(|p| p.href.is_none()))); // stays plain text
+        assert_eq!(markdown("ä *ö*")[0].parts[1], Part { i: true, ..p("ö") });
+    }
+
+    #[test]
+    fn expand_leaves_an_inner_repeat_pattern_alone() {
+        let el = json!({"type": "column", "children": [
+            {"type": "repeat", "items": "{.phones}", "children": [{"type": "input", "value": "{.number}"}]}]});
+        let out = expand(&el, "contacts", 1, &[]);
+        let inner = &out["children"][0];
+        assert_eq!(inner["items"], "{contacts.1.phones}");
+        assert_eq!(inner["children"][0]["value"], "{.number}");
+        let entry = expand(&inner["children"][0], "contacts.1.phones", 0, inner["_indexes"].as_array().unwrap());
+        assert_eq!(entry["value"], "{contacts.1.phones.0.number}");
+        assert_eq!(entry["_indexes"], json!([1, 0]));
     }
 }

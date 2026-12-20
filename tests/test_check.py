@@ -38,7 +38,7 @@ class Catalog(unittest.TestCase):
 
     def test_native_lists_exactly_the_web_only_elements(self):
         errs = check(DOC, target="native")
-        self.assertEqual(sorted(e.split(": ")[1].split()[0] for e in errs), ["chart", "chart", "embed", "richtext", "tree"])
+        self.assertEqual(sorted(e.split(": ")[1].split()[0] for e in errs), ["chart", "chart", "embed", "tree"])
 
     def test_shows_every_element(self):
         used = {el["type"] for el, _, _ in uc.elements(DOC["root"])}

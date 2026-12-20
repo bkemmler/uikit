@@ -39,7 +39,7 @@ const FATAL: &[&str] = &["protocol_mismatch", "bad_token", "template_invalid", "
 const TYPES: &[&str] = &[
     "window", "row", "column", "grid", "tabs", "tab", "split", "text", "input", "select", "checkbox",
     "switch", "button", "stat", "progress", "table", "menu", "toolbar", "dialog", "statusbar", "image",
-    "tray", "repeat",
+    "tray", "repeat", "richtext",
 ];
 const LIVE: Duration = Duration::from_millis(150);
 // Only fonts under free licences that need no notice in the program (R12.2); egui's bundled
@@ -111,24 +111,27 @@ fn flatten(el: &J, scope: usize, out: &mut Vec<Node>) -> usize {
 
 /// The nodes up to `base` (the template without entries) plus one entry per list item of each
 /// `repeat`, numbered after them, so the numbers of all other elements stay the same (R3.49).
+/// A repeat inside an entry is reached later in the same loop and gets its own entries (R3.52).
 fn entries(nodes: &[Node], base: usize, state: &J) -> Vec<Node> {
     let mut out = nodes[..base].to_vec();
-    for r in 0..base {
+    let mut r = 0;
+    while r < out.len() {
         let el = &out[r].el;
-        if el["type"] != "repeat" {
-            continue;
+        if el["type"] == "repeat" {
+            let (list, child, scope) = (rules::binding(el, "items").unwrap_or_default(), el["children"][0].clone(), out[r].scope);
+            let outer: Vec<J> = el["_indexes"].as_array().cloned().unwrap_or_default();
+            let len = rules::get(state, &list).and_then(J::as_array).map_or(0, Vec::len);
+            let kids = (0..len).map(|i| flatten(&rules::expand(&child, &list, i, &outer), scope, &mut out)).collect();
+            out[r].kids = kids;
         }
-        let (list, child, scope) = (rules::binding(el, "items").unwrap_or_default(), el["children"][0].clone(), out[r].scope);
-        let len = rules::get(state, &list).and_then(J::as_array).map_or(0, Vec::len);
-        let kids = (0..len).map(|i| flatten(&rules::expand(&child, &list, i), scope, &mut out)).collect();
-        out[r].kids = kids;
+        r += 1;
     }
     out
 }
 
-/// Length of each repeat's list; a change rebuilds the entries.
-fn lengths(nodes: &[Node], base: usize, state: &J) -> Vec<usize> {
-    nodes[..base]
+/// Length of each repeat's list, entries' inner repeats included; a change rebuilds the entries.
+fn lengths(nodes: &[Node], state: &J) -> Vec<usize> {
+    nodes
         .iter()
         .filter(|n| n.el["type"] == "repeat")
         .map(|n| rules::binding(&n.el, "items").and_then(|p| rules::get(state, &p).and_then(J::as_array).map(Vec::len)).unwrap_or(0))
@@ -151,6 +154,33 @@ fn dialog_width(el: &J, room: f32) -> Option<f32> {
 
 fn row_key(el: &J) -> &str {
     el["row_key"].as_str().unwrap_or("id")
+}
+
+/// The rows as shown: each level sorted, open rows followed by their `children` (R3.53). Every
+/// row gets `_depth` and `_kids` (has children) for the first column; without a tree all are 0/false.
+fn tree_rows(mut rows: Vec<J>, sort: Option<&(String, bool)>, open: &HashSet<String>, key: &str, depth: usize, out: &mut Vec<J>) {
+    if let Some((by, descending)) = sort {
+        rows.sort_by(|a, b| {
+            let order = match (a[by].as_f64(), b[by].as_f64()) {
+                (Some(x), Some(y)) => x.total_cmp(&y),
+                _ => rules::show(a.get(by)).cmp(&rules::show(b.get(by))),
+            };
+            if *descending { order.reverse() } else { order }
+        });
+    }
+    for mut row in rows {
+        let mut kids = Vec::new();
+        if let Some(o) = row.as_object_mut() {
+            kids = o.remove("children").and_then(|c| c.as_array().cloned()).unwrap_or_default();
+            o.insert("_depth".into(), J::from(depth));
+            o.insert("_kids".into(), J::Bool(!kids.is_empty()));
+        }
+        let expand = !kids.is_empty() && open.contains(&row[key].to_string());
+        out.push(row);
+        if expand {
+            tree_rows(kids, sort, open, key, depth + 1, out);
+        }
+    }
 }
 
 /// The tab to show: the active one if it is visible, else the first visible one (R3.27).
@@ -624,6 +654,8 @@ struct Rt {
     sel: HashMap<usize, J>,
     /// Local sort order of tables that are not paged: column key, descending.
     sort: HashMap<usize, (String, bool)>,
+    /// Open rows of each tree table, by row_key as JSON text (R3.53).
+    open: HashMap<usize, HashSet<String>>,
     /// Selection of each table in the last frame, to scroll to a new one (R3.34).
     last_sel: HashMap<usize, J>,
     paged: HashMap<usize, Paged>,
@@ -689,15 +721,17 @@ impl Rt {
         }
     }
 
-    /// Event `key` of an element; inside a repeat entry with `data.index` (R3.49).
+    /// Event `key` of an element; inside a repeat entry with `data.index` (R3.49) and
+    /// `data.indexes`, all levels outer first (R3.52).
     fn fire(&self, el: &J, key: &str, data: Option<J>) {
-        let data = match (el.get("_index"), data) {
-            (Some(i), Some(mut d)) => {
+        let data = match el.get("_index") {
+            Some(i) => {
+                let mut d = data.unwrap_or_else(|| json!({}));
                 d["index"] = i.clone();
+                d["indexes"] = el["_indexes"].clone();
                 Some(d)
             }
-            (Some(i), None) => Some(json!({"index": i})),
-            (None, d) => d,
+            None => data,
         };
         self.event(&el[key], &el["id"], data);
     }
@@ -713,19 +747,14 @@ impl Rt {
     /// The rows of a table that is not paged, in the order they are shown.
     // shortcut: rows are cloned and sorted every frame; use a paged table from a few thousand rows on.
     fn rows(&self, n: usize, el: &J) -> Vec<J> {
-        let mut rows = rules::binding(el, "rows")
+        let rows = rules::binding(el, "rows")
             .and_then(|p| rules::get(&self.state, &p).and_then(J::as_array).cloned())
             .unwrap_or_default();
-        if let Some((key, descending)) = self.sort.get(&n) {
-            rows.sort_by(|a, b| {
-                let order = match (a[key].as_f64(), b[key].as_f64()) {
-                    (Some(x), Some(y)) => x.total_cmp(&y),
-                    _ => rules::show(a.get(key)).cmp(&rules::show(b.get(key))),
-                };
-                if *descending { order.reverse() } else { order }
-            });
-        }
-        rows
+        let mut out = Vec::new();
+        let none = HashSet::new();
+        let open = if el["tree"] == true { self.open.get(&n).unwrap_or(&none) } else { &none };
+        tree_rows(rows, self.sort.get(&n), open, row_key(el), 0, &mut out);
+        out
     }
 
     fn key_at(&self, n: usize, el: &J, row: usize) -> Option<J> {
@@ -1007,6 +1036,7 @@ impl Rt {
         self.flags.clear();
         self.sel.clear();
         self.sort.clear();
+        self.open.clear();
         self.last_sel.clear();
         self.base = self.nodes.len();
         self.lens = Vec::new();
@@ -1018,12 +1048,11 @@ impl Rt {
     /// locally (typed text, sizes, pictures) is dropped (R3.49).
     // shortcut: entries are matched by position and a field in them loses the focus; key them when a list gets reordered while typing
     fn regrow(&mut self) {
-        let lens = lengths(&self.nodes, self.base, &self.state);
-        if lens == self.lens {
+        if lengths(&self.nodes, &self.state) == self.lens {
             return;
         }
         self.nodes = Rc::new(entries(&self.nodes, self.base, &self.state));
-        self.lens = lens;
+        self.lens = lengths(&self.nodes, &self.state);
         let base = self.base;
         let keep = |k: &usize| *k < base;
         self.text.retain(|k, _| keep(k));
@@ -1299,6 +1328,29 @@ impl Rt {
                 }
             }
             "image" => self.image(ui, n, el),
+            "richtext" => {
+                let size = self.font_size();
+                ui.vertical(|ui| {
+                    for block in rules::markdown(&self.txt(&el["text"])) {
+                        match block.kind.as_str() {
+                            "ul" => {
+                                for item in &block.items {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label("•  ");
+                                        inline(ui, item, None);
+                                    });
+                                }
+                            }
+                            kind => {
+                                // h1..h3 larger and bold, as the web's headings
+                                let scale = match kind { "h1" => Some(1.6), "h2" => Some(1.35), "h3" => Some(1.15), _ => None };
+                                ui.horizontal_wrapped(|ui| inline(ui, &block.parts, scale.map(|s| size * s)));
+                            }
+                        }
+                        ui.add_space(4.0);
+                    }
+                });
+            }
             _ => {
                 // not drawn yet: a marker, and the children (if any) as usual
                 ui.weak(format!("[{ty}]"));
@@ -1507,8 +1559,8 @@ impl Rt {
         let multiline = el["kind"] == "multiline";
         let label = el.get("label").map(|l| self.txt(l));
         let mut hint = self.txt(&el["placeholder"]);
-        // shortcut: date and time are typed as text in the format the web renderer stores; add a
-        // picker if typing them gets in the way
+        // shortcut: time and datetime are typed as text in the format the web renderer stores; add a
+        // picker if typing them gets in the way (date has one, R3.55)
         if hint.is_empty() {
             let format = match el["kind"].as_str() {
                 Some("date") => "YYYY-MM-DD",
@@ -1528,6 +1580,8 @@ impl Rt {
             })
             .flatten();
         let mut text = self.text.remove(&n).unwrap_or_default();
+        let mut date = (el["kind"] == "date").then(|| picker_date(&text));
+        let mut picked = false;
         let response = ui
             .vertical(|ui| {
                 if let Some(label) = label {
@@ -1537,7 +1591,18 @@ impl Rt {
                 let edit = if multiline { egui::TextEdit::multiline(&mut text).desired_rows(rows) } else { egui::TextEdit::singleline(&mut text) };
                 let edit = edit.id(id).password(el["kind"] == "password" || el["secret"] == true).hint_text(hint);
                 let edit = edit.align(egui::Align2([align(el).unwrap_or(egui::Align::Min), egui::Align::Min]));
-                let response = ui.add(edit);
+                let response = match date.as_mut() {
+                    Some(date) => ui
+                        .horizontal(|ui| {
+                            let response = ui.add(edit);
+                            let salt = format!("date{n}");
+                            let button = egui_extras::DatePickerButton::new(date).id_salt(&salt).calendar_week(false);
+                            picked = ui.add(button).changed();
+                            response
+                        })
+                        .inner,
+                    None => ui.add(edit),
+                };
                 let own = self.errors.get(&n).filter(|m| !m.is_empty()).cloned();
                 if let Some(message) = own.or((!app_error.is_empty()).then_some(app_error)) {
                     ui.colored_label(ui.visuals().error_fg_color, message);
@@ -1545,7 +1610,13 @@ impl Rt {
                 response
             })
             .inner;
+        if let (true, Some(date)) = (picked, date) {
+            text = date.to_string(); // ISO, as the web date field stores it
+        }
         self.text.insert(n, text);
+        if picked {
+            self.commit(n, el); // the same path as a typed date
+        }
         if let Some(key) = nav {
             self.navigate(&el["navigates"], key, nodes);
         }
@@ -1767,6 +1838,7 @@ impl Rt {
         let mut paged = self.paged.get_mut(&n);
         let total = paged.as_ref().map_or(rows.len(), |p| p.total);
         let (mut sort_click, mut select, mut activate, mut picked) = (None, None, None, None);
+        let (tree, mut toggle) = (el["tree"] == true, None::<String>);
         let mut builder = TableBuilder::new(ui)
             .id_salt(("table", n))
             .striped(true)
@@ -1813,10 +1885,22 @@ impl Rt {
                     .unwrap_or(J::Null);
                     let chosen = !selected.is_null() && rules::same(&data[key], &selected);
                     row.set_selected(chosen);
-                    for c in &columns {
+                    for (ci, c) in columns.iter().enumerate() {
                         row.col(|ui| {
                             if chosen {
                                 ui.visuals_mut().override_text_color = Some(on_selection);
+                            }
+                            if tree && ci == 0 {
+                                // R3.53: indent by depth, a toggle on rows with children
+                                ui.add_space(16.0 * data["_depth"].as_f64().unwrap_or(0.0) as f32);
+                                if data["_kids"] == true {
+                                    let open = self.open.get(&n).is_some_and(|o| o.contains(&data[key].to_string()));
+                                    if ui.add(egui::Button::new(if open { "▾" } else { "▸" }).frame(false).min_size(egui::vec2(16.0, 0.0))).clicked() {
+                                        toggle = Some(data[key].to_string());
+                                    }
+                                } else {
+                                    ui.add_space(16.0);
+                                }
                             }
                             cell(ui, c, &data, &palette)
                         });
@@ -1839,6 +1923,12 @@ impl Rt {
                 });
             });
 
+        if let Some(k) = toggle {
+            let open = self.open.entry(n).or_default();
+            if !open.remove(&k) {
+                open.insert(k);
+            }
+        }
         if let Some(k) = sort_click {
             self.flush(nodes);
             let dir = match &sort {
@@ -1868,6 +1958,52 @@ impl Rt {
                 self.event(&on_click, &el["id"], Some(json!({"row_key": k})));
             }
         }
+    }
+}
+
+/// Inline parts of a richtext block (R3.54); `heading`: font size of a bold heading line.
+fn inline(ui: &mut egui::Ui, parts: &[rules::Part], heading: Option<f32>) {
+    ui.spacing_mut().item_spacing.x = 0.0;
+    for p in parts {
+        let mut t = egui::RichText::new(&p.t);
+        if let Some(size) = heading {
+            t = t.size(size).strong();
+        }
+        if p.b {
+            t = t.strong();
+        }
+        if p.i {
+            t = t.italics();
+        }
+        if p.code {
+            t = t.code();
+        }
+        match &p.href {
+            Some(url) => {
+                if ui.link(t).on_hover_text(url).clicked() {
+                    open_url(url);
+                }
+            }
+            None => {
+                ui.label(t);
+            }
+        }
+    }
+}
+
+/// The day the date picker opens on: the field's ISO date, or today if it is empty or invalid (R3.55).
+fn picker_date(text: &str) -> jiff::civil::Date {
+    text.trim().parse().unwrap_or_else(|_| jiff::ZonedDateTime::now().date())
+}
+
+/// Opens an http(s) link from richtext in the system's default browser; no shell, the URL is
+/// one argument (the parser lets only http:// and https:// through).
+fn open_url(url: &str) {
+    let opener = if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" };
+    match std::process::Command::new(opener).arg(url).spawn() {
+        // waited for elsewhere, so no zombie process stays behind
+        Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
+        Err(e) => eprintln!("uikit-native:cannot open {url} with {opener}: {e}"),
     }
 }
 
@@ -2179,6 +2315,7 @@ fn main() {
         flags: HashMap::new(),
         sel: HashMap::new(),
         sort: HashMap::new(),
+        open: HashMap::new(),
         last_sel: HashMap::new(),
         sizes: HashMap::new(),
         ratios: HashMap::new(),
@@ -2460,7 +2597,7 @@ mod tests {
         flatten(&root, 0, &mut nodes);
         assert_eq!(nodes.len(), 4); // window, dialog, repeat, text: the pattern is no node
         let state = json!({"rows": [{"name": "a"}, {"name": "b"}]});
-        assert_eq!(lengths(&nodes, 4, &state), [2]);
+        assert_eq!(lengths(&nodes, &state), [2]);
         let grown = entries(&nodes, 4, &state);
         assert_eq!(grown[3].el["text"], "after");
         assert_eq!(grown[2].kids, [4, 6]);
@@ -2470,7 +2607,54 @@ mod tests {
         assert_eq!(grown[7].scope, 1); // validated with the dialog
         let shrunk = entries(&grown, 4, &json!({"rows": []}));
         assert_eq!((shrunk.len(), shrunk[2].kids.len()), (4, 0));
-        assert_eq!(lengths(&nodes, 4, &json!({"rows": 5})), [0]);
+        assert_eq!(lengths(&nodes, &json!({"rows": 5})), [0]);
+    }
+
+    #[test]
+    fn nested_repeat_gets_entries_per_outer_entry() {
+        let root = json!({"type": "window", "children": [
+            {"type": "repeat", "items": "{c}", "children": [{"type": "column", "children": [
+                {"type": "repeat", "items": "{.p}", "children": [{"type": "button", "text": "{.n}"}]}]}]}
+        ]});
+        let mut nodes = Vec::new();
+        flatten(&root, 0, &mut nodes);
+        let state = json!({"c": [{"p": [{"n": "a"}, {"n": "b"}]}, {"p": []}]});
+        let grown = entries(&nodes, 2, &state);
+        assert_eq!(lengths(&grown, &state), [2, 2, 0]); // outer, then each entry's inner repeat
+        let buttons: Vec<&J> = grown.iter().filter(|n| n.el["type"] == "button").map(|n| &n.el).collect();
+        assert_eq!(buttons.len(), 2);
+        assert_eq!(buttons[1]["text"], "{c.0.p.1.n}");
+        assert_eq!(buttons[1]["_indexes"], json!([0, 1]));
+        let more = json!({"c": [{"p": [{"n": "a"}, {"n": "b"}]}, {"p": [{"n": "x"}]}]});
+        assert_ne!(lengths(&grown, &more), lengths(&grown, &state)); // an inner list grew: rebuild
+    }
+
+    #[test]
+    fn date_picker_opens_on_the_field_date_or_today() {
+        assert_eq!(picker_date(" 2024-02-29 ").to_string(), "2024-02-29");
+        let today = jiff::ZonedDateTime::now().date();
+        assert_eq!(picker_date(""), today);
+        assert_eq!(picker_date("2024-02-30"), today);
+        assert_eq!(picker_date("morgen"), today);
+    }
+
+    #[test]
+    fn tree_rows_show_open_children_sorted_per_level() {
+        let rows = vec![
+            json!({"id": "b", "n": 2, "children": [{"id": "b2", "n": 9}, {"id": "b1", "n": 1}]}),
+            json!({"id": "a", "n": 1, "children": [{"id": "a1", "n": 5}]}),
+        ];
+        let ids = |open: &[&str]| {
+            let mut out = Vec::new();
+            let open = open.iter().map(|k| J::from(*k).to_string()).collect();
+            tree_rows(rows.clone(), Some(&("n".to_string(), false)), &open, "id", 0, &mut out);
+            out.iter().map(|r| (r["id"].as_str().unwrap().to_string(), r["_depth"].as_u64().unwrap())).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&[]), [("a".into(), 0), ("b".into(), 0)]);
+        assert_eq!(ids(&["b"]), [("a".into(), 0), ("b".into(), 0), ("b1".into(), 1), ("b2".into(), 1)]);
+        let mut out = Vec::new();
+        tree_rows(rows.clone(), None, &HashSet::new(), "id", 0, &mut out);
+        assert!(out[0].get("children").is_none() && out[0]["_kids"] == true);
     }
 
     #[test]

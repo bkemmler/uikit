@@ -65,7 +65,7 @@
   "col.time": "Time",
   "col.text": "Message",
   "web.hint": "These elements exist in the web renderer only.",
-  "web.markdown": "**Formatted text** written as *Markdown*.\n\n- first item\n- second item",
+  "inputs.markdown": "**Formatted text** (`richtext`) written as *Markdown*:\n\n- first item\n- second item with a [link](https://example.org)",
   "chart.avg": "Average",
   "chart.max": "Maximum",
   "chart.state": "State",

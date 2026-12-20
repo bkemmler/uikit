@@ -70,7 +70,7 @@ turns on debug logging.
 - Messages (toasts) are not template elements; the application sends `notify` (see protocol).
 
 Elements: run `python3 tools/uikit_check.py --list-elements`. Elements listed as `web only`
-(tree, chart, richtext, embed) are refused by the native renderer.
+(tree, chart, embed) are refused by the native renderer.
 
 Additions from project gap files (NetWatcher, 2026-12-19):
 
@@ -151,8 +151,10 @@ Additions of package E4 (2026-12-20):
 
 | Property | Where | Meaning | Native |
 |---|---|---|---|
-| nested `repeat` | inside a `repeat` entry | A `repeat` may hold another `repeat`, e.g. `"items": "{.phones}"`. Inside the inner one, `{.x}` refers to the innermost entry. Events carry `data.index` (innermost) and `data.indexes` (all levels, outer first, e.g. `[contact, phone]`). `table`, `tabs` and `dialog` stay refused inside an entry. | not yet (step 2) |
-| `tree` | table | `true`: rows may have `children` (a list of rows, any depth); the first column is indented and gets an open/close toggle. Rows start closed; the renderer remembers which are open across new rows as long as their `row_key` stays. `row_key` must be unique over all levels. `selected`, `on_select`, `on_activate`, `context_menu` work as before; sorting stays with the application (`on_sort`, sort the children too). Not with `paged` (the check refuses it). | not yet (step 2) |
+| nested `repeat` | inside a `repeat` entry | A `repeat` may hold another `repeat`, e.g. `"items": "{.phones}"`. Inside the inner one, `{.x}` refers to the innermost entry. Events carry `data.index` (innermost) and `data.indexes` (all levels, outer first, e.g. `[contact, phone]`). `table`, `tabs` and `dialog` stay refused inside an entry. | yes |
+| `tree` | table | `true`: rows may have `children` (a list of rows, any depth); the first column is indented and gets an open/close toggle. Rows start closed; the renderer remembers which are open across new rows as long as their `row_key` stays. `row_key` must be unique over all levels. `selected`, `on_select`, `on_activate`, `context_menu` work as before; sorting stays with the application (`on_sort`, sort the children too). Not with `paged` (the check refuses it). | yes; the toggle is a small button (▸/▾) before the first cell |
+| `richtext` | element | Native too since E4, the same markdown subset as in the web (`#`–`###`, paragraphs, `-` lists, bold, italic, code, http(s) links open in the default browser). | yes |
+| date picker | input `kind: "date"` | Native only (the web has the browser's own): a calendar button beside the text field; typing still works. It opens on the field's date, or today if the field is empty or invalid; pick a day, then **Save** (egui's picker, English labels, week starts Monday). The field gets the ISO date and sends the same `change` as typing. `time` and `datetime` have no picker. | yes |
 
 Not planned for now: several windows, tray messages, tray on macOS/Windows, mouse position
 outside X11 (rest of package D); deep links, bulk edit, row groups (rest of package E).
@@ -566,7 +568,7 @@ default button), select, checkbox, switch, stat, progress, tabs with
 Package D (accepted on Linux/X11 2026-12-20): `keys`, `navigates`, `on_blur`, `on_close`,
 `hidden`, `app.window`, tray with `checked` entries, `checked` in the main menu.
 Package E2: `repeat`, `align` on input and text. Package E3: `width` on dialog, `rows` on
-multiline input.
+multiline input. Package E4: nested `repeat`, `tree` table, `richtext`, date picker.
 
 Known limits:
 
@@ -596,6 +598,8 @@ Known limits:
 - Tray: Linux only; `on_close` and the native `geometry` on connect are not tried in the catalog.
 - `repeat`: as in the web, entries are rebuilt when the list's length changes; text typed in an
   entry and not yet taken over is lost then.
+- Date picker: labels (Save, Cancel, month names) are English, from egui_extras; a day click
+  alone does not set the date, Save does.
 
 ## Self-test
 

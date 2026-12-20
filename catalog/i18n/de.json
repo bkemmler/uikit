@@ -65,7 +65,7 @@
   "col.time": "Zeit",
   "col.text": "Meldung",
   "web.hint": "Diese Elemente gibt es nur im Web-Renderer.",
-  "web.markdown": "**Formatierter Text**, geschrieben als *Markdown*.\n\n- erster Punkt\n- zweiter Punkt",
+  "inputs.markdown": "**Formatierter Text** (`richtext`), geschrieben als *Markdown*:\n\n- erster Punkt\n- zweiter Punkt mit [Link](https://example.org)",
   "chart.avg": "Mittel",
   "chart.max": "Maximum",
   "chart.state": "Zustand",

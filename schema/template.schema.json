@@ -583,8 +583,7 @@
     },
     "el_richtext": {
       "type": "object",
-      "x-target": "web",
-      "description": "Formatted text, written as Markdown.",
+      "description": "Formatted text, written as Markdown: # to ### headings, paragraphs, - lists, **bold**, *italic*, `code`, [links](https://…) (http/https only).",
       "required": ["type", "text"],
       "additionalProperties": false,
       "properties": {

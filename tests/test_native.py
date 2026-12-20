@@ -58,8 +58,8 @@ class NativeTest(unittest.TestCase):
         full = json.loads((CATALOG / "catalog.ui.json").read_text(encoding="utf-8"))
         count = lambda doc: sum(1 for _ in designer_app.check.elements(doc["root"]))  # noqa: E731
         types = {el["type"] for el, _p, _q in designer_app.check.elements(self.doc["root"])}
-        self.assertFalse(types & {"tree", "chart", "richtext", "embed"})
-        self.assertTrue({"table", "split", "tabs", "input", "select", "dialog", "menu"} <= types)
+        self.assertFalse(types & {"tree", "chart", "embed"})
+        self.assertTrue({"table", "split", "tabs", "input", "select", "dialog", "menu", "richtext"} <= types)
         self.assertLess(count(self.doc), count(full))
 
     def test_program_is_found_by_environment_first(self):
