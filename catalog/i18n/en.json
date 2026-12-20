@@ -6,6 +6,7 @@
   "menu.view": "View",
   "menu.dark": "Light / dark",
   "menu.lang": "Language",
+  "tray.show": "Show window",
   "btn.reload": "Reload",
   "btn.notify": "Show message",
   "btn.save": "Save",

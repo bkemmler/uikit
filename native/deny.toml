@@ -18,6 +18,8 @@ allow = [
     "BSL-1.0",
     "CC0-1.0",
     "0BSD",
+    # ksni (tray, R3.48): public-domain dedication, as permissive as CC0
+    "Unlicense",
 ]
 confidence-threshold = 0.93
 unused-allowed-license = "allow"

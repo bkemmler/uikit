@@ -14,6 +14,19 @@
     "on_blur": "window.blur",
     "children": [
       {
+        "type": "tray",
+        "id": "tray",
+        "icon": "{logo}",
+        "tooltip": "@app.title",
+        "on_click": "tray.show",
+        "items": [
+          { "text": "@tray.show", "on_click": "tray.show" },
+          { "text": "@menu.dark", "on_click": "view.toggle_dark", "checked": "{ui.dark}" },
+          { "separator": true },
+          { "text": "@menu.quit", "on_click": "app.quit" }
+        ]
+      },
+      {
         "type": "menu",
         "items": [
           {

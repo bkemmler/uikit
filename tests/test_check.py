@@ -43,7 +43,7 @@ class Catalog(unittest.TestCase):
     def test_shows_every_element(self):
         used = {el["type"] for el, _, _ in uc.elements(DOC["root"])}
         known = {d["properties"]["type"]["const"] for n, d in SCHEMA["$defs"].items() if n.startswith("el_")}
-        self.assertEqual(known - used, {"tray"})  # the catalog gets its tray in Paket D step 4 (native)
+        self.assertEqual(known - used, set())
 
     def test_languages_have_the_same_keys(self):
         de, en = (json.loads((CATALOG / "i18n" / f).read_text(encoding="utf-8")) for f in ("de.json", "en.json"))

@@ -90,6 +90,11 @@ def main():
     def quit_(data):
         app.close()
 
+    @app.on("tray.show")
+    def tray_show(data):  # native on Linux only: the web has no tray
+        app.set("status.message", f"tray.show {json.dumps(data)}")
+        app.window(visible=True, focus=True)
+
     @app.on("view.toggle_dark")
     def toggle_dark(data):
         app.set_mode("light" if app.mode == "dark" else "dark")

@@ -39,6 +39,7 @@ const FATAL: &[&str] = &["protocol_mismatch", "bad_token", "template_invalid", "
 const TYPES: &[&str] = &[
     "window", "row", "column", "grid", "tabs", "tab", "split", "text", "input", "select", "checkbox",
     "switch", "button", "stat", "progress", "table", "menu", "toolbar", "dialog", "statusbar", "image",
+    "tray",
 ];
 const LIVE: Duration = Duration::from_millis(150);
 // Only fonts under free licences that need no notice in the program (R12.2); egui's bundled
@@ -221,8 +222,9 @@ fn image_box(natural: egui::Vec2, width: Option<f32>, height: Option<f32>, cover
     }
 }
 
-/// A table's `context_menu` with its texts and `enabled` worked out: the rows are drawn while the
-/// table holds `self`. Hidden entries are left out, as in the main menu.
+/// Menu entries with their texts, `enabled` and `checked` worked out, for a table's `context_menu`
+/// (the rows are drawn while the table holds `self`) and the tray. Hidden entries are left out, as
+/// in the main menu.
 fn context_items(items: &[J], i18n: &J, state: &J) -> Vec<J> {
     items
         .iter()
@@ -230,11 +232,17 @@ fn context_items(items: &[J], i18n: &J, state: &J) -> Vec<J> {
         .map(|it| match it["items"].as_array() {
             _ if it["separator"] == true => json!({"separator": true}),
             Some(sub) => json!({"text": rules::text(it["text"].as_str().unwrap_or(""), i18n, state), "items": context_items(sub, i18n, state)}),
-            None => json!({
-                "text": rules::text(it["text"].as_str().unwrap_or(""), i18n, state),
-                "enabled": rules::cond(it.get("enabled"), state),
-                "on_click": it["on_click"],
-            }),
+            None => {
+                let mut entry = json!({
+                    "text": rules::text(it["text"].as_str().unwrap_or(""), i18n, state),
+                    "enabled": rules::cond(it.get("enabled"), state),
+                    "on_click": it["on_click"],
+                });
+                if let Some(c) = it.get("checked") {
+                    entry["checked"] = json!(rules::cond(Some(c), state));
+                }
+                entry
+            }
         })
         .collect()
 }
@@ -254,6 +262,94 @@ fn context_menu(ui: &mut egui::Ui, items: &[J]) -> Option<J> {
         }
     }
     pick
+}
+
+/// Pixels as the tray wants them: ARGB32, network byte order (StatusNotifierItem).
+fn argb(picture: &egui::ColorImage) -> Vec<u8> {
+    picture.pixels().iter().flat_map(|c| {
+        let [r, g, b, a] = c.to_srgba_unmultiplied();
+        [a, r, g, b]
+    }).collect()
+}
+
+/// The tray icon (R3.48). ksni runs it on its own thread; a click goes back to the window as
+/// (on_click, source) and wakes it, so the window takes over typed text first, as for every event.
+#[cfg(target_os = "linux")]
+struct Tray {
+    /// What `Rt::sync_tray` worked out: id, on_click, tooltip, items as `context_items`.
+    model: J,
+    icon: Vec<ksni::Icon>,
+    clicks: Sender<(J, J)>,
+    ctx: egui::Context,
+}
+
+#[cfg(target_os = "linux")]
+type TrayHandle = ksni::blocking::Handle<Tray>;
+#[cfg(not(target_os = "linux"))]
+type TrayHandle = ();
+
+#[cfg(target_os = "linux")]
+impl Tray {
+    fn click(&self, name: &J, source: &J) {
+        if name.is_string() {
+            let _ = self.clicks.send((name.clone(), source.clone()));
+            self.ctx.request_repaint();
+        }
+    }
+
+    fn icon(src: &J) -> Vec<ksni::Icon> {
+        let Some(picture) = decode_image(src.as_str().unwrap_or("")) else {
+            eprintln!("uikit-native:tray icon ignored: not a png data URL");
+            return Vec::new();
+        };
+        vec![ksni::Icon { width: picture.resolution()[0] as i32, height: picture.resolution()[1] as i32, data: argb(&picture) }]
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn tray_menu(items: &[J]) -> Vec<ksni::MenuItem<Tray>> {
+    use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
+    items
+        .iter()
+        .map(|it| {
+            if it["separator"] == true {
+                return ksni::MenuItem::Separator;
+            }
+            // a single underscore marks the access key in the tray menu
+            let label = it["text"].as_str().unwrap_or("").replace('_', "__");
+            if let Some(sub) = it["items"].as_array() {
+                return SubMenu { label, submenu: tray_menu(sub), ..Default::default() }.into();
+            }
+            let (enabled, on_click) = (it["enabled"] == true, it["on_click"].clone());
+            let activate: Box<dyn Fn(&mut Tray) + Send> = Box::new(move |t: &mut Tray| t.click(&on_click, &J::Null));
+            match it["checked"].as_bool() {
+                Some(checked) => CheckmarkItem { label, enabled, checked, activate, ..Default::default() }.into(),
+                None => StandardItem { label, enabled, activate, ..Default::default() }.into(),
+            }
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+impl ksni::Tray for Tray {
+    fn id(&self) -> String {
+        "uikit".into()
+    }
+    fn title(&self) -> String {
+        rules::show(self.model.get("tooltip"))
+    }
+    fn tool_tip(&self) -> ksni::ToolTip {
+        ksni::ToolTip { title: self.title(), ..Default::default() }
+    }
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        self.icon.clone()
+    }
+    fn activate(&mut self, _x: i32, _y: i32) {
+        self.click(&self.model["on_click"], &self.model["id"]);
+    }
+    fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
+        tray_menu(self.model["items"].as_array().map(Vec::as_slice).unwrap_or(&[]))
+    }
 }
 
 /// A template key like "Ctrl+S" as (Ctrl, Alt, Shift, key); None if R3.32/R3.45 do not allow it.
@@ -497,6 +593,10 @@ struct Rt {
     focused: Option<bool>,
     /// Whether the log already says that a window command had no effect here.
     noted: bool,
+    /// The tray as last worked out, its running service, and the clicks it sends back (R3.48).
+    tray: Option<J>,
+    tray_on: Option<TrayHandle>,
+    clicks: (Sender<(J, J)>, Receiver<(J, J)>),
     focus: Option<usize>,
     toast: Option<(String, String, Option<Instant>)>,
     quit: bool,
@@ -760,6 +860,50 @@ impl Rt {
         ctx.request_repaint();
     }
 
+    /// Starts, updates or ends the tray so that it shows the template's `tray` with the current state (R3.48).
+    fn sync_tray(&mut self, ctx: &egui::Context, nodes: &[Node]) {
+        let model = nodes.iter().find(|n| n.el["type"] == "tray").map(|n| {
+            json!({
+                "id": n.el["id"],
+                "on_click": n.el["on_click"],
+                "icon": self.txt(&n.el["icon"]),
+                "tooltip": self.txt(&n.el["tooltip"]),
+                "items": context_items(n.el["items"].as_array().map(Vec::as_slice).unwrap_or(&[]), &self.i18n, &self.state),
+            })
+        });
+        if model == self.tray {
+            return;
+        }
+        self.tray = model.clone();
+        #[cfg(target_os = "linux")]
+        match (model, self.tray_on.take()) {
+            (None, Some(on)) => drop(on.shutdown()),
+            (Some(model), Some(on)) => {
+                let icon = Tray::icon(&model["icon"]);
+                on.update(|t| {
+                    t.icon = icon;
+                    t.model = model;
+                });
+                self.tray_on = Some(on);
+            }
+            (Some(model), None) => {
+                use ksni::blocking::TrayMethods;
+                let tray = Tray { icon: Tray::icon(&model["icon"]), model, clicks: self.clicks.0.clone(), ctx: ctx.clone() };
+                // e.g. GNOME without the AppIndicator extension: the window works on without the tray
+                match tray.spawn() {
+                    Ok(on) => self.tray_on = Some(on),
+                    Err(e) => eprintln!("uikit-native:tray not shown: {e:?}"),
+                }
+            }
+            (None, None) => {}
+        }
+        #[cfg(not(target_os = "linux"))]
+        if model.is_some() {
+            let _ = ctx;
+            eprintln!("uikit-native:tray ignored: only on Linux");
+        }
+    }
+
     /// Builds the element tree for an init message and replaces the one shown so far.
     fn build(&mut self, init: &J) -> Result<(), (&'static str, String)> {
         if init["protocol"] != 1 {
@@ -910,7 +1054,7 @@ impl Rt {
             "column" | "row" | "toolbar" | "grid" => self.layout(ui, n, nodes),
             "split" => self.split(ui, n, nodes),
             // drawn by `ui`: the window as the central panel, these in panels at its top and bottom
-            "window" | "menu" | "statusbar" => {}
+            "window" | "menu" | "statusbar" | "tray" => {}
             "text" => {
                 let t = self.txt(&el["text"]);
                 match el["style"].as_str() {
@@ -1400,14 +1544,17 @@ impl Rt {
             } else if !self.on(item, "visible") {
             } else if let Some(sub) = item["items"].as_array() {
                 ui.menu_button(self.txt(&item["text"]), |ui| self.menu(ui, sub, nodes));
-            } else if ui
-                .add_enabled(
+            } else if match item.get("checked") {
+                // R3.48: the box shows the state, the application changes it
+                Some(c) => ui.add_enabled(self.on(item, "enabled"), egui::Checkbox::new(&mut rules::cond(Some(c), &self.state), self.txt(&item["text"]))),
+                None => ui.add_enabled(
                     self.on(item, "enabled"),
                     // only a valid shortcut is shown, as it is the only one that works
                     egui::Button::new(self.txt(&item["text"]))
                         .shortcut_text(item["shortcut"].as_str().filter(|s| key_spec(s).is_some()).unwrap_or("")),
-                )
-                .clicked()
+                ),
+            }
+            .clicked()
             {
                 self.flush(nodes);
                 self.event(&item["on_click"], &J::Null, None);
@@ -1691,6 +1838,11 @@ impl eframe::App for Rt {
             self.window_cmd(ctx, &msg);
         }
         let nodes = self.nodes.clone();
+        while let Ok((name, source)) = self.clicks.1.try_recv() {
+            self.flush(&nodes);
+            self.event(&name, &source, None);
+        }
+        self.sync_tray(ctx, &nodes);
         let root = &nodes[0].el;
         let (close, focused) = ctx.input(|i| (i.viewport().close_requested(), i.viewport().focused));
         // R3.47: with on_close the application decides what ✕ does, e.g. hide the window
@@ -1782,7 +1934,7 @@ impl eframe::App for Rt {
         let pad = self.space(nodes[0].el["padding"].as_str().unwrap_or("none"));
         let frame = egui::Frame::central_panel(ui.style()).inner_margin(pad);
         let (bars, body): (Vec<usize>, Vec<usize>) = nodes[0].kids.iter().copied().partition(|&k| {
-            matches!(nodes[k].el["type"].as_str(), Some("menu" | "toolbar" | "statusbar" | "dialog"))
+            matches!(nodes[k].el["type"].as_str(), Some("menu" | "toolbar" | "statusbar" | "dialog" | "tray"))
         });
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             self.area(ui, &body, &nodes);
@@ -1927,6 +2079,9 @@ fn main() {
         window: Vec::new(),
         focused: None,
         noted: false,
+        tray: None,
+        tray_on: None,
+        clicks: channel(),
         paged: HashMap::new(),
         focus: None,
         toast: None,
@@ -2058,14 +2213,22 @@ mod tests {
             {"separator": true},
             {"text": "Ping", "on_click": "ping", "enabled": {"path": "on", "eq": true}},
             {"text": "Gone", "on_click": "gone", "visible": {"path": "on", "eq": true}},
-            {"text": "More", "items": [{"text": "Sub", "on_click": "sub"}]}
+            {"text": "More", "items": [{"text": "Sub", "on_click": "sub"}]},
+            {"text": "Dark", "on_click": "dark", "checked": "{!on}"}
         ]);
         let got = context_items(items.as_array().unwrap(), &J::Null, &state);
-        assert_eq!(got.len(), 4); // "Gone" is hidden
+        assert_eq!(got.len(), 5); // "Gone" is hidden
         assert_eq!(got[0], json!({"text": "Open", "enabled": true, "on_click": "open"}));
         assert_eq!(got[1], json!({"separator": true}));
         assert_eq!(got[2]["enabled"], false);
         assert_eq!(got[3]["items"][0]["on_click"], "sub");
+        assert_eq!(got[4]["checked"], true); // R3.48: only entries with `checked` get one
+    }
+
+    #[test]
+    fn tray_pixels_are_argb() {
+        let picture = egui::ColorImage::from_rgba_unmultiplied([2, 1], &[10, 20, 30, 255, 1, 2, 3, 0]);
+        assert_eq!(argb(&picture), [255, 10, 20, 30, 0, 0, 0, 0]);
     }
 
     #[test]
