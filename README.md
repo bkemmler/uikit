@@ -137,7 +137,7 @@ Additions of package E2 (2026-12-20):
 
 | Property | Where | Meaning | Native |
 |---|---|---|---|
-| `repeat` element | anywhere | `{"type": "repeat", "items": "{list}", "children": [one child]}`, with `gap`/`padding`: draws the child once per list entry, one below the other. Inside, `{.field}` and `{.}` (also a condition `path` like `".paid"`) refer to the entry; `change` arrives with the full path (`list.2.field`), events from an entry carry `data.index`. The application adds and removes entries itself with `app.set("list", …)`; for an empty list use a `text` with `"visible": "{!list}"`. Allowed inside: `row`, `column`, `grid`, `text`, `input` (not `secret`), `select`, `checkbox`, `switch`, `button`, `stat`, `progress`, `image`, and since E4 `repeat`. An `id` inside an entry is not unique. | yes |
+| `repeat` element | anywhere | `{"type": "repeat", "items": "{list}", "children": [one child]}`, with `gap`/`padding`: draws the child once per list entry, one below the other. Inside, `{.field}` and `{.}` (also a condition `path` like `".paid"`) refer to the entry; `change` arrives with the full path (`list.2.field`), events from an entry carry `data.index`. The application adds and removes entries itself with `app.set("list", …)`; for an empty list use a `text` with `"visible": "{!list}"`. Allowed inside: `row`, `column`, `grid`, `text`, `input` (not `secret`), `select`, `checkbox`, `switch`, `button`, `stat`, `progress`, `image`, since E4 `repeat`, and since E5 `table` and `tabs` (see below). An `id` inside an entry is not unique. | yes |
 | `align` | input, text | `start` (default), `center`, `end`, e.g. `end` for amounts. | yes; a text only where it is wider than its words (in a column, or with `grow`) |
 
 Additions of package E3 (2026-12-20):
@@ -151,7 +151,9 @@ Additions of package E4 (2026-12-20):
 
 | Property | Where | Meaning | Native |
 |---|---|---|---|
-| nested `repeat` | inside a `repeat` entry | A `repeat` may hold another `repeat`, e.g. `"items": "{.phones}"`. Inside the inner one, `{.x}` refers to the innermost entry. Events carry `data.index` (innermost) and `data.indexes` (all levels, outer first, e.g. `[contact, phone]`). `table`, `tabs` and `dialog` stay refused inside an entry. | yes |
+| nested `repeat` | inside a `repeat` entry | A `repeat` may hold another `repeat`, e.g. `"items": "{.phones}"`. Inside the inner one, `{.x}` refers to the innermost entry. Events carry `data.index` (innermost) and `data.indexes` (all levels, outer first, e.g. `[contact, phone]`). | yes |
+| `table` and `tabs` in an entry | inside a `repeat` entry | `"rows": "{.invoices}"` shows the entry's own list; events carry `data.index`/`data.indexes`. The table is as tall as its rows, without its own scrollbar; `paged` is refused (the check reports it), `tree` works. Bind tabs with `"value": "{.tab}"`: unbound, each entry keeps its open tab only until the list's length changes, then the first tab is open again (the same holds for an unbound table selection and sort). | web (native: package E5 step 2) |
+| dialog for an entry | outside the `repeat` | A `dialog` stays refused inside an entry. Put one dialog outside the list; a button in the entry sends `data.index`, the application copies the entry to e.g. `edit`, opens the dialog, and on save writes it back with `app.set("list.<i>", …)`. The catalog's Contacts card shows it (`contacts.edit`). | yes |
 | `tree` | table | `true`: rows may have `children` (a list of rows, any depth); the first column is indented and gets an open/close toggle. Rows start closed; the renderer remembers which are open across new rows as long as their `row_key` stays. `row_key` must be unique over all levels. `selected`, `on_select`, `on_activate`, `context_menu` work as before; sorting stays with the application (`on_sort`, sort the children too). Not with `paged` (the check refuses it). | yes; the toggle is a small button (▸/▾) before the first cell |
 | `richtext` | element | Native too since E4, the same markdown subset as in the web (`#`–`###`, paragraphs, `-` lists, bold, italic, code, http(s) links open in the default browser). | yes |
 | date picker | input `kind: "date"` | Native only (the web has the browser's own): a calendar button beside the text field; typing still works. It opens on the field's date, or today if the field is empty or invalid; pick a day, then **Save** (egui's picker, English labels, week starts Monday). The field gets the ISO date and sends the same `change` as typing. `time` and `datetime` have no picker. | yes |
@@ -460,6 +462,7 @@ position). Text typed into an entry is taken over before a button click, so add/
 lose nothing; only when the length changes from outside while someone types does the field
 lose the focus and the text not yet taken over. `{.x}` works in template strings, not inside
 `@key` translations. Table cells show one line; longer text is cut off (web and native).
+A table in a `repeat` entry has no height property: a long list makes the entry long.
 
 ## Designer (stage 1)
 

@@ -126,7 +126,7 @@ function build(init) {
   applyTheme(init.theme, init.mode);
   document.documentElement.lang = init.lang || 'en';
   app.replaceChildren(render(init.template.root, null));
-  ctx.after.forEach((f) => f()); // tables and charts need their element in the document
+  ctx.after.splice(0).forEach((f) => f()); // tables and charts need their element in the document
   overlay.hidden = true;
   return undefined;
 }
@@ -318,7 +318,7 @@ const ELEMENTS = {
   },
 
   tabs(el, scope) {
-    const group = h('wa-tab-group');
+    const group = h('wa-tab-group', el._indexes !== undefined ? 'uk-fit' : '');
     const heads = el.children.map((tab, i) => {
       const head = h('wa-tab', '', { slot: 'nav', panel: `t${i}` });
       bindText(tab.title, (v) => { head.textContent = v; });
@@ -397,9 +397,12 @@ const ELEMENTS = {
       const c0 = scope.length;
       const k0 = scope.shortcuts?.length ?? 0;
       const outer = ctx.drops;
+      const a0 = ctx.after.length;
       ctx.drops = inner = [];
       node.replaceChildren(...Array.from({ length: n }, (_, i) => render(core.expand(el.children[0], list, i, el._indexes), scope)));
       ctx.drops = outer;
+      // tables in the entries (R3.56) need their element in the document; at start init runs them
+      if (node.isConnected) ctx.after.splice(a0).forEach((f) => f());
       mine = { watchers: ctx.watchers.slice(w0), checks: scope.slice(c0), keys: scope.shortcuts?.slice(k0) ?? [] };
     });
     return node;
@@ -679,10 +682,15 @@ const ELEMENTS = {
       };
     }
 
+    // R3.56: in a repeat entry the table is as tall as its rows, without its own scrollbar.
+    // shortcut: no height property, add one when a long table in an entry needs it.
+    const fit = el._indexes !== undefined;
+    if (fit) node.classList.add('uk-fit');
+    const drops = ctx.drops; // set while a repeat builds its entries; the table goes with its entry
     ctx.after.push(() => {
       tab = new Tabulator(node, {
         index: key,
-        height: '100%',
+        ...(fit ? {} : { height: '100%' }),
         layout: 'fitColumns',
         rowHeight: ctx.init.theme.row_height,
         nestedFieldSeparator: false,
@@ -732,7 +740,10 @@ const ELEMENTS = {
       // A table in a hidden tab has no size when it is built.
       const resized = new ResizeObserver(() => ready && node.offsetWidth && tab.redraw());
       resized.observe(node);
-      ctx.cleanup.push(() => { resized.disconnect(); tab.destroy(); });
+      let done = false;
+      const off = () => { if (!done) { done = true; resized.disconnect(); tab.destroy(); } };
+      ctx.cleanup.push(off);
+      drops?.push(off);
     });
 
     // Arrow and page keys move the selection; also from an input with navigates (ctx.navs).

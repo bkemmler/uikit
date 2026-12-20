@@ -220,7 +220,7 @@
     },
     "el_repeat": {
       "type": "object",
-      "description": "Draws its one child once per entry of the list in items, one below the other. Inside, {.name} and {.} refer to the innermost entry, and events get data.index (innermost) and data.indexes (all levels, outer first). Rebuilt only when the list's length changes. Allowed inside: row, column, grid, text, input (not secret), select, checkbox, switch, button, stat, progress, image, repeat (its items then usually {.list}).",
+      "description": "Draws its one child once per entry of the list in items, one below the other. Inside, {.name} and {.} refer to the innermost entry, and events get data.index (innermost) and data.indexes (all levels, outer first). Rebuilt only when the list's length changes. Allowed inside: row, column, grid, text, input (not secret), select, checkbox, switch, button, stat, progress, image, repeat (its items then usually {.list}), table (rows usually {.list}, not paged; as tall as its rows), tabs (bind value to {.tab} so the open tab survives length changes). A dialog stays outside: a button in the entry sends data.index, the app copies the entry and opens one shared dialog.",
       "required": ["type", "items", "children"],
       "additionalProperties": false,
       "properties": {

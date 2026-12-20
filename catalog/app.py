@@ -174,7 +174,7 @@ def main():
 
     @app.on("contacts.add")
     def contacts_add(data):  # repeat: a longer list is all it takes, no new template
-        app.set("contacts", app.get("contacts") + [{"name": "", "amount": None, "paid": False, "phones": []}])
+        app.set("contacts", app.get("contacts") + [{"name": "", "amount": None, "paid": False, "tab": 0, "phones": [], "invoices": []}])
 
     def set_phones(i, change):  # replace one contact's phone list, the rest stays
         contacts = app.get("contacts")
@@ -193,6 +193,24 @@ def main():
     def contacts_remove(data):  # data.index: the entry whose button was clicked
         app.set("contacts", [c for i, c in enumerate(app.get("contacts")) if i != data.get("index")])
         contacts_total()
+
+    # A dialog cannot sit in a repeat entry (R3.56): one shared dialog edits a copy of the entry.
+    @app.on("contacts.edit")
+    def contacts_edit(data):
+        c = app.get("contacts")[data["index"]]
+        app.set("edit", {"index": data["index"], "name": c["name"], "amount": c["amount"]})
+        app.set("ui.edit_open", True)
+
+    @app.on("contacts.edit_save")
+    def contacts_edit_save(data):
+        e = app.get("edit")
+        app.set(f"contacts.{e['index']}", {**app.get("contacts")[e["index"]], "name": e["name"], "amount": e["amount"]})
+        app.set("ui.edit_open", False)
+        contacts_total()
+
+    @app.on("contacts.edit_cancel")
+    def contacts_edit_cancel(data):
+        app.set("ui.edit_open", False)
 
     @app.on("contacts.changed")
     def contacts_changed(data):

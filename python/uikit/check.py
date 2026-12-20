@@ -32,7 +32,7 @@ WINDOW_ONLY = {"menu", "toolbar", "statusbar", "dialog", "tray"}
 BROWSER_KEYS = {"Ctrl+N", "Ctrl+T", "Ctrl+W", "Ctrl+Tab"}  # the browser never hands them to the page
 # shortcut: nothing that needs a unique id or keeps own state (table, tabs, dialog); widen when an app needs it
 IN_REPEAT = {"row", "column", "grid", "text", "input", "select", "checkbox", "switch", "button", "stat", "progress",
-             "image", "repeat"}
+             "image", "repeat", "table", "tabs", "tab"}
 RELATIVE = re.compile(r"\{!?\.")
 
 
@@ -210,6 +210,8 @@ def check_template(doc, base_dir, schema, target="web", state=None):
         if id(el) in inside:
             if kind not in IN_REPEAT or (kind == "input" and el.get("secret")):
                 errs.append(f"{path}: {'secret input' if kind == 'input' else kind} is not allowed inside repeat")
+            if kind == "table" and el.get("paged"):  # its id would not be unique, rows requests need it
+                errs.append(f"{path}: a paged table is not allowed inside repeat")
         elif relative(el):
             errs.append(f"{path}: {{.…}} and path '.…' only work inside repeat")
         if kind == "repeat" and state is not None and id(el) not in inside:

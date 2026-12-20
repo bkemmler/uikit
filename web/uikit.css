@@ -99,6 +99,9 @@ wa-tab-panel { --padding: var(--uk-m) 0 0 0; }
 wa-tab-panel[active] { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
 wa-tab-panel::part(base) { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
 .uk-tabbody { flex: 1 1 0; }
+/* in a repeat entry (R3.56) tabs and tables are as tall as their content */
+.uk-fit::part(base), .uk-fit::part(body), .uk-fit > wa-tab-panel[active], .uk-fit > wa-tab-panel::part(base), .uk-fit .uk-tabbody { flex: none; overflow: visible; }
+.uk-table.uk-fit { height: auto; }
 
 /* --- split ------------------------------------------------------------ */
 wa-split-panel { min-height: 200px; --min: 10%; --max: 90%; }

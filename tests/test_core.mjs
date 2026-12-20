@@ -87,6 +87,18 @@ test('expand: a nested repeat gets its items absolute, keeps its children, and c
   assert.equal(entry._index, 0);
 });
 
+test('expand: tabs and a table in an entry (R3.56) get absolute bindings and the entry index', () => {
+  const el = { type: 'tabs', value: '{.tab}', children: [{ type: 'tab', title: 'T', children: [
+    { type: 'table', rows: '{.invoices}', selected: '{.inv}', columns: [{ key: 'no', title: 'No' }] }] }] };
+  const out = core.expand(el, 'contacts', 1);
+  assert.equal(out.value, '{contacts.1.tab}');
+  const table = out.children[0].children[0];
+  assert.equal(table.rows, '{contacts.1.invoices}');
+  assert.equal(table.selected, '{contacts.1.inv}');
+  assert.deepEqual(table.columns, [{ key: 'no', title: 'No' }]);
+  assert.deepEqual(table._indexes, [1]);
+});
+
 test('valid: required, number range, length, pattern', () => {
   assert.equal(core.valid({ required: true }, ''), false);
   assert.equal(core.valid({ required: true }, null), false);

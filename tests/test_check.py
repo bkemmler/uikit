@@ -219,11 +219,17 @@ class BrokenTemplates(unittest.TestCase):
         d = broken()
         d["root"]["children"].append({"type": "repeat", "items": "{contacts}", "children": [
             {"type": "column", "children": [{"type": "input", "value": "{.pw}", "secret": True}, {"type": "repeat", "items": "{.x}", "children": [
-                {"type": "column", "children": [{"type": "text", "text": "{.}"}, {"type": "table", "id": "t", "rows": "{.r}", "columns": [{"key": "a", "title": "A"}]}]}]}]}]})
+                {"type": "column", "children": [{"type": "text", "text": "{.}"}, {"type": "table", "id": "t", "rows": "{.r}", "columns": [{"key": "a", "title": "A"}]},
+                                                {"type": "tabs", "value": "{.tab}", "children": [{"type": "tab", "title": "A", "children": [{"type": "text", "text": "{.a}"}]}]},
+                                                {"type": "table", "id": "p", "paged": True, "columns": [{"key": "a", "title": "A"}]},
+                                                {"type": "dialog", "id": "d", "title": "D", "open": "{.o}", "children": [{"type": "text", "text": "x"}]}]}]}]}]})
         errs = check(d)
         self.assertTrue(any("secret input is not allowed inside repeat" in e for e in errs), errs)
-        self.assertTrue(any("table is not allowed inside repeat" in e for e in errs), errs)
-        self.assertFalse(any("repeat is not allowed" in e or "only work inside" in e for e in errs), errs)  # R3.52: nested repeat is fine
+        self.assertTrue(any("a paged table is not allowed inside repeat" in e for e in errs), errs)
+        self.assertTrue(any("dialog is not allowed inside repeat" in e for e in errs), errs)
+        # R3.52: nested repeat is fine; R3.56: table and tabs are fine
+        self.assertFalse(any(f": {k} is not allowed" in e for k in ("repeat", "table", "tabs", "tab") for e in errs), errs)
+        self.assertFalse(any("only work inside" in e for e in errs), errs)
         d = broken()
         d["root"]["children"].append({"type": "repeat", "items": "{contacts_total}", "children": [{"type": "text", "text": "{.}"}]})
         self.assertProblem(d, "is not a list in the state file", state=STATE)
