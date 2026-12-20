@@ -39,7 +39,7 @@ const FATAL: &[&str] = &["protocol_mismatch", "bad_token", "template_invalid", "
 const TYPES: &[&str] = &[
     "window", "row", "column", "grid", "tabs", "tab", "split", "text", "input", "select", "checkbox",
     "switch", "button", "stat", "progress", "table", "menu", "toolbar", "dialog", "statusbar", "image",
-    "tray",
+    "tray", "repeat",
 ];
 const LIVE: Duration = Duration::from_millis(150);
 // Only fonts under free licences that need no notice in the program (R12.2); egui's bundled
@@ -82,7 +82,9 @@ fn unsupported(el: &J) -> Vec<String> {
     out
 }
 
-/// One element of the template, numbered in tree order (window = 0).
+/// One element of the template, numbered in tree order (window = 0); entries of a `repeat` come
+/// after all others (`entries`).
+#[derive(Clone)]
 struct Node {
     /// The element without its children.
     el: J,
@@ -94,12 +96,52 @@ struct Node {
 fn flatten(el: &J, scope: usize, out: &mut Vec<Node>) -> usize {
     let n = out.len();
     let mut own = el.clone();
+    if el["type"] == "repeat" {
+        // keeps its child as the pattern; the entries are added by `entries`
+        out.push(Node { el: own, kids: Vec::new(), scope });
+        return n;
+    }
     own.as_object_mut().map(|o| o.remove("children"));
     out.push(Node { el: own, kids: Vec::new(), scope });
     let inner = if el["type"] == "dialog" { n } else { scope };
     let list = kids(el).iter().map(|c| flatten(c, inner, out)).collect();
     out[n].kids = list;
     n
+}
+
+/// The nodes up to `base` (the template without entries) plus one entry per list item of each
+/// `repeat`, numbered after them, so the numbers of all other elements stay the same (R3.49).
+fn entries(nodes: &[Node], base: usize, state: &J) -> Vec<Node> {
+    let mut out = nodes[..base].to_vec();
+    for r in 0..base {
+        let el = &out[r].el;
+        if el["type"] != "repeat" {
+            continue;
+        }
+        let (list, child, scope) = (rules::binding(el, "items").unwrap_or_default(), el["children"][0].clone(), out[r].scope);
+        let len = rules::get(state, &list).and_then(J::as_array).map_or(0, Vec::len);
+        let kids = (0..len).map(|i| flatten(&rules::expand(&child, &list, i), scope, &mut out)).collect();
+        out[r].kids = kids;
+    }
+    out
+}
+
+/// Length of each repeat's list; a change rebuilds the entries.
+fn lengths(nodes: &[Node], base: usize, state: &J) -> Vec<usize> {
+    nodes[..base]
+        .iter()
+        .filter(|n| n.el["type"] == "repeat")
+        .map(|n| rules::binding(&n.el, "items").and_then(|p| rules::get(state, &p).and_then(J::as_array).map(Vec::len)).unwrap_or(0))
+        .collect()
+}
+
+/// `align` of a text or input (R3.50); None for start or missing.
+fn align(el: &J) -> Option<egui::Align> {
+    match el["align"].as_str() {
+        Some("center") => Some(egui::Align::Center),
+        Some("end") => Some(egui::Align::Max),
+        _ => None,
+    }
 }
 
 fn row_key(el: &J) -> &str {
@@ -554,6 +596,9 @@ struct Rt {
     /// Incoming messages; None: the connection is gone.
     rx: Receiver<Option<String>>,
     nodes: Rc<Vec<Node>>,
+    /// Number of nodes without repeat entries, and the list lengths the entries were built for (R3.49).
+    base: usize,
+    lens: Vec<usize>,
     theme: J,
     /// Light/dark from the init message, applied in the next frame.
     mode: Option<String>,
@@ -637,6 +682,19 @@ impl Rt {
             }
             self.send(msg);
         }
+    }
+
+    /// Event `key` of an element; inside a repeat entry with `data.index` (R3.49).
+    fn fire(&self, el: &J, key: &str, data: Option<J>) {
+        let data = match (el.get("_index"), data) {
+            (Some(i), Some(mut d)) => {
+                d["index"] = i.clone();
+                Some(d)
+            }
+            (Some(i), None) => Some(json!({"index": i})),
+            (None, d) => d,
+        };
+        self.event(&el[key], &el["id"], data);
     }
 
     /// Bound: writes the value and says whether it changed. Unbound: always true.
@@ -732,7 +790,7 @@ impl Rt {
         let changed = self.change(&path, value.clone());
         self.check(n, el);
         if changed {
-            self.event(&el["on_change"], &el["id"], Some(json!({"value": value})));
+            self.fire(el, "on_change", Some(json!({"value": value})));
         }
     }
 
@@ -750,7 +808,7 @@ impl Rt {
         let node = &nodes[n];
         if node.el["validate"] != true || self.validate(nodes, node.scope) {
             let secrets = self.take_secrets(nodes, node.scope);
-            self.event(&node.el["on_click"], &node.el["id"], secrets);
+            self.fire(&node.el, "on_click", secrets);
         }
     }
 
@@ -770,7 +828,7 @@ impl Rt {
                 self.flush(nodes);
                 if self.validate(nodes, node.scope) {
                     let secrets = self.take_secrets(nodes, node.scope);
-                    self.event(&node.el["on_submit"], &node.el["id"], secrets);
+                    self.fire(&node.el, "on_submit", secrets);
                 }
             }
         }
@@ -945,7 +1003,33 @@ impl Rt {
         self.sel.clear();
         self.sort.clear();
         self.last_sel.clear();
+        self.base = self.nodes.len();
+        self.lens = Vec::new();
+        self.regrow();
         Ok(())
+    }
+
+    /// Rebuilds the repeat entries when a list changed its length; what the old entries kept
+    /// locally (typed text, sizes, pictures) is dropped (R3.49).
+    // shortcut: entries are matched by position and a field in them loses the focus; key them when a list gets reordered while typing
+    fn regrow(&mut self) {
+        let lens = lengths(&self.nodes, self.base, &self.state);
+        if lens == self.lens {
+            return;
+        }
+        self.nodes = Rc::new(entries(&self.nodes, self.base, &self.state));
+        self.lens = lens;
+        let base = self.base;
+        let keep = |k: &usize| *k < base;
+        self.text.retain(|k, _| keep(k));
+        self.shown.retain(|k, _| keep(k));
+        self.edited.retain(|k, _| keep(k));
+        self.errors.retain(|k, _| keep(k));
+        self.flags.retain(|k, _| keep(k));
+        self.sel.retain(|k, _| keep(k));
+        self.sizes.retain(|k, _| keep(k));
+        self.images.retain(|k, _| keep(k));
+        self.focus = self.focus.filter(keep);
     }
 
     /// A message of the application.
@@ -962,7 +1046,10 @@ impl Rt {
                     self.quit = true;
                 }
             }
-            "patch" => rules::apply_patch(&mut self.state, msg["ops"].as_array().map(Vec::as_slice).unwrap_or(&[])),
+            "patch" => {
+                rules::apply_patch(&mut self.state, msg["ops"].as_array().map(Vec::as_slice).unwrap_or(&[]));
+                self.regrow();
+            }
             "rows" => {
                 if let Some(paged) = self.paged.values_mut().find(|p| msg["id"] == p.id.as_str()) {
                     paged.fill(&msg);
@@ -1051,18 +1138,24 @@ impl Rt {
             return;
         }
         match ty {
-            "column" | "row" | "toolbar" | "grid" => self.layout(ui, n, nodes),
+            "column" | "row" | "toolbar" | "grid" | "repeat" => self.layout(ui, n, nodes),
             "split" => self.split(ui, n, nodes),
             // drawn by `ui`: the window as the central panel, these in panels at its top and bottom
             "window" | "menu" | "statusbar" | "tray" => {}
             "text" => {
                 let t = self.txt(&el["text"]);
-                match el["style"].as_str() {
+                let size = self.font_size() * 1.15;
+                let label = |ui: &mut egui::Ui| match el["style"].as_str() {
                     Some("heading") => ui.heading(t),
-                    Some("subheading") => ui.label(egui::RichText::new(t).strong().size(self.font_size() * 1.15)),
+                    Some("subheading") => ui.label(egui::RichText::new(t).strong().size(size)),
                     Some("muted") => ui.weak(t),
                     Some("mono") => ui.monospace(t),
                     _ => ui.label(t),
+                };
+                // R3.50: only where the text has more width than it needs (in a column, or growing), as text-align in the web
+                match align(el).filter(|_| !ui.layout().is_horizontal() || self.grows(n, nodes)) {
+                    Some(a) => ui.with_layout(egui::Layout::top_down(a), label).inner,
+                    None => label(ui),
                 };
             }
             "button" => {
@@ -1159,7 +1252,7 @@ impl Rt {
                     self.flags.insert(n, on);
                     let value = J::Bool(on);
                     if self.changed(el, "value", &value) {
-                        self.event(&el["on_change"], &el["id"], Some(json!({"value": value})));
+                        self.fire(el, "on_change", Some(json!({"value": value})));
                     }
                 }
             }
@@ -1430,6 +1523,7 @@ impl Rt {
                 }
                 let edit = if multiline { egui::TextEdit::multiline(&mut text) } else { egui::TextEdit::singleline(&mut text) };
                 let edit = edit.id(id).password(el["kind"] == "password" || el["secret"] == true).hint_text(hint);
+                let edit = edit.align(egui::Align2([align(el).unwrap_or(egui::Align::Min), egui::Align::Min]));
                 let response = ui.add(edit);
                 let own = self.errors.get(&n).filter(|m| !m.is_empty()).cloned();
                 if let Some(message) = own.or((!app_error.is_empty()).then_some(app_error)) {
@@ -1447,7 +1541,7 @@ impl Rt {
             self.focus = None;
         }
         if response.gained_focus() {
-            self.event(&el["on_focus"], &el["id"], None);
+            self.fire(el, "on_focus", None);
         }
         if response.changed() && el["live"] == true {
             self.edited.insert(n, Instant::now());
@@ -1512,13 +1606,13 @@ impl Rt {
             .inner;
         // shortcut: opening the list counts as focus, so on_focus can come again while it has it
         if response.gained_focus() || response.clicked() {
-            self.event(&el["on_focus"], &el["id"], None);
+            self.fire(el, "on_focus", None);
         }
         if let Some(value) = pick {
             self.flush(nodes);
             self.sel.insert(n, value.clone());
             if self.changed(el, "value", &value) {
-                self.event(&el["on_change"], &el["id"], Some(json!({"value": value})));
+                self.fire(el, "on_change", Some(json!({"value": value})));
             }
         }
     }
@@ -2056,6 +2150,8 @@ fn main() {
         tx: tx_out,
         rx: rx_in,
         nodes: Rc::new(Vec::new()),
+        base: 0,
+        lens: Vec::new(),
         theme: J::Null,
         mode: None,
         state: J::Null,
@@ -2339,5 +2435,36 @@ mod tests {
         assert_eq!(scopes, [0, 0, 0, 2]);
         assert_eq!(nodes[2].kids, [3]);
         assert!(nodes[2].el.get("children").is_none());
+    }
+
+    #[test]
+    fn repeat_entries_come_after_the_template_and_follow_the_list() {
+        let root = json!({"type": "window", "children": [
+            {"type": "dialog", "children": [{"type": "repeat", "items": "{rows}", "children": [{"type": "row", "children": [{"type": "input", "value": "{.name}"}]}]}]},
+            {"type": "text", "text": "after"}
+        ]});
+        let mut nodes = Vec::new();
+        flatten(&root, 0, &mut nodes);
+        assert_eq!(nodes.len(), 4); // window, dialog, repeat, text: the pattern is no node
+        let state = json!({"rows": [{"name": "a"}, {"name": "b"}]});
+        assert_eq!(lengths(&nodes, 4, &state), [2]);
+        let grown = entries(&nodes, 4, &state);
+        assert_eq!(grown[3].el["text"], "after");
+        assert_eq!(grown[2].kids, [4, 6]);
+        assert_eq!(grown[5].el["value"], "{rows.0.name}");
+        assert_eq!(grown[7].el["value"], "{rows.1.name}");
+        assert_eq!(grown[7].el["_index"], 1);
+        assert_eq!(grown[7].scope, 1); // validated with the dialog
+        let shrunk = entries(&grown, 4, &json!({"rows": []}));
+        assert_eq!((shrunk.len(), shrunk[2].kids.len()), (4, 0));
+        assert_eq!(lengths(&nodes, 4, &json!({"rows": 5})), [0]);
+    }
+
+    #[test]
+    fn align_end_and_center_only() {
+        assert_eq!(align(&json!({"align": "end"})), Some(egui::Align::Max));
+        assert_eq!(align(&json!({"align": "center"})), Some(egui::Align::Center));
+        assert_eq!(align(&json!({"align": "start"})), None);
+        assert_eq!(align(&json!({})), None);
     }
 }

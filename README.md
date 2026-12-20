@@ -136,8 +136,8 @@ Additions of package E2 (2026-12-20):
 
 | Property | Where | Meaning | Native |
 |---|---|---|---|
-| `repeat` element | anywhere | `{"type": "repeat", "items": "{list}", "children": [one child]}`, with `gap`/`padding`: draws the child once per list entry, one below the other. Inside, `{.field}` and `{.}` (also a condition `path` like `".paid"`) refer to the entry; `change` arrives with the full path (`list.2.field`), events from an entry carry `data.index`. The application adds and removes entries itself with `app.set("list", …)`; for an empty list use a `text` with `"visible": "{!list}"`. Allowed inside: `row`, `column`, `grid`, `text`, `input` (not `secret`), `select`, `checkbox`, `switch`, `button`, `stat`, `progress`, `image`. An `id` inside an entry is not unique. | not yet |
-| `align` | input, text | `start` (default), `center`, `end`, e.g. `end` for amounts. | not yet |
+| `repeat` element | anywhere | `{"type": "repeat", "items": "{list}", "children": [one child]}`, with `gap`/`padding`: draws the child once per list entry, one below the other. Inside, `{.field}` and `{.}` (also a condition `path` like `".paid"`) refer to the entry; `change` arrives with the full path (`list.2.field`), events from an entry carry `data.index`. The application adds and removes entries itself with `app.set("list", …)`; for an empty list use a `text` with `"visible": "{!list}"`. Allowed inside: `row`, `column`, `grid`, `text`, `input` (not `secret`), `select`, `checkbox`, `switch`, `button`, `stat`, `progress`, `image`. An `id` inside an entry is not unique. | yes |
+| `align` | input, text | `start` (default), `center`, `end`, e.g. `end` for amounts. | yes; a text only where it is wider than its words (in a column, or with `grow`) |
 
 Not planned for now: several windows, tray messages, tray on macOS/Windows, mouse position
 outside X11 (rest of package D); deep links, bulk edit, row groups, native tree and rich text
@@ -522,6 +522,7 @@ default button), select, checkbox, switch, stat, progress, tabs with
 `visible`, `align`, `badges`, `context_menu`), image (png/jpeg data URL, `width`, `height`, `fit`).
 Package D (accepted on Linux/X11 2026-12-20): `keys`, `navigates`, `on_blur`, `on_close`,
 `hidden`, `app.window`, tray with `checked` entries, `checked` in the main menu.
+Package E2: `repeat`, `align` on input and text.
 
 Known limits:
 
@@ -549,6 +550,8 @@ Known limits:
 - A menu entry with `checked` shows a tick box instead of its shortcut text (the shortcut still
   works). Table `context_menu` entries show no tick.
 - Tray: Linux only; `on_close` and the native `geometry` on connect are not tried in the catalog.
+- `repeat`: as in the web, entries are rebuilt when the list's length changes; text typed in an
+  entry and not yet taken over is lost then.
 
 ## Self-test
 

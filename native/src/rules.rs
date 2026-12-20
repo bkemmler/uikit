@@ -197,6 +197,33 @@ pub fn valid(el: &J, value: &J) -> bool {
     }
 }
 
+/// One entry of a `repeat` (R3.49), as `expand` in web/core.js: `{.x}`, `{!.x}`, `{.}` and a
+/// condition `path` ".x" become absolute (`list.2.x`); every element gets `_index` for its events.
+pub fn expand(node: &J, list: &str, index: usize) -> J {
+    let abs = |p: &str| format!("{list}.{index}{}", if p == "." { "" } else { p });
+    match node {
+        J::String(s) => {
+            let re = regex::Regex::new(r"\{(!?)(\.[A-Za-z0-9_.]*)\}").expect("fixed pattern");
+            J::String(re.replace_all(s, |c: &regex::Captures| format!("{{{}{}}}", &c[1], abs(&c[2]))).into_owned())
+        }
+        J::Array(a) => J::Array(a.iter().map(|v| expand(v, list, index)).collect()),
+        J::Object(o) => {
+            let mut out: serde_json::Map<String, J> = o
+                .iter()
+                .map(|(k, v)| match v.as_str() {
+                    Some(p) if k == "path" && p.starts_with('.') => (k.clone(), J::String(abs(p))),
+                    _ => (k.clone(), expand(v, list, index)),
+                })
+                .collect();
+            if o.get("type").is_some_and(J::is_string) {
+                out.insert("_index".into(), J::from(index));
+            }
+            J::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,5 +301,20 @@ mod tests {
         assert!(!valid(&name, &json!("ab1")));
         assert!(!valid(&json!({"pattern": "("}), &json!("x")));
         assert!(valid(&json!({"max_length": 1}), &json!("ä")));
+    }
+
+    #[test]
+    fn expand_makes_entry_paths_absolute() {
+        let el = json!({"type": "row", "visible": {"path": ".paid", "eq": true}, "children": [
+            {"type": "input", "value": "{.name}", "label": "Name {q}"},
+            {"type": "checkbox", "value": "{.}", "enabled": "{!.paid}"}]});
+        let out = expand(&el, "rows", 2);
+        assert_eq!(out["visible"], json!({"path": "rows.2.paid", "eq": true}));
+        assert_eq!(out["children"][0]["value"], "{rows.2.name}");
+        assert_eq!(out["children"][0]["label"], "Name {q}");
+        assert_eq!(out["children"][1]["value"], "{rows.2}");
+        assert_eq!(out["children"][1]["enabled"], "{!rows.2.paid}");
+        assert_eq!(out["_index"], 2);
+        assert_eq!(out["children"][1]["_index"], 2);
     }
 }
