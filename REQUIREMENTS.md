@@ -36,7 +36,7 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
   Bekannte Grenzen (Grill-Runde Layout 2026-12-20): Slint bricht eine Zeile nicht um; Slint-Tabelle dehnbar ab 100 px, Web fest 240 px; `grow` wirkt im Raster nicht (Web, Slint, egui); `padding` am Raster nur in Slint.
 - ✅ R3.3 Tabs
 - ✅ R3.4 Geteilte Fläche (Splitter); nativ Eigenbau, da in Slint nicht vorhanden
-  🔧 egui (Grill-Runde Splitter 2026-12-20): Trenner 6 px mit der Maus ziehen, 10–90 %, Verhältnis bleibt bei Größenänderung und Tab-Wechsel bis zum nächsten `init`; kein Ereignis, keine Speicherung, keine Tastatur. Umgesetzt, ungebaut; fertig mit `cargo test` grün und Sichtprüfung „Trenner ok“ unter X11.
+  ✅ egui (Grill-Runde Splitter 2026-12-20): Trenner 6 px mit der Maus ziehen, 10–90 %, Verhältnis bleibt bei Größenänderung und Tab-Wechsel bis zum nächsten `init`; kein Ereignis, keine Speicherung, keine Tastatur. `cargo test` 12/12 grün, vom Nutzer im Katalog geprüft 2026-12-20 („Trenner ok“, X11).
 - ✅ R3.5 Text
 - ✅ R3.6 Eingabefeld
 - ✅ R3.7 Auswahlliste
