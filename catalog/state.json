@@ -49,6 +49,11 @@
     { "hour": "10:00", "up": 0 },
     { "hour": "11:00", "up": 1 }
   ],
+  "contacts": [
+    { "name": "Erika", "amount": 120.5, "paid": true },
+    { "name": "Max", "amount": 80, "paid": false }
+  ],
+  "contacts_total": "200.50",
   "embed_url": "about:blank",
   "status": { "count": 4, "message": "ready" }
 }

@@ -6,7 +6,7 @@ Usage:
   python3 tools/uikit_check.py --list-elements
 
 Checks for a template: format schema, unique ids, placement of menu/toolbar/statusbar/dialog,
-table rules, translation keys in every language, and with --target native that no web-only
+table rules, repeat rules ({.x} only inside, allowed elements), translation keys in every language, and with --target native that no web-only
 element is used. With --state every {path} binding must exist in the given state file.
 A file with "uikit_theme" is checked against the theme schema.
 
@@ -30,6 +30,16 @@ CHECKED = {"$ref", "type", "const", "enum", "pattern", "minimum", "maximum", "re
 PLACEHOLDER = re.compile(r"\{!?([A-Za-z_][A-Za-z0-9_.]*)\}")
 WINDOW_ONLY = {"menu", "toolbar", "statusbar", "dialog", "tray"}
 BROWSER_KEYS = {"Ctrl+N", "Ctrl+T", "Ctrl+W", "Ctrl+Tab"}  # the browser never hands them to the page
+# shortcut: no repeat inside repeat and nothing that needs a unique id or keeps own state; widen when an app needs it
+IN_REPEAT = {"row", "column", "grid", "text", "input", "select", "checkbox", "switch", "button", "stat", "progress", "image"}
+RELATIVE = re.compile(r"\{!?\.")
+
+
+def relative(el):
+    """True if the element's own properties (not its children) use {.x} or a condition path .x."""
+    own = {k: v for k, v in el.items() if k != "children"}
+    return any(isinstance(v, str) and (RELATIVE.search(v) or (k == "path" and v.startswith(".")))
+               for k, v in walk(own))
 
 
 def lint_schema(s, where="#"):
@@ -165,7 +175,7 @@ def shortcuts(node, top=True):
             yield from shortcuts(v, False)
 
 
-def lookup(state, path):
+def get(state, path, missing=None):
     cur = state
     for seg in path.split("."):
         if isinstance(cur, dict) and seg in cur:
@@ -173,8 +183,12 @@ def lookup(state, path):
         elif isinstance(cur, list) and seg.isdigit() and int(seg) < len(cur):
             cur = cur[int(seg)]
         else:
-            return False
-    return True
+            return missing
+    return cur
+
+
+def lookup(state, path):
+    return get(state, path, lookup) is not lookup
 
 
 def web_only_types(schema):
@@ -188,8 +202,19 @@ def check_template(doc, base_dir, schema, target="web", state=None):
 
     seen, navigates, tables = {}, [], set()
     web_only = web_only_types(schema)
+    inside = {id(sub) for el, _p, _q in elements(doc["root"]) if el["type"] == "repeat"
+              for sub, _r, _s in list(elements(el))[1:]}
     for el, path, parent in elements(doc["root"]):
         kind = el["type"]
+        if id(el) in inside:
+            if kind not in IN_REPEAT or (kind == "input" and el.get("secret")):
+                errs.append(f"{path}: {'secret input' if kind == 'input' else kind} is not allowed inside repeat")
+        elif relative(el):
+            errs.append(f"{path}: {{.…}} and path '.…' only work inside repeat")
+        if kind == "repeat" and state is not None:
+            items = get(state, el["items"][1:-1])
+            if items is not None and not isinstance(items, list):
+                errs.append(f"warning: {path}: items {el['items']} is not a list in the state file")
         if "id" in el:
             if el["id"] in seen:
                 errs.append(f"{path}: id '{el['id']}' already used at {seen[el['id']]}")
@@ -235,7 +260,7 @@ def check_template(doc, base_dir, schema, target="web", state=None):
     texts = [v for k, v in walk(doc["root"]) if isinstance(v, str) and k != "pattern"]
     paths = set()
     for k, v in walk(doc["root"]):
-        if isinstance(v, dict) and k in ("visible", "enabled", "active", "checked"):
+        if isinstance(v, dict) and k in ("visible", "enabled", "active", "checked") and not v["path"].startswith("."):
             paths.add(v["path"])
 
     keys = sorted({t[1:] for t in texts if t.startswith("@")})

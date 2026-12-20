@@ -193,6 +193,26 @@ class BrokenTemplates(unittest.TestCase):
         d["root"]["children"].append({"type": "input", "value": "{form.name}", "pattern": "^{abc}$"})
         self.assertEqual(check(d, state=STATE), [])
 
+    def test_repeat_rules(self):
+        d = broken()
+        d["root"]["children"].append({"type": "text", "text": "{.name}"})
+        self.assertProblem(d, "only work inside repeat")
+        d = broken()
+        d["root"]["children"].append({"type": "text", "text": "x", "visible": {"path": ".paid", "eq": True}})
+        self.assertProblem(d, "only work inside repeat")
+        d = broken()
+        d["root"]["children"].append({"type": "repeat", "items": "{contacts}", "children": [
+            {"type": "column", "children": [{"type": "input", "value": "{.pw}", "secret": True}, {"type": "repeat", "items": "{.x}", "children": [{"type": "text", "text": "{.}"}]}]}]})
+        errs = check(d)
+        self.assertTrue(any("secret input is not allowed inside repeat" in e for e in errs), errs)
+        self.assertTrue(any("repeat is not allowed inside repeat" in e for e in errs), errs)
+        d = broken()
+        d["root"]["children"].append({"type": "repeat", "items": "{contacts_total}", "children": [{"type": "text", "text": "{.}"}]})
+        self.assertProblem(d, "is not a list in the state file", state=STATE)
+        d = broken()
+        d["root"]["children"].append({"type": "repeat", "items": "contacts", "children": [{"type": "text", "text": "x"}]})
+        self.assertTrue(check(d))
+
 
 class Theme(unittest.TestCase):
     def test_default_theme_passes(self):

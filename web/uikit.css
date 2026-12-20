@@ -58,6 +58,7 @@ body {
 .uk-invalid { --wa-form-control-border-color: var(--uk-danger); }
 
 .uk-field { position: relative; }
+wa-input::part(input), wa-textarea::part(textarea) { text-align: var(--uk-align, start); } /* input align (R3.50) */
 .uk-suggest {
   position: absolute; left: 0; right: 0; top: 100%; z-index: 10;
   max-height: 14rem; overflow: auto;

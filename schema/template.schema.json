@@ -20,7 +20,7 @@
   "$defs": {
     "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
     "event": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$", "description": "Event name sent to the application. The template contains no logic." },
-    "binding": { "type": "string", "pattern": "^\\{[A-Za-z_][A-Za-z0-9_.]*\\}$", "description": "Path into the application state, e.g. {filter.text}." },
+    "binding": { "type": "string", "pattern": "^\\{(\\.|\\.?[A-Za-z_][A-Za-z0-9_.]*)\\}$", "description": "Path into the application state, e.g. {filter.text}. Inside repeat, {.name} and {.} refer to the entry." },
     "text": { "type": "string", "description": "Literal text, @key for a translation, {path} placeholders allowed in both." },
     "tooltip": { "$ref": "#/$defs/text", "description": "Hint shown on hover. The native program shows it on button, checkbox and switch only." },
     "shortcut": {
@@ -53,13 +53,13 @@
       "description": "true/false, {path} (truthy), {!path} (falsy) or a comparison.",
       "anyOf": [
         { "type": "boolean" },
-        { "type": "string", "pattern": "^\\{!?[A-Za-z_][A-Za-z0-9_.]*\\}$" },
+        { "type": "string", "pattern": "^\\{!?(\\.|\\.?[A-Za-z_][A-Za-z0-9_.]*)\\}$" },
         {
           "type": "object",
           "required": ["path"],
           "additionalProperties": false,
           "properties": {
-            "path": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$" },
+            "path": { "type": "string", "pattern": "^(\\.|\\.?[A-Za-z_][A-Za-z0-9_.]*)$" },
             "eq": {},
             "ne": {}
           }
@@ -92,7 +92,8 @@
         { "$ref": "#/$defs/el_richtext" },
         { "$ref": "#/$defs/el_embed" },
         { "$ref": "#/$defs/el_image" },
-        { "$ref": "#/$defs/el_tray" }
+        { "$ref": "#/$defs/el_tray" },
+        { "$ref": "#/$defs/el_repeat" }
       ]
     },
 
@@ -213,7 +214,24 @@
         "grow": { "$ref": "#/$defs/grow" },
         "text": { "$ref": "#/$defs/text" },
         "tooltip": { "$ref": "#/$defs/tooltip" },
-        "style": { "enum": ["normal", "heading", "subheading", "muted", "mono"] }
+        "style": { "enum": ["normal", "heading", "subheading", "muted", "mono"] },
+        "align": { "enum": ["start", "center", "end"], "description": "Text alignment, e.g. end for amounts." }
+      }
+    },
+    "el_repeat": {
+      "type": "object",
+      "description": "Draws its one child once per entry of the list in items, one below the other. Inside, {.name} and {.} refer to the entry, and events get data.index. Rebuilt only when the list's length changes. Allowed inside: row, column, grid, text, input (not secret), select, checkbox, switch, button, stat, progress, image.",
+      "required": ["type", "items", "children"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "repeat" },
+        "id": { "$ref": "#/$defs/id" },
+        "visible": { "$ref": "#/$defs/condition" },
+        "grow": { "$ref": "#/$defs/grow" },
+        "gap": { "$ref": "#/$defs/gap" },
+        "padding": { "$ref": "#/$defs/gap" },
+        "items": { "$ref": "#/$defs/binding", "description": "The list, e.g. {case.children}." },
+        "children": { "type": "array", "minItems": 1, "maxItems": 1, "items": { "$ref": "#/$defs/element" } }
       }
     },
     "el_input": {
@@ -230,6 +248,7 @@
         "label": { "$ref": "#/$defs/text" },
         "value": { "$ref": "#/$defs/binding" },
         "kind": { "enum": ["text", "number", "password", "date", "time", "datetime", "multiline"], "description": "date: YYYY-MM-DD, time: HH:MM, datetime: YYYY-MM-DDTHH:MM (local time) as string in the state." },
+        "align": { "enum": ["start", "center", "end"], "description": "Alignment of the text in the field, e.g. end for amounts." },
         "placeholder": { "$ref": "#/$defs/text" },
         "required": { "type": "boolean" },
         "min": { "type": "number" },

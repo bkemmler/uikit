@@ -195,6 +195,7 @@ function change(binding, value) {
 }
 
 function event(el, name, data) {
+  if (el._index !== undefined) data = { ...data, index: el._index }; // inside repeat
   if (name) send({ type: 'event', name, source: el.id, data });
 }
 
@@ -364,7 +365,32 @@ const ELEMENTS = {
 
   text(el) {
     const node = h({ heading: 'h2', subheading: 'h3' }[el.style] ?? 'div', `uk-text uk-text-${el.style ?? 'normal'}`);
+    if (el.align) node.style.textAlign = el.align;
     bindText(el.text, (v) => { node.textContent = v; });
+    return node;
+  },
+
+  // Rebuilt only when the list's length changes; values follow through the normal bindings of
+  // the expanded entries. What the old entries registered (watchers, checks, shortcuts) goes.
+  repeat(el, scope) {
+    const node = h('div', `uk-column uk-gap-${el.gap ?? 'm'} uk-pad-${el.padding ?? 'none'}`);
+    const list = core.bindingPath(el.items);
+    let length = -1;
+    let mine = { watchers: [], checks: [], keys: [] };
+    watch([list], () => {
+      const items = read(el.items);
+      const n = Array.isArray(items) ? items.length : 0;
+      if (n === length) return;
+      length = n;
+      ctx.watchers = ctx.watchers.filter((w) => !mine.watchers.includes(w));
+      for (const c of mine.checks) scope.splice(scope.indexOf(c), 1);
+      if (scope.shortcuts) scope.shortcuts = scope.shortcuts.filter((k) => !mine.keys.includes(k));
+      const w0 = ctx.watchers.length;
+      const c0 = scope.length;
+      const k0 = scope.shortcuts?.length ?? 0;
+      node.replaceChildren(...Array.from({ length: n }, (_, i) => render(core.expand(el.children[0], list, i), scope)));
+      mine = { watchers: ctx.watchers.slice(w0), checks: scope.slice(c0), keys: scope.shortcuts?.slice(k0) ?? [] };
+    });
     return node;
   },
 
@@ -372,6 +398,7 @@ const ELEMENTS = {
     const multi = el.kind === 'multiline';
     const ctl = h(multi ? 'wa-textarea' : 'wa-input');
     if (!multi) ctl.type = el.kind === 'datetime' ? 'datetime-local' : el.kind ?? (el.secret ? 'password' : 'text');
+    if (el.align) ctl.style.setProperty('--uk-align', el.align); // uikit.css hands it to the inner field
     const error = h('div', 'uk-error', { hidden: true });
     error.setAttribute('role', 'alert');
     const wrap = h('div', 'uk-field');

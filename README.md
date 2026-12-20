@@ -132,6 +132,13 @@ Additions of package D (2026-12-20):
 | `tray` element | directly in the window | Icon in the system tray: `icon` (PNG data URL or `{path}`), `tooltip`, `on_click` (left click, `source` = the tray id), `items` (menu on right click, like `menu` items). Linux only (StatusNotifierItem); without a tray host (e.g. GNOME without the AppIndicator extension) the program logs one line and runs on. | Linux only (web: ignored) |
 | `checked` | menu item | Condition; shows a tick in the main menu and the tray. The renderer never changes it, the application does (e.g. in the entry's `on_click`). | yes |
 
+Additions of package E2 (2026-12-20):
+
+| Property | Where | Meaning | Native |
+|---|---|---|---|
+| `repeat` element | anywhere | `{"type": "repeat", "items": "{list}", "children": [one child]}`, with `gap`/`padding`: draws the child once per list entry, one below the other. Inside, `{.field}` and `{.}` (also a condition `path` like `".paid"`) refer to the entry; `change` arrives with the full path (`list.2.field`), events from an entry carry `data.index`. The application adds and removes entries itself with `app.set("list", …)`; for an empty list use a `text` with `"visible": "{!list}"`. Allowed inside: `row`, `column`, `grid`, `text`, `input` (not `secret`), `select`, `checkbox`, `switch`, `button`, `stat`, `progress`, `image`. An `id` inside an entry is not unique. | not yet |
+| `align` | input, text | `start` (default), `center`, `end`, e.g. `end` for amounts. | not yet |
+
 Not planned for now: several windows, tray messages, tray on macOS/Windows, mouse position
 outside X11 (rest of package D); deep links, bulk edit, row groups, native tree and rich text
 (rest of package E). Never: free drawing surfaces and overlays.
@@ -405,6 +412,9 @@ Known limits of version 1: pages of a paged table load one after the other (100 
 while scrolling, so jumping to the end of 100,000 rows takes a while; column titles of a
 table follow a language switch only through the rebuild that `set_lang` triggers; values
 sent by a renderer are not type-checked by the library, the application must check them.
+A `repeat` rebuilds its entries only when the list's length changes (entries are matched by
+position), so a field inside loses the focus then; `{.x}` works in template strings, not inside
+`@key` translations. No `repeat` inside a `repeat`.
 
 ## Designer (stage 1)
 

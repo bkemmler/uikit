@@ -370,6 +370,18 @@ class AppTest(unittest.TestCase):
             {"type": "select", "value": "{s}", "options": [{"value": "a", "label": "A"}]}]}
         self.assertEqual(set(writable_paths(doc)), {"q", "s"})
 
+    def test_repeat_entries_are_writable_by_index(self):
+        from uikit.app import writable_paths, may_write
+        doc = {"type": "repeat", "items": "{rows}", "children": [{"type": "row", "children": [
+            {"type": "input", "value": "{.name}"}, {"type": "checkbox", "value": "{.}"}, {"type": "input", "value": "{q}"}]}]}
+        allowed = set(writable_paths(doc))
+        self.assertEqual(allowed, {"rows.*.name", "rows.*", "q"})
+        state = {"rows": [{"name": "a"}, {"name": "b"}]}
+        self.assertTrue(may_write("rows.1.name", allowed, state))
+        self.assertTrue(may_write("q", allowed, state))
+        for bad in ("rows.2.name", "rows.x.name", "rows.-1.name", "rows.1.other", "rows", None, 5):
+            self.assertFalse(may_write(bad, allowed, state), bad)
+
     def test_invalid_template_is_refused_at_start(self):
         doc = json.loads((CATALOG / "catalog.ui.json").read_text(encoding="utf-8"))
         doc["root"]["children"].append({"type": "blink"})

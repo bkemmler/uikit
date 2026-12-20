@@ -115,6 +115,11 @@ def writable_paths(node):
     if isinstance(node, dict):
         if node.get("type") == "progress":
             return
+        if node.get("type") == "repeat":  # {.x} inside -> "list.*.x", * = index of an existing entry
+            base = node["items"][1:-1] + ".*"
+            for p in writable_paths(node["children"]):
+                yield base + ("" if p == "." else p) if p.startswith(".") else p
+            return
         for k, v in node.items():
             if k in WRITABLE_PROPS and isinstance(v, str):
                 if v.startswith("{"):
@@ -124,6 +129,26 @@ def writable_paths(node):
     elif isinstance(node, list):
         for v in node:
             yield from writable_paths(v)
+
+
+def may_write(path, allowed, state):
+    """Is a renderer's change to path allowed? A * in an allowed path (repeat) stands for the
+    index of an entry that exists in state."""
+    if not isinstance(path, str):
+        return False
+    if path in allowed:
+        return True
+    segs = _split(path)
+    for a in allowed:
+        parts = a.split(".")
+        if "*" not in parts or len(parts) != len(segs):
+            continue
+        star = parts.index("*")
+        if parts[:star] == segs[:star] and parts[star + 1:] == segs[star + 1:] and segs[star].isdigit():
+            entries = get_path(state, ".".join(segs[:star]))
+            if isinstance(entries, list) and int(segs[star]) < len(entries):
+                return True
+    return False
 
 
 def remove_path(state, path):
@@ -582,10 +607,10 @@ class App:
         kind = msg["type"]
         if kind == "change":
             path = msg.get("path")
-            if path not in self._writable or "value" not in msg:
-                raise ProtocolError("bad_message", f"change to {path!r} is not allowed by the template")
-            mine = _is_me(path)
+            mine = isinstance(path, str) and _is_me(path)
             with self._lock:
+                if not may_write(path, self._writable, self._store(conn.user) if mine else self.state) or "value" not in msg:
+                    raise ProtocolError("bad_message", f"change to {path!r} is not allowed by the template")
                 set_path(self._store(conn.user) if mine else self.state, path, msg["value"])
                 self._broadcast({"type": "patch", "ops": [{"path": path, "value": msg["value"]}]}, skip=conn,
                                 conns=self._user_conns(conn.user) if mine else None)

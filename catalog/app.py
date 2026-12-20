@@ -169,6 +169,22 @@ def main():
     def healthz(request):  # own HTTP path, e.g. for a monitoring system
         return 200, {"ok": True, "devices": len(app.get("devices"))}
 
+    def contacts_total():
+        app.set("contacts_total", f"{sum(c.get('amount') or 0 for c in app.get('contacts')):.2f}")
+
+    @app.on("contacts.add")
+    def contacts_add(data):  # repeat: a longer list is all it takes, no new template
+        app.set("contacts", app.get("contacts") + [{"name": "", "amount": None, "paid": False}])
+
+    @app.on("contacts.remove")
+    def contacts_remove(data):  # data.index: the entry whose button was clicked
+        app.set("contacts", [c for i, c in enumerate(app.get("contacts")) if i != data.get("index")])
+        contacts_total()
+
+    @app.on("contacts.changed")
+    def contacts_changed(data):
+        contacts_total()
+
     @app.on("form.delete")
     def delete(data):
         app.notify("@msg.deleted", "warning")

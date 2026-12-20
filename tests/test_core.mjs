@@ -60,6 +60,21 @@ test('affects: same path, parent or child, but not a sibling with the same prefi
   assert.equal(core.affects('form.port', 'form.name'), false);
 });
 
+test('expand: {.x}, {!.x}, {.} and path .x become absolute, nested elements get _index', () => {
+  const el = { type: 'row', visible: { path: '.paid', eq: true }, children: [
+    { type: 'input', value: '{.name}', label: 'Name {q}' },
+    { type: 'checkbox', value: '{.}', disabled: '{!.paid}' }] };
+  const out = core.expand(el, 'rows', 2);
+  assert.deepEqual(out.visible, { path: 'rows.2.paid', eq: true });
+  assert.equal(out.children[0].value, '{rows.2.name}');
+  assert.equal(out.children[0].label, 'Name {q}');
+  assert.equal(out.children[1].value, '{rows.2}');
+  assert.equal(out.children[1].disabled, '{!rows.2.paid}');
+  assert.equal(out._index, 2);
+  assert.equal(out.children[1]._index, 2);
+  assert.equal(el.children[0].value, '{.name}');
+});
+
 test('valid: required, number range, length, pattern', () => {
   assert.equal(core.valid({ required: true }, ''), false);
   assert.equal(core.valid({ required: true }, null), false);

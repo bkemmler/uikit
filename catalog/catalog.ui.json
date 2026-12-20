@@ -117,7 +117,40 @@
                   { "type": "button", "text": "@btn.delete", "variant": "danger", "on_click": "form.delete", "shortcut": "Delete", "enabled": { "path": "form.kind", "ne": "server" } }
                 ]
               },
-              { "type": "text", "text": "@form.summary", "style": "subheading" }
+              { "type": "text", "text": "@form.summary", "style": "subheading" },
+              {
+                "type": "column",
+                "title": "@contacts.card",
+                "children": [
+                  { "type": "text", "text": "@contacts.empty", "style": "muted", "visible": "{!contacts}" },
+                  {
+                    "type": "repeat",
+                    "items": "{contacts}",
+                    "gap": "s",
+                    "children": [
+                      {
+                        "type": "row",
+                        "gap": "s",
+                        "align": "end",
+                        "children": [
+                          { "type": "input", "label": "@contacts.name", "value": "{.name}", "grow": 2 },
+                          { "type": "input", "label": "@contacts.amount", "value": "{.amount}", "kind": "number", "align": "end", "grow": 1, "on_change": "contacts.changed" },
+                          { "type": "checkbox", "label": "@contacts.paid", "value": "{.paid}" },
+                          { "type": "button", "text": "@contacts.remove", "on_click": "contacts.remove" }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "row",
+                    "gap": "s",
+                    "children": [
+                      { "type": "button", "text": "@contacts.add", "on_click": "contacts.add" },
+                      { "type": "text", "text": "@contacts.total", "align": "end", "grow": 1 }
+                    ]
+                  }
+                ]
+              }
             ]
           },
           {
