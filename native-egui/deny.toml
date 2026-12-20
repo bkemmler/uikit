@@ -21,3 +21,7 @@ allow = [
 ]
 confidence-threshold = 0.93
 unused-allowed-license = "allow"
+
+# our own crate (publish = false) carries no licence field; the rule is about dependencies
+[licenses.private]
+ignore = true
