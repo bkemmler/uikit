@@ -11,3 +11,4 @@ output/
 __pycache__/
 .scratch/
 native/target/
+native-egui/target/

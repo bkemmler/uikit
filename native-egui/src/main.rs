@@ -1,0 +1,1158 @@
+//! uikit native display program, egui prototype (REQUIREMENTS.md R12): shows the template of a
+//! uikit application in an egui window. Same command line, environment and protocol as the
+//! Slint program in native/ (docs/protocol.md), so the application needs no change.
+//!
+//! Immediate mode: every frame `draw` walks the template tree and reads the state directly;
+//! there is no generated markup and no property cache. Only what egui cannot keep by itself
+//! (typed text, table pages, local sort, unbound selections) lives in `Rt`.
+//!
+//! Threads: the main thread owns the window and the state. The socket thread sends what the
+//! window queued and hands incoming messages over a channel, then wakes the window with
+//! `request_repaint`.
+mod rules;
+
+use eframe::egui;
+use egui_extras::{Column, TableBuilder};
+use serde_json::{json, Value as J};
+use std::collections::{HashMap, HashSet};
+use std::net::TcpStream;
+use std::rc::Rc;
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tungstenite::{Message, WebSocket};
+
+const USAGE: &str = "uikit-native-egui: native display program of the uikit framework (egui prototype).
+
+It is started by a uikit application, not by hand. Environment:
+  UIKIT_URL    address of the application, e.g. http://127.0.0.1:8123/   (required)
+  UIKIT_TOKEN  access token of the application
+  UIKIT_DUMP   ignored (the Slint program writes its generated markup there; this one has none)
+
+Exit codes: 0 window or application closed, 1 connection or protocol error,
+2 the template cannot be shown (invalid, or it uses web-only elements).";
+
+const PAGE: usize = 100;
+/// Errors after which the program ends (docs/protocol.md).
+const FATAL: &[&str] = &["protocol_mismatch", "bad_token", "template_invalid", "web_only"];
+/// Element types this renderer accepts (same list as native/src/markup.rs; the ones it does not
+/// draw yet show as "[type]"). Everything else is refused (protocol: web_only, R4.5).
+const TYPES: &[&str] = &[
+    "window", "row", "column", "grid", "tabs", "tab", "split", "text", "input", "select", "checkbox",
+    "switch", "button", "stat", "progress", "table", "menu", "toolbar", "dialog", "statusbar", "image",
+];
+const LIVE: Duration = Duration::from_millis(150);
+const ROW_HEIGHT: f32 = 22.0;
+// Only fonts under free licences that need no notice in the program (R12.2); egui's bundled
+// fonts are switched off in Cargo.toml.
+const SANS: &[&str] = &[
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+];
+const MONO: &[&str] = &[
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+];
+
+fn kids(el: &J) -> &[J] {
+    el["children"].as_array().map(Vec::as_slice).unwrap_or(&[])
+}
+
+/// Elements this renderer cannot show, e.g. "chart (id 'load')".
+fn unsupported(el: &J) -> Vec<String> {
+    let mut out = Vec::new();
+    let ty = el["type"].as_str().unwrap_or("?");
+    if !TYPES.contains(&ty) {
+        out.push(match el["id"].as_str() {
+            Some(id) => format!("{ty} (id '{id}')"),
+            None => ty.to_string(),
+        });
+    }
+    for child in kids(el) {
+        out.extend(unsupported(child));
+    }
+    out
+}
+
+/// One element of the template, numbered in tree order (window = 0).
+struct Node {
+    /// The element without its children.
+    el: J,
+    kids: Vec<usize>,
+    /// Number of the window or dialog whose inputs are validated together with this element.
+    scope: usize,
+}
+
+fn flatten(el: &J, scope: usize, out: &mut Vec<Node>) -> usize {
+    let n = out.len();
+    let mut own = el.clone();
+    own.as_object_mut().map(|o| o.remove("children"));
+    out.push(Node { el: own, kids: Vec::new(), scope });
+    let inner = if el["type"] == "dialog" { n } else { scope };
+    let list = kids(el).iter().map(|c| flatten(c, inner, out)).collect();
+    out[n].kids = list;
+    n
+}
+
+fn row_key(el: &J) -> &str {
+    el["row_key"].as_str().unwrap_or("id")
+}
+
+/// The tab to show: the active one if it is visible, else the first visible one (R3.27).
+fn shown_tab(active: usize, visible: &[bool]) -> Option<usize> {
+    if visible.get(active) == Some(&true) {
+        Some(active)
+    } else {
+        visible.iter().position(|v| *v)
+    }
+}
+
+/// Marks of a table cell as (text, colour name); same rule as badges() in web/core.js (R3.21).
+fn badges(value: Option<&J>, map: &J) -> Vec<(String, String)> {
+    let items = match value {
+        Some(J::Array(list)) => list.iter().collect(),
+        Some(v) => vec![v],
+        None => vec![],
+    };
+    items
+        .into_iter()
+        .filter(|v| !v.is_null() && *v != "")
+        .map(|v| {
+            let text = rules::show(Some(v));
+            let color = map[text.as_str()].as_str().unwrap_or("neutral").to_string();
+            (text, color)
+        })
+        .collect()
+}
+
+/// Rows of a paged table: fetched from the application in pages while the user scrolls.
+struct Paged {
+    tx: Sender<String>,
+    id: String,
+    // shortcut: pages that were scrolled past stay in memory; drop far-away pages when a
+    // table with millions of rows is scrolled through completely.
+    pages: HashMap<usize, Vec<J>>,
+    asked: HashSet<usize>,
+    total: usize,
+    sort: J,
+}
+
+impl Paged {
+    fn new(tx: Sender<String>, id: &str) -> Self {
+        Paged { tx, id: id.to_string(), pages: HashMap::new(), asked: HashSet::new(), total: 0, sort: J::Null }
+    }
+
+    fn request(&mut self, offset: usize) {
+        if self.asked.insert(offset) {
+            let mut msg = json!({"type": "rows_request", "id": self.id, "offset": offset, "count": PAGE});
+            if !self.sort.is_null() {
+                msg["sort"] = self.sort.clone();
+            }
+            let _ = self.tx.send(msg.to_string());
+        }
+    }
+
+    /// A row if its page is here, without asking for it.
+    fn peek(&self, row: usize) -> Option<&J> {
+        self.pages.get(&(row / PAGE * PAGE)).and_then(|p| p.get(row % PAGE))
+    }
+
+    /// A row for drawing: a missing page is asked for, the row stays empty until it arrives.
+    fn row(&mut self, row: usize) -> Option<&J> {
+        let page = row / PAGE * PAGE;
+        if row < self.total && !self.pages.contains_key(&page) {
+            self.request(page);
+        }
+        self.peek(row)
+    }
+
+    fn clear(&mut self) {
+        self.pages.clear();
+        self.asked.clear();
+        self.request(0);
+    }
+
+    fn fill(&mut self, msg: &J) {
+        if msg["reset"] == true {
+            return self.clear();
+        }
+        let offset = msg["offset"].as_u64().unwrap_or(0) as usize;
+        if offset % PAGE != 0 || !self.asked.contains(&offset) {
+            return; // only what was asked for is taken
+        }
+        self.pages.insert(offset, msg["rows"].as_array().cloned().unwrap_or_default());
+        self.total = msg["total"].as_u64().unwrap_or(0) as usize;
+    }
+}
+
+struct Rt {
+    tx: Sender<String>,
+    /// Incoming messages; None: the connection is gone.
+    rx: Receiver<Option<String>>,
+    nodes: Rc<Vec<Node>>,
+    theme: J,
+    /// Light/dark from the init message, applied in the next frame.
+    mode: Option<String>,
+    state: J,
+    i18n: J,
+    lang: String,
+    title: String,
+    /// Text of each input as typed, and what was last taken from or written to the state.
+    text: HashMap<usize, String>,
+    shown: HashMap<usize, String>,
+    /// Live inputs with keys typed but not sent yet: time of the last key.
+    edited: HashMap<usize, Instant>,
+    /// Message of the input's own validation; empty when it passed.
+    errors: HashMap<usize, String>,
+    /// Values of elements that are not bound to the state.
+    tab: HashMap<usize, usize>,
+    flags: HashMap<usize, bool>,
+    sel: HashMap<usize, J>,
+    /// Local sort order of tables that are not paged: column key, descending.
+    sort: HashMap<usize, (String, bool)>,
+    /// Selection of each table in the last frame, to scroll to a new one (R3.34).
+    last_sel: HashMap<usize, J>,
+    paged: HashMap<usize, Paged>,
+    focus: Option<usize>,
+    toast: Option<(String, String, Option<Instant>)>,
+    quit: bool,
+    code: Rc<std::cell::Cell<i32>>,
+}
+
+impl Rt {
+    fn send(&self, msg: J) {
+        let _ = self.tx.send(msg.to_string());
+    }
+
+    fn txt(&self, v: &J) -> String {
+        v.as_str().map(|s| rules::text(s, &self.i18n, &self.state)).unwrap_or_default()
+    }
+
+    fn on(&self, el: &J, key: &str) -> bool {
+        rules::cond(el.get(key), &self.state)
+    }
+
+    /// Writes a value into the state and tells the application; false if nothing changed.
+    fn change(&mut self, path: &str, value: J) -> bool {
+        if rules::same(rules::get(&self.state, path).unwrap_or(&J::Null), &value) {
+            return false;
+        }
+        rules::apply_patch(&mut self.state, &[json!({"path": path, "value": value})]);
+        self.send(json!({"type": "change", "path": path, "value": value}));
+        true
+    }
+
+    fn event(&self, name: &J, source: &J, data: Option<J>) {
+        if let Some(name) = name.as_str() {
+            let mut msg = json!({"type": "event", "name": name});
+            if !source.is_null() {
+                msg["source"] = source.clone();
+            }
+            if let Some(data) = data {
+                msg["data"] = data;
+            }
+            self.send(msg);
+        }
+    }
+
+    /// Bound: writes the value and says whether it changed. Unbound: always true.
+    fn changed(&mut self, el: &J, key: &str, value: &J) -> bool {
+        match rules::binding(el, key) {
+            Some(path) => self.change(&path, value.clone()),
+            None => true,
+        }
+    }
+
+    /// The rows of a table that is not paged, in the order they are shown.
+    // shortcut: rows are cloned and sorted every frame; use a paged table from a few thousand rows on.
+    fn rows(&self, n: usize, el: &J) -> Vec<J> {
+        let mut rows = rules::binding(el, "rows")
+            .and_then(|p| rules::get(&self.state, &p).and_then(J::as_array).cloned())
+            .unwrap_or_default();
+        if let Some((key, descending)) = self.sort.get(&n) {
+            rows.sort_by(|a, b| {
+                let order = match (a[key].as_f64(), b[key].as_f64()) {
+                    (Some(x), Some(y)) => x.total_cmp(&y),
+                    _ => rules::show(a.get(key)).cmp(&rules::show(b.get(key))),
+                };
+                if *descending { order.reverse() } else { order }
+            });
+        }
+        rows
+    }
+
+    fn key_at(&self, n: usize, el: &J, row: usize) -> Option<J> {
+        let data = match self.paged.get(&n) {
+            Some(paged) => paged.peek(row).cloned(),
+            None => self.rows(n, el).get(row).cloned(),
+        };
+        data.and_then(|d| d.get(row_key(el)).cloned())
+    }
+
+    fn selected(&self, n: usize, el: &J) -> J {
+        match rules::binding(el, "selected") {
+            Some(path) => rules::get(&self.state, &path).cloned(),
+            None => self.sel.get(&n).cloned(),
+        }
+        .unwrap_or(J::Null)
+    }
+
+    /// The secret inputs of a window or dialog as {"secrets": {id: text}}; empties them.
+    fn take_secrets(&mut self, nodes: &[Node], scope: usize) -> Option<J> {
+        let mut secrets = serde_json::Map::new();
+        for (n, node) in nodes.iter().enumerate() {
+            if node.scope == scope && node.el["type"] == "input" && node.el["secret"] == true {
+                let text = self.text.remove(&n).unwrap_or_default();
+                secrets.insert(node.el["id"].as_str().unwrap_or("").to_string(), J::String(text));
+            }
+        }
+        (!secrets.is_empty()).then(|| json!({"secrets": secrets}))
+    }
+
+    /// Checks one input and shows or clears its message.
+    fn check(&mut self, n: usize, el: &J) -> bool {
+        let text = self.text.get(&n).cloned().unwrap_or_default();
+        let off = |key: &str| el.get(key).is_some_and(|c| !rules::cond(Some(c), &self.state));
+        let ok = off("visible") || off("enabled") || rules::valid(el, &rules::typed(el, &text));
+        let message = match (ok, el["message"].as_str()) {
+            (true, _) => String::new(),
+            (false, Some(m)) => rules::text(m, &self.i18n, &self.state),
+            (false, None) if self.lang == "de" => "Ungültiger Wert".to_string(),
+            (false, None) => "Invalid value".to_string(),
+        };
+        self.errors.insert(n, message);
+        ok
+    }
+
+    /// Checks all inputs of a window or dialog; all of them, so that every message shows.
+    fn validate(&mut self, nodes: &[Node], scope: usize) -> bool {
+        let mut ok = true;
+        for (n, node) in nodes.iter().enumerate() {
+            if node.scope == scope && node.el["type"] == "input" {
+                ok &= self.check(n, &node.el);
+            }
+        }
+        ok
+    }
+
+    /// Takes over the typed text of one bound input if it differs from what was last set.
+    fn commit(&mut self, n: usize, el: &J) {
+        self.edited.remove(&n);
+        let Some(path) = rules::binding(el, "value") else { return };
+        let text = self.text.get(&n).cloned().unwrap_or_default();
+        if self.shown.get(&n) == Some(&text) {
+            return;
+        }
+        let value = rules::typed(el, &text);
+        self.shown.insert(n, text);
+        let changed = self.change(&path, value.clone());
+        self.check(n, el);
+        if changed {
+            self.event(&el["on_change"], &el["id"], Some(json!({"value": value})));
+        }
+    }
+
+    /// Takes over what the user typed in any input; runs before every event.
+    fn flush(&mut self, nodes: &[Node]) {
+        for (n, node) in nodes.iter().enumerate() {
+            if node.el["type"] == "input" {
+                self.commit(n, &node.el);
+            }
+        }
+    }
+
+    fn click(&mut self, n: usize, nodes: &[Node]) {
+        self.flush(nodes);
+        let node = &nodes[n];
+        if node.el["validate"] != true || self.validate(nodes, node.scope) {
+            let secrets = self.take_secrets(nodes, node.scope);
+            self.event(&node.el["on_click"], &node.el["id"], secrets);
+        }
+    }
+
+    /// Enter in a single-line input.
+    fn submit(&mut self, n: usize, nodes: &[Node]) {
+        let node = &nodes[n];
+        // without on_submit, Enter clicks the default button of the window or dialog
+        let default = nodes.iter().position(|b| b.scope == node.scope && b.el["type"] == "button" && b.el["default"] == true);
+        match default.filter(|_| !node.el["on_submit"].is_string()) {
+            // shortcut: only the button's own visible/enabled count, not those of its parents
+            Some(k) => {
+                if self.on(&nodes[k].el, "visible") && self.on(&nodes[k].el, "enabled") {
+                    self.click(k, nodes);
+                }
+            }
+            None => {
+                self.flush(nodes);
+                if self.validate(nodes, node.scope) {
+                    let secrets = self.take_secrets(nodes, node.scope);
+                    self.event(&node.el["on_submit"], &node.el["id"], secrets);
+                }
+            }
+        }
+    }
+
+    /// Builds the element tree for an init message and replaces the one shown so far.
+    fn build(&mut self, init: &J) -> Result<(), (&'static str, String)> {
+        if init["protocol"] != 1 {
+            return Err(("protocol_mismatch", format!("this program speaks protocol 1, the application {}", init["protocol"])));
+        }
+        let template = &init["template"];
+        if template["uikit"] != 1 || template["root"]["type"] != "window" {
+            return Err(("template_invalid", "not a uikit template of format 1 with a window as root".into()));
+        }
+        let missing = unsupported(&template["root"]);
+        if !missing.is_empty() {
+            return Err(("web_only", format!("the native renderer cannot show: {}", missing.join(", "))));
+        }
+        let mut nodes = Vec::new();
+        flatten(&template["root"], 0, &mut nodes);
+        self.paged.clear();
+        for (n, node) in nodes.iter().enumerate() {
+            if node.el["type"] == "table" && node.el["paged"] == true {
+                let mut paged = Paged::new(self.tx.clone(), node.el["id"].as_str().unwrap_or(""));
+                paged.request(0);
+                self.paged.insert(n, paged);
+            }
+        }
+        self.nodes = Rc::new(nodes);
+        self.theme = init["theme"].clone();
+        self.mode = Some(init["mode"].as_str().unwrap_or("system").to_string());
+        self.state = init["state"].clone();
+        self.i18n = init["i18n"].clone();
+        self.lang = init["lang"].as_str().unwrap_or("en").to_string();
+        // shortcut: a new init (language, light/dark) forgets typed text and local table
+        // settings, like the Slint program that opens a new window.
+        for map in [&mut self.text, &mut self.shown, &mut self.errors] {
+            map.clear();
+        }
+        self.edited.clear();
+        self.tab.clear();
+        self.flags.clear();
+        self.sel.clear();
+        self.sort.clear();
+        self.last_sel.clear();
+        Ok(())
+    }
+
+    /// A message of the application.
+    fn on_message(&mut self, text: &str) {
+        let Ok(msg) = serde_json::from_str::<J>(text) else {
+            return self.send(json!({"type": "error", "code": "bad_message", "message": "not JSON"}));
+        };
+        match msg["type"].as_str().unwrap_or("") {
+            "init" => {
+                if let Err((code, message)) = self.build(&msg) {
+                    eprintln!("uikit-native-egui: {code}: {message}");
+                    self.send(json!({"type": "error", "code": code, "message": message}));
+                    self.code.set(2);
+                    self.quit = true;
+                }
+            }
+            "patch" => rules::apply_patch(&mut self.state, msg["ops"].as_array().map(Vec::as_slice).unwrap_or(&[])),
+            "rows" => {
+                if let Some(paged) = self.paged.values_mut().find(|p| msg["id"] == p.id.as_str()) {
+                    paged.fill(&msg);
+                }
+            }
+            "notify" => {
+                let level = msg["level"].as_str().unwrap_or("info").to_string();
+                let text = rules::text(msg["text"].as_str().unwrap_or(""), &self.i18n, &self.state);
+                let seconds = msg["timeout"].as_f64().unwrap_or(if level == "error" { 0.0 } else { 4.0 });
+                let until = (seconds > 0.0).then(|| Instant::now() + Duration::from_secs_f64(seconds));
+                // shortcut: one message at a time, a new one replaces the one shown
+                self.toast = Some((text, level, until));
+            }
+            "focus" => {
+                // shortcut: only input fields take the focus, as in the Slint program
+                self.focus = self.nodes.iter().position(|node| node.el["type"] == "input" && node.el["id"] == msg["id"]);
+            }
+            "choose_file" => {
+                // shortcut: no file dialog in the prototype (rfd pulls in GTK or a portal; licence
+                // check pending); the application gets "cancelled".
+                eprintln!("uikit-native-egui: choose_file: no file dialog in this prototype, answered as cancelled");
+                self.event(&msg["event"], &J::Null, Some(json!({"path": null})));
+            }
+            "download" => eprintln!("uikit-native-egui: download '{}' ignored: only the web renderer saves files", rules::show(msg.get("name"))),
+            "close" => self.quit = true,
+            "error" => {
+                let code = msg["code"].as_str().unwrap_or("");
+                eprintln!("uikit-native-egui: error from the application: {code}: {}", rules::show(msg.get("message")));
+                if FATAL.contains(&code) {
+                    self.code.set(1);
+                    self.quit = true;
+                }
+            }
+            other => self.send(json!({"type": "error", "code": "unknown_type", "message": format!("unknown message type '{other}'")})),
+        }
+    }
+
+    /// Draws element `n` and its children, if it is visible.
+    fn draw(&mut self, ui: &mut egui::Ui, n: usize) {
+        let nodes = self.nodes.clone();
+        let el = &nodes[n].el;
+        if !self.on(el, "visible") {
+            return;
+        }
+        let enabled = self.on(el, "enabled");
+        // enabled also reaches the children: egui greys out everything inside
+        ui.push_id(n, |ui| {
+            ui.add_enabled_ui(enabled, |ui| self.element(ui, n, &nodes));
+        });
+    }
+
+    fn children(&mut self, ui: &mut egui::Ui, node: &Node) {
+        for &k in &node.kids {
+            self.draw(ui, k);
+        }
+    }
+
+    fn element(&mut self, ui: &mut egui::Ui, n: usize, nodes: &[Node]) {
+        let node = &nodes[n];
+        let el = &node.el;
+        let ty = el["type"].as_str().unwrap_or("");
+        if matches!(ty, "column" | "grid") && el["title"].is_string() {
+            // card: frame and heading around the box
+            let title = self.txt(&el["title"]);
+            ui.group(|ui| {
+                ui.strong(title);
+                self.layout(ui, n, nodes);
+            });
+            return;
+        }
+        match ty {
+            "window" | "column" | "row" | "toolbar" | "statusbar" | "grid" => self.layout(ui, n, nodes),
+            "text" => {
+                let t = self.txt(&el["text"]);
+                match el["style"].as_str() {
+                    Some("heading") => ui.heading(t),
+                    Some("subheading") => ui.strong(t),
+                    Some("muted") => ui.weak(t),
+                    Some("mono") => ui.monospace(t),
+                    _ => ui.label(t),
+                };
+            }
+            "button" => {
+                if ui.button(self.txt(&el["text"])).clicked() {
+                    self.click(n, nodes);
+                }
+            }
+            "input" => self.input(ui, n, nodes),
+            "checkbox" | "switch" => {
+                let path = rules::binding(el, "value");
+                let mut on = match &path {
+                    Some(p) => rules::truthy(rules::get(&self.state, p)),
+                    None => self.flags.get(&n).copied().unwrap_or(false),
+                };
+                if ui.checkbox(&mut on, self.txt(&el["label"])).changed() {
+                    self.flush(nodes);
+                    self.flags.insert(n, on);
+                    let value = J::Bool(on);
+                    if self.changed(el, "value", &value) {
+                        self.event(&el["on_change"], &el["id"], Some(json!({"value": value})));
+                    }
+                }
+            }
+            "tabs" => self.tabs(ui, n, nodes),
+            "table" => self.table(ui, n, nodes),
+            "dialog" => {
+                // shortcut: the dialog is drawn in place, not as a window over the others
+                if !el.get("open").is_some_and(|c| rules::cond(Some(c), &self.state)) {
+                    self.take_secrets(nodes, n); // a closed dialog forgets its secret fields
+                    return;
+                }
+                let title = self.txt(&el["title"]);
+                ui.group(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.weak("[dialog]");
+                        ui.strong(title);
+                    });
+                    self.children(ui, node);
+                    if ui.button("✕").clicked() {
+                        self.flush(nodes);
+                        self.take_secrets(nodes, n);
+                        if self.changed(el, "open", &J::Bool(false)) {
+                            self.event(&el["on_close"], &el["id"], None);
+                        }
+                    }
+                });
+            }
+            _ => {
+                // not drawn yet: a marker, and the children (if any) as usual
+                ui.weak(format!("[{ty}]"));
+                self.children(ui, node);
+            }
+        }
+    }
+
+    // shortcut: `grow`, `gap`, `padding` and `align` are ignored; egui's own spacing applies.
+    fn layout(&mut self, ui: &mut egui::Ui, n: usize, nodes: &[Node]) {
+        let node = &nodes[n];
+        match node.el["type"].as_str().unwrap_or("") {
+            "row" | "toolbar" | "statusbar" => {
+                ui.horizontal_wrapped(|ui| self.children(ui, node));
+            }
+            "grid" => {
+                let columns = node.el["columns"].as_u64().unwrap_or(1).clamp(1, 12) as usize;
+                egui::Grid::new(("grid", n)).num_columns(columns).show(ui, |ui| {
+                    let mut i = 0;
+                    for &k in &node.kids {
+                        if self.on(&nodes[k].el, "visible") {
+                            self.draw(ui, k);
+                            i += 1;
+                            if i % columns == 0 {
+                                ui.end_row();
+                            }
+                        }
+                    }
+                });
+            }
+            _ => {
+                ui.vertical(|ui| self.children(ui, node));
+            }
+        }
+    }
+
+    fn input(&mut self, ui: &mut egui::Ui, n: usize, nodes: &[Node]) {
+        let el = &nodes[n].el;
+        // the state moved on (init, patch): the field follows unless keys are waiting to be sent
+        let from_state = rules::binding(el, "value").map(|p| rules::show(rules::get(&self.state, &p))).unwrap_or_default();
+        if self.shown.get(&n) != Some(&from_state) && !self.edited.contains_key(&n) {
+            self.text.insert(n, from_state.clone());
+            self.shown.insert(n, from_state);
+        }
+        let multiline = el["kind"] == "multiline";
+        let label = el.get("label").map(|l| self.txt(l));
+        let hint = self.txt(&el["placeholder"]);
+        let app_error = self.txt(&el["error"]);
+        let mut text = self.text.remove(&n).unwrap_or_default();
+        let response = ui
+            .vertical(|ui| {
+                if let Some(label) = label {
+                    ui.label(label);
+                }
+                let edit = if multiline { egui::TextEdit::multiline(&mut text) } else { egui::TextEdit::singleline(&mut text) };
+                let edit = edit.id_salt(("input", n)).password(el["kind"] == "password" || el["secret"] == true).hint_text(hint);
+                let response = ui.add(edit);
+                let own = self.errors.get(&n).filter(|m| !m.is_empty()).cloned();
+                if let Some(message) = own.or((!app_error.is_empty()).then_some(app_error)) {
+                    ui.colored_label(ui.visuals().error_fg_color, message);
+                }
+                response
+            })
+            .inner;
+        self.text.insert(n, text);
+        if self.focus == Some(n) {
+            response.request_focus();
+            self.focus = None;
+        }
+        if response.gained_focus() {
+            self.event(&el["on_focus"], &el["id"], None);
+        }
+        if response.changed() && el["live"] == true {
+            self.edited.insert(n, Instant::now());
+        }
+        if response.lost_focus() {
+            self.commit(n, el);
+            if !multiline && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                self.submit(n, nodes);
+            }
+        }
+    }
+
+    fn tabs(&mut self, ui: &mut egui::Ui, n: usize, nodes: &[Node]) {
+        let node = &nodes[n];
+        let el = &node.el;
+        let active = match rules::binding(el, "value") {
+            Some(p) => rules::get(&self.state, &p).and_then(J::as_u64).unwrap_or(0) as usize,
+            None => self.tab.get(&n).copied().unwrap_or(0),
+        };
+        let visible: Vec<bool> = node.kids.iter().map(|&k| self.on(&nodes[k].el, "visible")).collect();
+        let Some(shown) = shown_tab(active, &visible) else { return };
+        // a hidden active tab: the first visible one is opened, and the application hears of it
+        let mut pick = (shown != active).then_some(shown);
+        ui.horizontal_wrapped(|ui| {
+            for (i, &k) in node.kids.iter().enumerate() {
+                if visible[i] {
+                    let title = self.txt(&nodes[k].el["title"]);
+                    let enabled = self.on(&nodes[k].el, "enabled");
+                    if ui.add_enabled_ui(enabled, |ui| ui.selectable_label(i == shown, title)).inner.clicked() {
+                        pick = Some(i);
+                    }
+                }
+            }
+        });
+        ui.separator();
+        if let Some(i) = pick.filter(|i| *i != active) {
+            self.flush(nodes);
+            self.tab.insert(n, i);
+            let value = json!(i);
+            if self.changed(el, "value", &value) {
+                self.event(&el["on_change"], &el["id"], Some(json!({"value": value})));
+            }
+        }
+        let tab = &nodes[node.kids[pick.unwrap_or(shown)]];
+        ui.push_id(("tab", pick.unwrap_or(shown)), |ui| self.children(ui, tab));
+    }
+
+    fn table(&mut self, ui: &mut egui::Ui, n: usize, nodes: &[Node]) {
+        let el = &nodes[n].el;
+        let state = &self.state;
+        let columns: Vec<&J> = el["columns"]
+            .as_array()
+            .map(|c| c.iter().filter(|c| rules::cond(c.get("visible"), state)).collect())
+            .unwrap_or_default();
+        let titles: Vec<String> = columns.iter().map(|c| self.txt(&c["title"])).collect();
+        let key = row_key(el);
+        let selected = self.selected(n, el);
+        let sort = match self.paged.get(&n) {
+            Some(p) => p.sort["key"].as_str().map(|k| (k.to_string(), p.sort["dir"] == "desc")),
+            None => self.sort.get(&n).cloned(),
+        };
+        let rows = if self.paged.contains_key(&n) { Vec::new() } else { self.rows(n, el) };
+        // R3.34: a selection the application made is scrolled into view
+        let scroll_to = match self.last_sel.insert(n, selected.clone()) {
+            Some(last) if rules::same(&last, &selected) => None,
+            _ => rows.iter().position(|r| rules::same(&r[key], &selected)),
+        };
+        let dark = ui.visuals().dark_mode;
+        let palette = self.theme[if dark { "dark" } else { "light" }].clone();
+        let mut paged = self.paged.get_mut(&n);
+        let total = paged.as_ref().map_or(rows.len(), |p| p.total);
+        let (mut sort_click, mut select, mut activate) = (None, None, None);
+
+        // shortcut: fixed height of 300 px; a table that fills the window needs the `grow` layout
+        let mut builder = TableBuilder::new(ui).id_salt(("table", n)).striped(true).sense(egui::Sense::click()).max_scroll_height(300.0);
+        for c in &columns {
+            builder = builder.column(match c["width"].as_f64() {
+                Some(w) => Column::initial(w as f32).resizable(true).clip(true),
+                None => Column::remainder().at_least(80.0).clip(true),
+            });
+        }
+        if let Some(row) = scroll_to {
+            builder = builder.scroll_to_row(row, None);
+        }
+        builder
+            .header(ROW_HEIGHT + 4.0, |mut header| {
+                for (c, title) in columns.iter().zip(&titles) {
+                    header.col(|ui| {
+                        let k = c["key"].as_str().unwrap_or("");
+                        let arrow = match &sort {
+                            Some((s, desc)) if s == k => if *desc { " ▼" } else { " ▲" },
+                            _ => "",
+                        };
+                        let label = egui::RichText::new(format!("{title}{arrow}")).strong();
+                        if c["sortable"] == true {
+                            if ui.selectable_label(false, label).clicked() {
+                                sort_click = Some(k.to_string());
+                            }
+                        } else {
+                            ui.label(label);
+                        }
+                    });
+                }
+            })
+            .body(|body| {
+                body.rows(ROW_HEIGHT, total, |mut row| {
+                    let i = row.index();
+                    let data = match paged.as_mut() {
+                        Some(p) => p.row(i).cloned(),
+                        None => rows.get(i).cloned(),
+                    }
+                    .unwrap_or(J::Null);
+                    row.set_selected(!selected.is_null() && rules::same(&data[key], &selected));
+                    for c in &columns {
+                        row.col(|ui| cell(ui, c, &data, &palette));
+                    }
+                    let response = row.response();
+                    if response.clicked() || response.secondary_clicked() {
+                        select = Some(i);
+                    }
+                    if response.double_clicked() {
+                        activate = Some(i);
+                    }
+                });
+            });
+
+        if let Some(k) = sort_click {
+            self.flush(nodes);
+            let dir = match &sort {
+                Some((s, false)) if *s == k => "desc",
+                _ => "asc",
+            };
+            match self.paged.get_mut(&n) {
+                Some(p) => {
+                    p.sort = json!({"key": k, "dir": dir});
+                    p.clear();
+                }
+                None => {
+                    self.sort.insert(n, (k.clone(), dir == "desc"));
+                }
+            }
+            self.event(&el["on_sort"], &el["id"], Some(json!({"key": k, "dir": dir})));
+        }
+        if let Some(k) = select.and_then(|row| self.key_at(n, el, row)) {
+            self.flush(nodes);
+            if !rules::same(&self.selected(n, el), &k) {
+                self.sel.insert(n, k.clone());
+                if let Some(path) = rules::binding(el, "selected") {
+                    self.change(&path, k.clone());
+                }
+                self.last_sel.insert(n, k.clone()); // the user's own choice is in view already
+                self.event(&el["on_select"], &el["id"], Some(json!({"row_key": k})));
+            }
+        }
+        if let Some(k) = activate.and_then(|row| self.key_at(n, el, row)) {
+            self.event(&el["on_activate"], &el["id"], Some(json!({"row_key": k})));
+        }
+    }
+}
+
+/// One table cell: plain text or marks (badges), aligned as the column says.
+fn cell(ui: &mut egui::Ui, column: &J, data: &J, palette: &J) {
+    let key = column["key"].as_str().unwrap_or("");
+    let layout = match column["align"].as_str() {
+        Some("end") => egui::Layout::right_to_left(egui::Align::Center),
+        Some("center") => egui::Layout::top_down(egui::Align::Center),
+        _ => egui::Layout::left_to_right(egui::Align::Center),
+    };
+    ui.with_layout(layout, |ui| match column.get("badges") {
+        Some(map) => {
+            for (text, color) in badges(data.get(key), map) {
+                let name = if color == "neutral" { "border" } else { color.as_str() };
+                let fill = palette[name].as_str().and_then(|h| egui::Color32::from_hex(h).ok()).unwrap_or(egui::Color32::GRAY);
+                let bright = 299 * fill.r() as u32 + 587 * fill.g() as u32 + 114 * fill.b() as u32 > 150_000;
+                let ink = if bright { egui::Color32::BLACK } else { egui::Color32::WHITE };
+                egui::Frame::new()
+                    .fill(fill)
+                    .corner_radius(4.0)
+                    .inner_margin(egui::Margin::symmetric(6, 1))
+                    .show(ui, |ui| ui.label(egui::RichText::new(text).color(ink)));
+            }
+        }
+        None => {
+            ui.add(egui::Label::new(rules::show(data.get(key))).truncate());
+        }
+    });
+}
+
+impl eframe::App for Rt {
+    // runs before every frame, also while the window is hidden: messages are taken in here
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        loop {
+            match self.rx.try_recv() {
+                Ok(Some(text)) => self.on_message(&text),
+                Ok(None) | Err(TryRecvError::Disconnected) => {
+                    self.quit = true;
+                    break;
+                }
+                Err(TryRecvError::Empty) => break,
+            }
+        }
+        if self.quit {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        if let Some(mode) = self.mode.take() {
+            ctx.set_theme(match mode.as_str() {
+                "dark" => egui::ThemePreference::Dark,
+                "light" => egui::ThemePreference::Light,
+                _ => egui::ThemePreference::System,
+            });
+        }
+        // live inputs: the typed text is sent 150 ms after the last key
+        let nodes = self.nodes.clone();
+        let due: Vec<usize> = self.edited.iter().filter(|(_, at)| at.elapsed() >= LIVE).map(|(n, _)| *n).collect();
+        for n in due {
+            self.commit(n, &nodes[n].el);
+        }
+        if !self.edited.is_empty() {
+            ctx.request_repaint_after(LIVE);
+        }
+        if let Some(until) = self.toast.as_ref().and_then(|t| t.2) {
+            match until.checked_duration_since(Instant::now()) {
+                Some(left) => ctx.request_repaint_after(left),
+                None => self.toast = None,
+            }
+        }
+        let title = self.txt(&nodes[0].el["title"]);
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if self.quit {
+            return;
+        }
+        if let Some((text, level, _)) = self.toast.clone() {
+            egui::Panel::bottom("toast").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let color = match level.as_str() {
+                        "error" => ui.visuals().error_fg_color,
+                        "warning" => ui.visuals().warn_fg_color,
+                        _ => ui.visuals().text_color(),
+                    };
+                    ui.colored_label(color, text);
+                    if ui.button("✕").clicked() {
+                        self.toast = None;
+                    }
+                });
+            });
+        }
+        egui::CentralPanel::default().show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.draw(ui, 0));
+        });
+    }
+}
+
+/// The socket thread: sends what the window queued, hands what arrives to the window.
+fn pump(mut ws: WebSocket<TcpStream>, rx: Receiver<String>, tx: Sender<Option<String>>, ctx: egui::Context) {
+    use std::io::ErrorKind::{TimedOut, WouldBlock};
+    let gone = || {
+        let _ = tx.send(None);
+        ctx.request_repaint();
+    };
+    loop {
+        loop {
+            match rx.try_recv() {
+                Ok(text) => {
+                    if let Err(e) = ws.send(Message::from(text)) {
+                        eprintln!("uikit-native-egui: send: {e}");
+                        return gone();
+                    }
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    // the window is gone: say goodbye and end
+                    let _ = ws.close(None);
+                    let _ = ws.flush();
+                    return;
+                }
+            }
+        }
+        // shortcut: waits up to 50 ms for incoming data before it sends again, as the Slint program
+        match ws.read() {
+            Ok(Message::Close(_)) => return gone(),
+            Ok(msg) if msg.is_text() => {
+                let _ = tx.send(Some(msg.to_text().unwrap_or("").to_string()));
+                ctx.request_repaint();
+            }
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), WouldBlock | TimedOut) => {}
+            Err(e) => {
+                eprintln!("uikit-native-egui: connection lost: {e}");
+                return gone();
+            }
+        }
+    }
+}
+
+/// "http://127.0.0.1:8123/" -> "127.0.0.1:8123"
+fn host_of(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("http://").or_else(|| url.strip_prefix("ws://"))?;
+    let host = rest.split('/').next().unwrap_or("");
+    (!host.is_empty()).then_some(host)
+}
+
+fn die(code: i32, message: &str) -> ! {
+    eprintln!("uikit-native-egui: {message}");
+    std::process::exit(code)
+}
+
+/// System fonts for egui; the first file found of each list.
+fn fonts() -> egui::FontDefinitions {
+    let load = |paths: &[&str]| paths.iter().find_map(|p| std::fs::read(p).ok());
+    let Some(sans) = load(SANS) else {
+        die(1, &format!("no usable font found; looked for:\n  {}\nInstall e.g. fonts-dejavu-core.", SANS.join("\n  ")));
+    };
+    let mut fonts = egui::FontDefinitions::empty();
+    fonts.font_data.insert("sans".into(), Arc::new(egui::FontData::from_owned(sans)));
+    let mut mono = vec!["sans".to_string()];
+    if let Some(bytes) = load(MONO) {
+        fonts.font_data.insert("mono".into(), Arc::new(egui::FontData::from_owned(bytes)));
+        mono.insert(0, "mono".into());
+    }
+    fonts.families.insert(egui::FontFamily::Proportional, vec!["sans".into()]);
+    fonts.families.insert(egui::FontFamily::Monospace, mono);
+    fonts
+}
+
+fn main() {
+    if std::env::args().len() > 1 {
+        println!("{USAGE}");
+        return;
+    }
+    let url = std::env::var("UIKIT_URL").unwrap_or_else(|_| die(1, "UIKIT_URL is not set. This program is started by a uikit application (see --help)."));
+    let host = host_of(&url).unwrap_or_else(|| die(1, &format!("UIKIT_URL must start with http:// or ws://, got '{url}'")));
+    let fonts = fonts(); // before connecting: without a font there is nothing to show
+    let stream = TcpStream::connect(host).unwrap_or_else(|e| die(1, &format!("cannot connect to {host}: {e}")));
+    let (mut ws, _) = tungstenite::client(format!("ws://{host}/ws").as_str(), stream)
+        .unwrap_or_else(|e| die(1, &format!("WebSocket handshake with {host} failed: {e}")));
+
+    let mut hello = json!({"type": "hello", "protocol": 1, "renderer": "native",
+        "token": std::env::var("UIKIT_TOKEN").unwrap_or_default()});
+    let lang: String = std::env::var("LANG").unwrap_or_default().chars().take(2).collect();
+    if lang.len() == 2 && lang.chars().all(|c| c.is_ascii_lowercase()) {
+        hello["lang"] = json!(lang);
+    }
+    ws.send(Message::from(hello.to_string())).unwrap_or_else(|e| die(1, &format!("send: {e}")));
+
+    let first = loop {
+        match ws.read() {
+            Ok(msg) if msg.is_text() => break msg.to_text().unwrap_or("").to_string(),
+            Ok(_) => {}
+            Err(e) => die(1, &format!("connection lost before the application answered: {e}")),
+        }
+    };
+    let first: J = serde_json::from_str(&first).unwrap_or(J::Null);
+    if first["type"] != "init" {
+        die(1, &format!("the application refused: {}: {}", rules::show(first.get("code")), rules::show(first.get("message"))));
+    }
+    let (tx_out, rx_out) = channel();
+    let (tx_in, rx_in) = channel();
+    let code = Rc::new(std::cell::Cell::new(0));
+    let mut rt = Rt {
+        tx: tx_out,
+        rx: rx_in,
+        nodes: Rc::new(Vec::new()),
+        theme: J::Null,
+        mode: None,
+        state: J::Null,
+        i18n: J::Null,
+        lang: String::new(),
+        title: String::new(),
+        text: HashMap::new(),
+        shown: HashMap::new(),
+        edited: HashMap::new(),
+        errors: HashMap::new(),
+        tab: HashMap::new(),
+        flags: HashMap::new(),
+        sel: HashMap::new(),
+        sort: HashMap::new(),
+        last_sel: HashMap::new(),
+        paged: HashMap::new(),
+        focus: None,
+        toast: None,
+        quit: false,
+        code: code.clone(),
+    };
+    if let Err((code, message)) = rt.build(&first) {
+        let _ = ws.send(Message::from(json!({"type": "error", "code": code, "message": message}).to_string()));
+        let _ = ws.close(None);
+        let _ = ws.flush();
+        die(2, &format!("{code}: {message}"));
+    }
+    rt.title = rt.txt(&rt.nodes[0].el["title"]);
+
+    if let Err(e) = ws.get_ref().set_read_timeout(Some(Duration::from_millis(50))) {
+        die(1, &format!("socket: {e}"));
+    }
+    // the socket thread starts at once (it sends the first rows requests) and gets the
+    // window's context as soon as the window exists, to wake it up
+    let (ctx_tx, ctx_rx) = channel::<egui::Context>();
+    let socket = std::thread::spawn(move || {
+        if let Ok(ctx) = ctx_rx.recv() {
+            pump(ws, rx_out, tx_in, ctx);
+        }
+    });
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_title(rt.title.clone()).with_inner_size([1100.0, 750.0]).with_app_id("uikit"),
+        ..Default::default()
+    };
+    let result = eframe::run_native(
+        "uikit",
+        options,
+        Box::new(move |cc| {
+            cc.egui_ctx.set_fonts(fonts);
+            let _ = ctx_tx.send(cc.egui_ctx.clone());
+            Ok(Box::new(rt))
+        }),
+    );
+    if let Err(e) = result {
+        eprintln!("uikit-native-egui: window: {e}");
+        code.set(1);
+    }
+    // the window and with it the channel are gone, which ends the socket thread
+    let _ = socket.join();
+    std::process::exit(code.get());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_from_url() {
+        assert_eq!(host_of("http://127.0.0.1:8123/"), Some("127.0.0.1:8123"));
+        assert_eq!(host_of("ws://localhost:1/ws"), Some("localhost:1"));
+        assert_eq!(host_of("https://example.org/"), None);
+        assert_eq!(host_of("http://"), None);
+    }
+
+    #[test]
+    fn hidden_active_tab_gives_way_to_the_first_visible_one() {
+        assert_eq!(shown_tab(1, &[true, true, true]), Some(1));
+        assert_eq!(shown_tab(1, &[false, false, true]), Some(2));
+        assert_eq!(shown_tab(0, &[false, true, true]), Some(1));
+        assert_eq!(shown_tab(7, &[true, true]), Some(0)); // index past the end
+        assert_eq!(shown_tab(0, &[false, false]), None);
+    }
+
+    #[test]
+    fn paged_rows_are_asked_for_once_and_only_asked_pages_are_taken() {
+        let (tx, rx) = channel();
+        let mut paged = Paged::new(tx, "log");
+        paged.request(0);
+        paged.request(0);
+        assert_eq!(rx.try_iter().count(), 1);
+        paged.fill(&json!({"id": "log", "offset": 300, "total": 500, "rows": [{"a": 1}]}));
+        assert_eq!(paged.total, 0); // nobody asked for offset 300
+        paged.fill(&json!({"id": "log", "offset": 0, "total": 500, "rows": [{"a": 1}, {"a": 2}]}));
+        assert_eq!(paged.total, 500);
+        assert_eq!(paged.row(1), Some(&json!({"a": 2})));
+        assert_eq!(paged.row(250), None); // empty for now, and the page is requested
+        assert_eq!(paged.row(260), None); // same page: not asked again
+        let asked: Vec<J> = rx.try_iter().map(|m| serde_json::from_str(&m).unwrap()).collect();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["offset"], 200);
+        paged.sort = json!({"key": "a", "dir": "desc"});
+        paged.fill(&json!({"id": "log", "reset": true, "offset": 0, "total": 0, "rows": []}));
+        assert_eq!(paged.peek(1), None);
+        let again: J = serde_json::from_str(&rx.try_iter().last().unwrap()).unwrap();
+        assert_eq!((again["offset"].clone(), again["sort"]["dir"].clone()), (json!(0), json!("desc")));
+    }
+
+    #[test]
+    fn badges_follow_the_web_rule() {
+        let map = json!({"online": "success", "offline": "danger"});
+        let pairs = |v: J| badges(Some(&v), &map).into_iter().map(|(t, c)| format!("{t}:{c}")).collect::<Vec<_>>();
+        assert_eq!(pairs(json!("online")), ["online:success"]);
+        assert_eq!(pairs(json!(["offline", null, "", "x", 3])), ["offline:danger", "x:neutral", "3:neutral"]);
+        assert!(pairs(json!(null)).is_empty() && badges(None, &map).is_empty());
+    }
+
+    #[test]
+    fn dialog_children_are_validated_with_the_dialog() {
+        let root = json!({"type": "window", "children": [
+            {"type": "input", "id": "a"},
+            {"type": "dialog", "children": [{"type": "input", "id": "b"}]}
+        ]});
+        let mut nodes = Vec::new();
+        flatten(&root, 0, &mut nodes);
+        let scopes: Vec<usize> = nodes.iter().map(|n| n.scope).collect();
+        assert_eq!(scopes, [0, 0, 0, 2]);
+        assert_eq!(nodes[2].kids, [3]);
+        assert!(nodes[2].el.get("children").is_none());
+    }
+}

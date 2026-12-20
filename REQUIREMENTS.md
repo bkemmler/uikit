@@ -168,6 +168,18 @@ Gebaut 2026-12-19: `python/uikit/auth.py`, `tools/uikit_user.py`, Anpassungen in
 - ✅ R11.11 Localhost bleibt Standard auch mit Anmeldung; die Adresse fürs LAN gibt die Anwendung ausdrücklich an. Geprüft im Start-Log des Katalogs mit `--users` (lauscht auf 127.0.0.1).
 - ⬜ R11.12 Bewusst nicht dabei: Passwort selbst ändern, Verwaltungsseite, PowerShell-Bibliothek, Zustand je Nutzer (G2).
 
+## 12 Slint ablösen (Grill-Session 2026-12-20)
+Ziel: kein Code mit Lizenzauflagen mehr im nativen Programm. Entschieden: egui als Grundlage,
+Fehlendes selbst bauen. Zuerst ein Prototyp, der über Weitermachen oder Abbruch entscheidet.
+Stand 2026-12-20: Quelltext geschrieben (egui/eframe 0.38), aber noch nie übersetzt: in der Sandbox gibt es kein `cargo`. 🔧 heißt hier "geschrieben, ungebaut"; Build, Tests, Lizenzprüfung, Messung und Sichtprüfung stehen aus.
+- 🔧 R12.1 Zweites natives Anzeigeprogramm `native-egui/` (Rust, egui/eframe) neben `native/`; spricht dasselbe Protokoll, Auswahl über `UIKIT_NATIVE`. `native/` bleibt unverändert, bis der Katalog vollständig läuft.
+- ⬜ R12.2 Lizenzmaßstab: im ganzen Abhängigkeitsbaum von `native-egui/` und bei eingebetteten Schriften nur freizügige Lizenzen (MIT/Apache/BSD und gleichwertige wie ISC, Zlib, Unicode); kein GPL/LGPL, keine Webansicht. Automatisch geprüft (`cargo deny`). `native-egui/deny.toml` liegt vor, eguis Standardschriften sind abgeschaltet; die Prüfung ist noch nicht gelaufen.
+- 🔧 R12.3 Prototyp zeigt aus dem Katalog: Tabelle mit Marken (`badges`) und seitenweisem Nachladen, Eingabefeld (Umlaute, Zwischenablage, Tab-Reihenfolge), Tabs mit `visible`/`enabled` je Tab. Nicht unterstützte Elemente erscheinen als Platzhalter mit Typnamen, kein Abbruch.
+- ⬜ R12.4 Messung Start und Speicher (PSS) gegen das heutige Rust-Programm (`native/`), gleiche Anwendung, je 3 Läufe. Skript `bench/native_compare.py` liegt vor, noch nicht gelaufen.
+- ⬜ R12.5 Abbruchkriterien: Texteingabe hakt unter Wayland oder X11, oder Speicher liegt über dem Slint-Wert. Sonst: Ausbau bis zum vollen Katalog, dann `native/` und die Slint-Ausnahme unten löschen.
+- ⬜ R12.6 Aussehen: erkennbar dieselbe Anwendung wie im Web (Farben, Abstände, Rundungen aus der Theme-Datei), nicht pixelgleich. Zählt erst nach dem Prototyp.
+- ⬜ R12.7 Plattform: Linux (Wayland und X11); Windows/macOS dürfen nicht verbaut werden.
+
 ## Bewusst akzeptiert
 - Aufwand von Wochen bis Monaten und dauerhafte Pflege zweier Darstellungen.
 - Slint-Lizenz mit Pflichthinweis als einzige Ausnahme von "nur freizügige Lizenzen" (MIT/Apache/BSD).

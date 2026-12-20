@@ -36,6 +36,7 @@ turns on debug logging.
 | `catalog/app.py` | Catalog application: example for every part of the Python library. |
 | `designer/` | Designer, stage 1: text editor with schema help and live preview (`app.py`, `web/`). |
 | `native/` | Native display program `uikit-native` (Rust + Slint), see "Native display program". |
+| `native-egui/` | Prototype `uikit-native-egui` (Rust + egui), see "Native display program (egui prototype)". |
 | `schema/template.schema.json` | Template format, version 1 (JSON Schema). Point your editor at it for completion. |
 | `schema/theme.schema.json` | Theme format, version 1. |
 | `themes/default.theme.json` | Default theme, light and dark. |
@@ -434,6 +435,41 @@ Known limits of version 0.1:
   On Linux the dialog comes from the XDG desktop portal.
 - The menu always gets a `?` entry with "About Slint"; the royalty-free Slint licence
   requires this attribution.
+
+## Native display program (egui prototype)
+
+`native-egui/` holds `uikit-native-egui`, a second native display program on egui/eframe
+(MIT/Apache-2.0). It is a prototype to decide whether egui can replace Slint (REQUIREMENTS.md
+section 12). Same environment variables, exit codes and protocol as `uikit-native`; the
+application needs no change. `native/` stays untouched; `native-egui/src/rules.rs` is a copy
+of `native/src/rules.rs` and must be kept in step.
+
+```
+cargo build --release --manifest-path native-egui/Cargo.toml
+cargo test --manifest-path native-egui/Cargo.toml
+cargo deny --manifest-path native-egui/Cargo.toml check licenses
+UIKIT_NATIVE=native-egui/target/release/uikit-native-egui python3 catalog/app.py --native
+python3 bench/native_compare.py        # start time and memory, Slint against egui
+```
+
+It needs a system font: DejaVu Sans, Noto Sans or Liberation Sans under `/usr/share/fonts`
+(egui's bundled fonts are switched off for the licence check). Without one it exits with
+code 1 and lists the paths it tried.
+
+State: written 2026-12-20, not yet built or seen on screen. Drawn: window, row, column,
+grid, toolbar, statusbar, text, button, input (single and multi line, password, secret,
+validation, live, on_submit, default button), checkbox and switch (as checkbox), tabs with
+`visible`/`enabled` per tab, table (virtual scrolling, row selection, double click, sort by
+header click, paged loading, column `visible`, `align`, `badges`). Everything else shows as
+a grey `[type]` marker; its children are still drawn.
+
+Limits of the prototype:
+
+- `grow`, `gap`, `padding` and `align` of containers are ignored; tables are at most 300 px high.
+- select, split, menu, stat, progress and image are markers only; a dialog is drawn in place
+  (not as a window) while it is open, with a `✕` button that closes it.
+- No file dialog (`choose_file` is answered as cancelled), no tooltips, no shortcuts, no table
+  context menu, no theme colours except light/dark and the badge colours.
 
 ## Self-test
 

@@ -1,0 +1,18 @@
+[package]
+name = "uikit-native-egui"
+version = "0.1.0"
+edition = "2021"
+description = "uikit native display program, egui prototype (REQUIREMENTS.md R12): shows a uikit template in an egui window"
+publish = false
+
+[dependencies]
+# No default features: they include egui's bundled fonts (OFL/Ubuntu font licence, R12.2) and
+# wgpu. glow is the smaller renderer; accesskit keeps the window readable by screen readers.
+eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "clipboard", "accesskit"] }
+egui_extras = { version = "0.38", default-features = false }
+# eframe turns winit's defaults off; they hold the Wayland title bar (client-side decorations)
+# and loading libwayland at run time. Same version range as eframe 0.38 uses.
+winit = "0.30.13"
+serde_json = "1"
+regex = "1"
+tungstenite = "0.30"
