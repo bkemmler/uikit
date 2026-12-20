@@ -171,8 +171,8 @@ Gebaut 2026-12-19: `python/uikit/auth.py`, `tools/uikit_user.py`, Anpassungen in
 ## 12 Slint ablösen (Grill-Session 2026-12-20)
 Ziel: kein Code mit Lizenzauflagen mehr im nativen Programm. Entschieden: egui als Grundlage,
 Fehlendes selbst bauen. Zuerst ein Prototyp, der über Weitermachen oder Abbruch entscheidet.
-Stand 2026-12-20: Quelltext geschrieben (egui/eframe 0.38), aber noch nie übersetzt: in der Sandbox gibt es kein `cargo`. 🔧 heißt hier "geschrieben, ungebaut"; Build, Tests, Lizenzprüfung, Messung und Sichtprüfung stehen aus.
-- 🔧 R12.1 Zweites natives Anzeigeprogramm `native-egui/` (Rust, egui/eframe) neben `native/`; spricht dasselbe Protokoll, Auswahl über `UIKIT_NATIVE`. `native/` bleibt unverändert, bis der Katalog vollständig läuft.
+Stand 2026-12-20: vom Nutzer gebaut (egui/eframe 0.38, ohne Fehler), Katalog mit `UIKIT_NATIVE` gestartet und durchgesehen ("passt soweit"), nach Nachbesserung von Menü, modalem Dialog, Auswahlliste, Kachel, Fortschritt, Meldung und hellem Start. Noch nie gelaufen: `cargo test`, Lizenzprüfung, Messung. Die Texteingabe (R12.5) ist nicht einzeln bestätigt.
+- ✅ R12.1 Zweites natives Anzeigeprogramm `native-egui/` (Rust, egui/eframe) neben `native/`; spricht dasselbe Protokoll, Auswahl über `UIKIT_NATIVE`. `native/` bleibt unverändert, bis der Katalog vollständig läuft.
 - ⬜ R12.2 Lizenzmaßstab: im ganzen Abhängigkeitsbaum von `native-egui/` und bei eingebetteten Schriften nur freizügige Lizenzen (MIT/Apache/BSD und gleichwertige wie ISC, Zlib, Unicode); kein GPL/LGPL, keine Webansicht. Automatisch geprüft (`cargo deny`). `native-egui/deny.toml` liegt vor, eguis Standardschriften sind abgeschaltet; die Prüfung ist noch nicht gelaufen.
 - 🔧 R12.3 Prototyp zeigt aus dem Katalog: Tabelle mit Marken (`badges`) und seitenweisem Nachladen, Eingabefeld (Umlaute, Zwischenablage, Tab-Reihenfolge), Tabs mit `visible`/`enabled` je Tab. Nicht unterstützte Elemente erscheinen als Platzhalter mit Typnamen, kein Abbruch.
 - ⬜ R12.4 Messung Start und Speicher (PSS) gegen das heutige Rust-Programm (`native/`), gleiche Anwendung, je 3 Läufe. Skript `bench/native_compare.py` liegt vor, noch nicht gelaufen.
