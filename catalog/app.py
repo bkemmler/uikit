@@ -235,12 +235,14 @@ def main():
     @app.on("key.slot")
     def key_slot(data):  # Alt+1: window to the mouse, Alt+2: hidden for 2 s, Alt+3: maximize/restore; native only, the web just shows the event
         app.set("status.message", f"key.slot {json.dumps(data)}")
+        logging.getLogger("catalog").info("key.slot %s", data.get("slot"))
         if data.get("slot") == 1:
             app.window(position="pointer", focus=True)
         elif data.get("slot") == 3:
             # shortcut: the renderer does not report the window state, so a hand-maximized window needs two presses; add a report when an app needs it
             maximized[0] = not maximized[0]
             app.window(maximized=maximized[0])
+            logging.getLogger("catalog").info("window maximized=%s sent", maximized[0])
         else:
             app.window(visible=False)
             threading.Timer(2, app.window, kwargs={"visible": True, "focus": True}).start()
