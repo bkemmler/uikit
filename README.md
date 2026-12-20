@@ -457,7 +457,7 @@ It needs a system font: DejaVu Sans, Noto Sans or Liberation Sans under `/usr/sh
 code 1 and lists the paths it tried.
 
 State: built, tested and accepted 2026-12-20 (block 1); the layout after `web/uikit.css`
-(REQUIREMENTS.md R12.8) was added afterwards and is not built yet. Drawn: window, row,
+(REQUIREMENTS.md R12.8) was added afterwards and checked against the web the same day. Drawn: window, row,
 column, grid, split, toolbar, menu and statusbar (fixed at the top and bottom), text, button
 (with tooltip), input (single and multi line, password, secret, validation, live, on_submit,
 default button), select, checkbox and switch (as checkbox), stat, progress, tabs with
