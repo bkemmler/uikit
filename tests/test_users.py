@@ -121,6 +121,18 @@ class CheckFunctionTest(Base):
         self.assertEqual(a.recv()["ops"], [{"path": "me.role", "value": "admin"}])
         self.assertEqual(self.app.get("me.role", user="anna"), "admin")
 
+    def test_logout_ends_all_windows_of_one_user_at_once(self):
+        a1, _ = self.connected("anna")
+        a2, _ = self.connected("anna")
+        b, _ = self.connected("ben")
+        with self.assertLogs("uikit"):
+            self.assertEqual(self.app.logout("Anna"), 2)
+        for c in (a1, a2):
+            self.assertEqual(c.recv()["code"], "logged_out")
+        self.app.set("shared", 3)
+        self.assertEqual(b.recv()["ops"], [{"path": "shared", "value": 3}])
+        self.assertEqual(self.app.logout("anna"), 0)
+
 
 class UserHeaderTest(Base):
     def setUp(self):

@@ -398,6 +398,7 @@ const ELEMENTS = {
     const multi = el.kind === 'multiline';
     const ctl = h(multi ? 'wa-textarea' : 'wa-input');
     if (!multi) ctl.type = el.kind === 'datetime' ? 'datetime-local' : el.kind ?? (el.secret ? 'password' : 'text');
+    else if (el.rows) ctl.rows = el.rows;
     if (el.align) ctl.style.setProperty('--uk-align', el.align); // uikit.css hands it to the inner field
     const error = h('div', 'uk-error', { hidden: true });
     error.setAttribute('role', 'alert');
@@ -836,6 +837,7 @@ const ELEMENTS = {
 
   dialog(el) {
     const dlg = h('wa-dialog');
+    if (el.width) dlg.style.setProperty('--width', `${el.width}px`); // wa-dialog keeps it within the window
     bindText(el.title, (v) => { dlg.label = v; });
     const body = h('div', 'uk-column uk-gap-m');
     const scope = []; // a dialog validates its own inputs and has its own shortcuts

@@ -443,6 +443,18 @@ class App:
             for conn in self._targets():
                 self._send(conn, {"type": "focus", "id": element_id})
 
+    def logout(self, name):
+        """End all sessions of user name at once (after deleting or locking the user or
+        resetting the password); the user's open windows get logged_out. Returns the number
+        of sessions ended; 0 without the login option."""
+        if not self.login:
+            return 0
+        sids = set(self.login.end(name))
+        with self._lock:
+            for conn in [c for c in self._conns if c.sid in sids]:
+                self._kick(conn)
+        return len(sids)
+
     def download(self, data, name, mime=None):
         """Let the browser save data (bytes, or str as UTF-8) as file name. Inside a handler
         only the browser that caused the event, otherwise all. Web renderer only: for the

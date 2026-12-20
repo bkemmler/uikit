@@ -94,7 +94,7 @@
                   ] },
                   { "type": "select", "id": "site", "label": "@form.site", "value": "{form.site}", "options": "{sites}", "on_focus": "form.site_focus" },
                   { "type": "input", "id": "vendor", "label": "@form.vendor", "value": "{form.vendor}", "placeholder": "@form.vendor_hint", "suggestions": "{vendors}" },
-                  { "type": "input", "id": "notes", "label": "@form.notes", "value": "{form.notes}", "kind": "multiline", "enabled": "{form.active}" }
+                  { "type": "input", "id": "notes", "label": "@form.notes", "value": "{form.notes}", "kind": "multiline", "rows": 6,"enabled": "{form.active}" }
                 ]
               },
               {
@@ -269,6 +269,7 @@
         "id": "about",
         "title": "@about.title",
         "open": "{ui.about_open}",
+        "width": 560,
         "on_close": "about.closed",
         "children": [
           { "type": "row", "gap": "m", "align": "center", "children": [

@@ -144,6 +144,11 @@ fn align(el: &J) -> Option<egui::Align> {
     }
 }
 
+/// `width` of a dialog (R3.51), kept inside a window `room` wide (minus the modal's margin).
+fn dialog_width(el: &J, room: f32) -> Option<f32> {
+    el["width"].as_f64().map(|w| (w as f32).min(room - 32.0).max(0.0))
+}
+
 fn row_key(el: &J) -> &str {
     el["row_key"].as_str().unwrap_or("id")
 }
@@ -1265,9 +1270,16 @@ impl Rt {
                 }
                 let title = self.txt(&el["title"]);
                 let ctx = ui.ctx().clone();
+                let width = dialog_width(el, ctx.content_rect().width());
                 // over the window; Esc and a click beside it close it like ✕ (R3.31)
                 let modal = egui::Modal::new(ui.make_persistent_id(("dialog", n))).show(&ctx, |ui| {
-                    ui.set_min_width(320.0);
+                    match width {
+                        Some(w) => {
+                            ui.set_min_width(w);
+                            ui.set_max_width(w);
+                        }
+                        None => ui.set_min_width(320.0),
+                    }
                     let close = ui
                         .horizontal(|ui| {
                             ui.heading(title);
@@ -1521,7 +1533,8 @@ impl Rt {
                 if let Some(label) = label {
                     ui.label(label);
                 }
-                let edit = if multiline { egui::TextEdit::multiline(&mut text) } else { egui::TextEdit::singleline(&mut text) };
+                let rows = el["rows"].as_u64().map_or(4, |r| r as usize); // 4: egui's default
+                let edit = if multiline { egui::TextEdit::multiline(&mut text).desired_rows(rows) } else { egui::TextEdit::singleline(&mut text) };
                 let edit = edit.id(id).password(el["kind"] == "password" || el["secret"] == true).hint_text(hint);
                 let edit = edit.align(egui::Align2([align(el).unwrap_or(egui::Align::Min), egui::Align::Min]));
                 let response = ui.add(edit);
@@ -2466,5 +2479,12 @@ mod tests {
         assert_eq!(align(&json!({"align": "center"})), Some(egui::Align::Center));
         assert_eq!(align(&json!({"align": "start"})), None);
         assert_eq!(align(&json!({})), None);
+    }
+
+    #[test]
+    fn dialog_width_stays_inside_the_window() {
+        assert_eq!(dialog_width(&json!({"width": 560}), 1000.0), Some(560.0));
+        assert_eq!(dialog_width(&json!({"width": 560}), 400.0), Some(368.0));
+        assert_eq!(dialog_width(&json!({}), 1000.0), None);
     }
 }

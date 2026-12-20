@@ -219,8 +219,7 @@ class Login:
             if not session:
                 return None
             name, pw_hash, last = session
-            # shortcut: with a check function a removed user keeps the session until idle or
-            # logout; add an app call that ends a user's sessions when that must be at once
+            # with a check function only idle, logout or app.logout(name) end a session
             entry = {"hash": pw_hash} if self.check else self._current().get(name)
             if self.now() - last > self.idle or not entry or entry["hash"] != pw_hash:
                 del self._sessions[sid]
@@ -235,6 +234,17 @@ class Login:
             session = self._sessions.pop(sid, None)
         if session:
             log.info("logout of %r", session[0])
+
+    def end(self, name):
+        """Ends all sessions of a user; returns their session ids."""
+        name = clean_name(name)
+        with self._lock:
+            sids = [s for s, v in self._sessions.items() if v[0] == name]
+            for sid in sids:
+                del self._sessions[sid]
+        if sids:
+            log.info("%d session(s) of %r ended by the application", len(sids), name)
+        return sids
 
 
 # ---- login page ---------------------------------------------------------------------

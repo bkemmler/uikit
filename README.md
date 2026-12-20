@@ -139,6 +139,13 @@ Additions of package E2 (2026-12-20):
 | `repeat` element | anywhere | `{"type": "repeat", "items": "{list}", "children": [one child]}`, with `gap`/`padding`: draws the child once per list entry, one below the other. Inside, `{.field}` and `{.}` (also a condition `path` like `".paid"`) refer to the entry; `change` arrives with the full path (`list.2.field`), events from an entry carry `data.index`. The application adds and removes entries itself with `app.set("list", …)`; for an empty list use a `text` with `"visible": "{!list}"`. Allowed inside: `row`, `column`, `grid`, `text`, `input` (not `secret`), `select`, `checkbox`, `switch`, `button`, `stat`, `progress`, `image`. An `id` inside an entry is not unique. | yes |
 | `align` | input, text | `start` (default), `center`, `end`, e.g. `end` for amounts. | yes; a text only where it is wider than its words (in a column, or with `grow`) |
 
+Additions of package E3 (2026-12-20):
+
+| Property | Where | Meaning | Native |
+|---|---|---|---|
+| `width` | dialog | Width in pixels (at least 200), never wider than the window. Without it the default width (web about 31rem). | yes |
+| `rows` | input | Visible lines (1–30) of a `kind: "multiline"` input; the check refuses it on other inputs. The field does not grow with its text. | yes |
+
 Not planned for now: several windows, tray messages, tray on macOS/Windows, mouse position
 outside X11 (rest of package D); deep links, bulk edit, row groups, native tree and rich text
 (rest of package E). Never: free drawing surfaces and overlays.
@@ -201,6 +208,7 @@ app.run()                            # blocks; opens the browser
 | `user` | Inside a handler or row provider: name of the user who caused the call (`None` without the login option or `user_header`). |
 | `get(path, default=None, user=None)`, `set(path, value, user=None)`, `update({path: value}, user=None)`, `remove(path, user=None)` | Read and change the state; changes go to all connected renderers as `patch`. Paths under `me.` are per user (see "Per-user state"): inside a handler they mean the caller, outside a handler `user="name"` is required. |
 | `on(name)` | Decorator for an event handler `handler(data)`. `on("*")` catches every event without its own handler: `handler(name, data)`. Reserved, called by the library and never going to `"*"`: `on("uikit.connect")` when a renderer is connected and has its first picture, `on("uikit.disconnect")` when its connection ends, both with `{"renderer": "web" \| "native", "user": name or None}`; `app.user` is set there too. Secret inputs arrive as `data["secrets"]` (see package C); never log them. |
+| `logout(name)` | Ends all sessions of user `name` at once; the user's open windows get `logged_out` and show the login page. Returns the number of sessions ended, 0 without the login option. See "Login option". |
 | `choose_file(event, mode="open", filters=None, name=None)` | Native only: opens the system's file dialog. `mode`: `open`, `save`, `folder`; `filters` e.g. `{"Tax case": "*.estcase"}`; `name` suggested file name. The answer comes as event `event` with `{"path": "…"}` or `{"path": None}` on cancel. Inside a handler only the caller's window, otherwise all native windows. Web renderers get nothing and the library logs a warning (use an `input` for a path there). |
 | `rows(table_id)` | Decorator for the row provider of a paged table; at most 1000 rows per request. |
 | `refresh_rows(table_id)` | Tell renderers to load a paged table again. Inside a handler only the caller's (with users: all windows of that user), otherwise all. |
@@ -287,8 +295,10 @@ Try it with the catalog: `python3 catalog/app.py --users users.json`.
 `check(name, password) -> bool`. Only `True` lets the user in; an exception counts as a failed
 attempt and is logged. Names reach it trimmed and in lower case. Login page, sessions and the
 lock stay the framework's. Hash and compare passwords there yourself (e.g. `auth.hash_password`
-/ `auth.check_password`). With a function, a user you delete keeps an open session until it
-idles out or logs out.
+/ `auth.check_password`). With a function the framework cannot see a deleted user, so call
+`app.logout(name)` when you delete or lock a user or reset a password: it ends all sessions of
+that user and logs out the open windows at once (returns the number of sessions ended). It
+works with a user file as well, and does nothing without the login option.
 
 **User from a reverse proxy.** `App(..., user_header="Remote-User")` takes the user name from
 that header, set by a proxy that does the login (Authelia, oauth2-proxy, Pangolin). No login
@@ -522,7 +532,8 @@ default button), select, checkbox, switch, stat, progress, tabs with
 `visible`, `align`, `badges`, `context_menu`), image (png/jpeg data URL, `width`, `height`, `fit`).
 Package D (accepted on Linux/X11 2026-12-20): `keys`, `navigates`, `on_blur`, `on_close`,
 `hidden`, `app.window`, tray with `checked` entries, `checked` in the main menu.
-Package E2: `repeat`, `align` on input and text.
+Package E2: `repeat`, `align` on input and text. Package E3: `width` on dialog, `rows` on
+multiline input.
 
 Known limits:
 

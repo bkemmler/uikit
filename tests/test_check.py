@@ -144,6 +144,17 @@ class BrokenTemplates(unittest.TestCase):
         d["root"]["children"].append({"type": "input", "label": "x"})
         self.assertProblem(d, "an input needs value (or secret: true)")
 
+    def test_rows_and_dialog_width(self):
+        d = broken()
+        d["root"]["children"].append({"type": "input", "value": "{form.name}", "kind": "multiline", "rows": 6})
+        self.assertEqual(check(d), [])
+        d["root"]["children"].append({"type": "input", "value": "{form.name}", "rows": 3})
+        self.assertProblem(d, "rows needs kind multiline")
+        d = broken()
+        d["root"]["children"].append({"type": "dialog", "id": "dw", "title": "t", "open": "{form.active}",
+                                      "width": 100, "children": [{"type": "text", "text": "x"}]})
+        self.assertProblem(d, "100")
+
     def test_bad_binding_syntax(self):
         d = broken()
         d["root"]["children"].append({"type": "input", "value": "form.name"})

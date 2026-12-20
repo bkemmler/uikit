@@ -249,6 +249,7 @@
         "value": { "$ref": "#/$defs/binding" },
         "kind": { "enum": ["text", "number", "password", "date", "time", "datetime", "multiline"], "description": "date: YYYY-MM-DD, time: HH:MM, datetime: YYYY-MM-DDTHH:MM (local time) as string in the state." },
         "align": { "enum": ["start", "center", "end"], "description": "Alignment of the text in the field, e.g. end for amounts." },
+        "rows": { "type": "integer", "minimum": 1, "maximum": 30, "description": "Visible lines of a multiline input; only with kind multiline." },
         "placeholder": { "$ref": "#/$defs/text" },
         "required": { "type": "boolean" },
         "min": { "type": "number" },
@@ -514,6 +515,7 @@
         "id": { "$ref": "#/$defs/id" },
         "title": { "$ref": "#/$defs/text" },
         "open": { "$ref": "#/$defs/binding" },
+        "width": { "type": "integer", "minimum": 200, "description": "Width in pixels, at most the window width. Without it the renderer's default width." },
         "on_close": { "$ref": "#/$defs/event" },
         "keys": { "$ref": "#/$defs/keys", "description": "Keys of this dialog while it is open; Escape closes the dialog and is not allowed here." },
         "children": { "$ref": "#/$defs/children" }

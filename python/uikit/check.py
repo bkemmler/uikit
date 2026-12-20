@@ -235,6 +235,8 @@ def check_template(doc, base_dir, schema, target="web", state=None):
                     errs.append(f"{path}: a secret input must not have {key}")
         elif kind == "input" and "value" not in el:
             errs.append(f"{path}: an input needs value (or secret: true)")
+        if kind == "input" and "rows" in el and el.get("kind") != "multiline":
+            errs.append(f"{path}: rows needs kind multiline")
         for value in el.get("y_labels", {}) if kind == "chart" else ():
             try:
                 float(value)
