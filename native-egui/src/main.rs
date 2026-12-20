@@ -1002,13 +1002,12 @@ impl Rt {
         };
         let dark = ui.visuals().dark_mode;
         let palette = self.theme[if dark { "dark" } else { "light" }].clone();
-        let mut paged = self.paged.get_mut(&n);
-        let total = paged.as_ref().map_or(rows.len(), |p| p.total);
-        let (mut sort_click, mut select, mut activate) = (None, None, None);
-
         // 240 px with the header as `.uk-table` in the web; a growing table fills what its row or column gave it
         let header = ROW_HEIGHT + 4.0;
         let body = (if self.grows(n, nodes) { ui.available_height() } else { 240.0 } - header).max(ROW_HEIGHT);
+        let mut paged = self.paged.get_mut(&n);
+        let total = paged.as_ref().map_or(rows.len(), |p| p.total);
+        let (mut sort_click, mut select, mut activate) = (None, None, None);
         let mut builder = TableBuilder::new(ui)
             .id_salt(("table", n))
             .striped(true)
@@ -1191,7 +1190,7 @@ impl eframe::App for Rt {
                     egui::containers::menu::MenuBar::new().ui(ui, |ui| self.menu(ui, items, &nodes));
                 });
             } else if node.el["type"] == "toolbar" && nodes[0].kids.contains(&n) {
-                egui::Panel::top(egui::Id::new(("toolbar", n))).show(ui, |ui| self.layout(ui, n, &nodes));
+                egui::Panel::top(format!("toolbar{n}")).show(ui, |ui| self.layout(ui, n, &nodes));
             } else if node.el["type"] == "statusbar" {
                 egui::Panel::bottom("statusbar").show(ui, |ui| self.layout(ui, n, &nodes));
             }
@@ -1220,7 +1219,7 @@ impl eframe::App for Rt {
         }
         let pad = self.space(nodes[0].el["padding"].as_str().unwrap_or("none"));
         let frame = egui::Frame::central_panel(ui.style()).inner_margin(pad);
-        let (bars, body): (Vec<usize>, Vec<usize>) = nodes[0].kids.iter().copied().partition(|&&k| {
+        let (bars, body): (Vec<usize>, Vec<usize>) = nodes[0].kids.iter().copied().partition(|&k| {
             matches!(nodes[k].el["type"].as_str(), Some("menu" | "toolbar" | "statusbar" | "dialog"))
         });
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
