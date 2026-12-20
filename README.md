@@ -236,7 +236,9 @@ cargo install --git https://github.com/bkemmler/uikit --rev <commit> uikit-nativ
 ```
 
 The Python package and the native program carry the same version number (`pyproject.toml`,
-`native/Cargo.toml`). Inside this repository nothing needs installing: put `python/` on the
+`native/Cargo.toml`). The public API (`App`, `find_native`, the functions of `uikit.auth` and
+`uikit.check`) has type hints and the package ships `py.typed`, so `mypy --strict` checks an
+application's calls into uikit. Inside this repository nothing needs installing: put `python/` on the
 module path (`PYTHONPATH` or `sys.path`).
 
 ### Use

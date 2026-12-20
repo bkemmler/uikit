@@ -12,6 +12,8 @@ connect over WebSocket and speak the protocol in docs/protocol.md.
 
     app.run()
 """
+from __future__ import annotations  # X | None and dict[...] in hints on Python 3.9
+
 import base64
 import copy
 import hashlib
@@ -32,11 +34,14 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, Callable, Collection, Iterable, Iterator, Mapping, Sequence, TypeVar, Union
 from urllib.parse import parse_qs, quote, urlsplit
 
 from . import auth, check
 
 log = logging.getLogger("uikit")
+StrPath = Union[str, "os.PathLike[str]"]
+F = TypeVar("F", bound=Callable[..., Any])  # a decorator returns the handler unchanged
 
 PROTOCOL = 1
 WEB_DIR = check.ROOT / "web"
@@ -57,7 +62,7 @@ def _is_me(path):
     return path == "me" or path.startswith("me.")
 
 
-def find_native():
+def find_native() -> str | None:
     """Path of the native display program or None: UIKIT_NATIVE, then the build folder of
     this framework (only in the repo), then PATH (`cargo install` puts it there)."""
     for candidate in (os.environ.get("UIKIT_NATIVE"),
@@ -69,7 +74,7 @@ def find_native():
 
 
 class ProtocolError(Exception):
-    def __init__(self, code, message):
+    def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
 
@@ -78,7 +83,7 @@ def _split(path):
     return path.split(".") if path else []
 
 
-def get_path(state, path, default=None):
+def get_path(state: Any, path: str, default: Any = None) -> Any:
     cur = state
     for seg in _split(path):
         if isinstance(cur, dict) and seg in cur:
@@ -90,7 +95,7 @@ def get_path(state, path, default=None):
     return cur
 
 
-def set_path(state, path, value):
+def set_path(state: Any, path: str, value: Any) -> None:
     """Set value at a dot path; missing parent objects are created."""
     segs = _split(path)
     if not segs:
@@ -109,7 +114,7 @@ def set_path(state, path, value):
         cur[segs[-1]] = value
 
 
-def writable_paths(node):
+def writable_paths(node: Any) -> Iterator[str]:
     """State paths the renderer may change: bindings in value, selected and open, except in
     display-only elements (progress)."""
     if isinstance(node, dict):
@@ -131,7 +136,7 @@ def writable_paths(node):
             yield from writable_paths(v)
 
 
-def may_write(path, allowed, state):
+def may_write(path: object, allowed: Collection[str], state: Any) -> bool:
     """Is a renderer's change to path allowed? A * in an allowed path (repeat) stands for the
     index of an entry that exists in state."""
     if not isinstance(path, str):
@@ -151,7 +156,7 @@ def may_write(path, allowed, state):
     return False
 
 
-def remove_path(state, path):
+def remove_path(state: Any, path: str) -> None:
     segs = _split(path)
     parent = get_path(state, ".".join(segs[:-1])) if len(segs) > 1 else state
     if isinstance(parent, list) and segs[-1].isdigit() and int(segs[-1]) < len(parent):
@@ -258,9 +263,12 @@ class App:
     state["me"] holds the defaults each user starts with. Without them "me" is a normal path.
     """
 
-    def __init__(self, template, state=None, theme=None, mode="system", lang=None,
-                 host="127.0.0.1", port=0, token=True, renderer="web", doc=None,
-                 users=None, tls=None, session_idle=8 * 3600, user_header=None, trust_proxy=False):
+    def __init__(self, template: StrPath, state: dict[str, Any] | None = None, theme: StrPath | None = None,
+                 mode: str = "system", lang: str | None = None, host: str = "127.0.0.1", port: int = 0,
+                 token: bool = True, renderer: str = "web", doc: dict[str, Any] | None = None,
+                 users: StrPath | Callable[[str, str], bool] | None = None,
+                 tls: tuple[StrPath, StrPath] | None = None, session_idle: float = 8 * 3600,
+                 user_header: str | None = None, trust_proxy: bool = False) -> None:
         if renderer not in ("web", "native"):
             raise ValueError(f"renderer must be 'web' or 'native', not {renderer!r}")
         if renderer == "native" and (users or tls or user_header):
@@ -299,7 +307,7 @@ class App:
 
     # ---- template, theme, languages -------------------------------------------------
 
-    def load(self, doc=None):
+    def load(self, doc: dict[str, Any] | None = None) -> None:
         """(Re)read template, theme and language files; raises ValueError if they are invalid.
         doc: use this template (dict) instead of the file, e.g. an unsaved draft; language
         files are still found relative to the template path."""
@@ -345,7 +353,7 @@ class App:
             for conn in list(self._conns) if conns is None else conns:
                 self._send(conn, self._init_message(conn))
 
-    def set_lang(self, lang):
+    def set_lang(self, lang: str) -> None:
         """Switch to this language: inside a handler for the user who caused it (all users
         without login), otherwise for everybody."""
         if lang not in self.i18n:
@@ -357,7 +365,7 @@ class App:
             self._langs[user] = lang
         self._reinit(self._user_conns())
 
-    def set_mode(self, mode):
+    def set_mode(self, mode: str) -> None:
         if mode not in ("light", "dark", "system"):
             raise ValueError("mode must be light, dark or system")
         self.mode = mode
@@ -387,16 +395,16 @@ class App:
         user = user if user is not None else getattr(self._local, "user", None)
         return [c for c in self._conns if c.user == user] if user is not None else list(self._conns)
 
-    def get(self, path, default=None, user=None):
+    def get(self, path: str, default: Any = None, user: str | None = None) -> Any:
         """A state value. me.* is the value of the user who caused the handler, or of user=."""
         with self._lock:
             return get_path(self._store(self._who(user)) if _is_me(path) else self.state, path, default)
 
-    def set(self, path, value, user=None):
+    def set(self, path: str, value: Any, user: str | None = None) -> None:
         """Set a state value and send the change to all renderers (me.*: to that user's)."""
         self.update({path: value}, user)
 
-    def update(self, values, user=None):
+    def update(self, values: Mapping[str, Any], user: str | None = None) -> None:
         """Set several state values in one patch: {path: value, ...}. me.* as in set()."""
         with self._lock:
             who = self._who(user) if any(_is_me(p) for p in values) else None
@@ -409,7 +417,7 @@ class App:
             if mine:
                 self._broadcast({"type": "patch", "ops": mine}, conns=self._user_conns(who))
 
-    def remove(self, path, user=None):
+    def remove(self, path: str, user: str | None = None) -> None:
         with self._lock:
             mine = _is_me(path)
             who = self._who(user) if mine else None
@@ -417,7 +425,7 @@ class App:
             self._broadcast({"type": "patch", "ops": [{"path": path, "remove": True}]},
                             conns=self._user_conns(who) if mine else None)
 
-    def notify(self, text, level="info", timeout=None):
+    def notify(self, text: str, level: str = "info", timeout: float | None = None) -> None:
         """Show a short message (toast): inside a handler to the user who caused it (all
         windows without login), otherwise in all renderers."""
         msg = {"type": "notify", "level": level, "text": text}
@@ -425,7 +433,7 @@ class App:
             msg["timeout"] = timeout
         self._broadcast(msg, conns=self._user_conns())
 
-    def refresh_rows(self, table_id):
+    def refresh_rows(self, table_id: str) -> None:
         """Tell renderers that the rows of a paged table changed; they request them again.
         Inside a handler only those of the user who caused it (all without login)."""
         self._broadcast({"type": "rows", "id": table_id, "reset": True, "offset": 0, "total": 0, "rows": []},
@@ -436,14 +444,14 @@ class App:
         conn = getattr(self._local, "conn", None)
         return [conn] if conn in self._conns else list(self._conns)
 
-    def focus(self, element_id):
+    def focus(self, element_id: str) -> None:
         """Put the keyboard focus on the element with this id (native: input fields only).
         Inside a handler only in the window that caused the event, otherwise in all."""
         with self._lock:
             for conn in self._targets():
                 self._send(conn, {"type": "focus", "id": element_id})
 
-    def logout(self, name):
+    def logout(self, name: str) -> int:
         """End all sessions of user name at once (after deleting or locking the user or
         resetting the password); the user's open windows get logged_out. Returns the number
         of sessions ended; 0 without the login option."""
@@ -455,7 +463,7 @@ class App:
                 self._kick(conn)
         return len(sids)
 
-    def download(self, data, name, mime=None):
+    def download(self, data: bytes | str, name: str, mime: str | None = None) -> None:
         """Let the browser save data (bytes, or str as UTF-8) as file name. Inside a handler
         only the browser that caused the event, otherwise all. Web renderer only: for the
         native program a warning is logged and nothing happens. The link works once, for
@@ -474,7 +482,8 @@ class App:
                 self._downloads[key] = (name, mime, data, now + DOWNLOAD_TTL, conn.sid or conn.user)
                 self._send(conn, {"type": "download", "url": f"/download/{key}", "name": name})
 
-    def choose_file(self, event, mode="open", filters=None, name=None):
+    def choose_file(self, event: str, mode: str = "open", filters: Mapping[str, str] | None = None,
+                    name: str | None = None) -> None:
         """Let the user pick a file or folder in the native file dialog. The answer comes as
         event `event` with {"path": "..."}, or {"path": None} if the user cancelled.
         mode: "open", "save" or "folder". filters: {"Tax case": "*.estcase"}; name: suggested
@@ -492,7 +501,9 @@ class App:
                     continue
                 self._send(conn, msg)
 
-    def window(self, visible=None, focus=None, position=None, size=None, on_top=None):
+    def window(self, visible: bool | None = None, focus: bool | None = None,
+               position: Sequence[float] | str | None = None, size: Sequence[float] | None = None,
+               on_top: bool | None = None) -> None:
         """Control the native window; only the given arguments change. visible: show or hide
         (a hidden window keeps its connection); focus=True: bring it to the front; position:
         (x, y) or "pointer" (at the mouse, X11 only); size: (width, height); on_top: keep
@@ -520,7 +531,7 @@ class App:
 
     # ---- handlers -------------------------------------------------------------------
 
-    def on(self, name):
+    def on(self, name: str) -> Callable[[F], F]:
         """Decorator: handler(data) for an event name from the template. "*" catches the rest;
         that handler is called as handler(name, data). Reserved, never reaching "*":
         "uikit.connect" when a window is connected and has its first picture, "uikit.disconnect"
@@ -530,20 +541,20 @@ class App:
         Events from buttons and on_submit carry
         the content of secret inputs of the same window or dialog in data["secrets"][id];
         never log or store them."""
-        def register(func):
+        def register(func: F) -> F:
             self._handlers[name] = func
             return func
         return register
 
-    def rows(self, table_id):
+    def rows(self, table_id: str) -> Callable[[F], F]:
         """Decorator: provider(offset, count, sort) -> (total, rows) for a paged table.
         sort is None or {"key": ..., "dir": "asc"|"desc"}."""
-        def register(func):
+        def register(func: F) -> F:
             self._rows[table_id] = func
             return func
         return register
 
-    def route(self, path, methods=("GET",), public=False):
+    def route(self, path: str, methods: Iterable[str] = ("GET",), public: bool = False) -> Callable[[F], F]:
         """Decorator: handler(request) for an own HTTP path beside the window, e.g. a health
         check or a JSON API. Exact path, no placeholders; the paths of the framework (/, /ws,
         /login, /download/..., files of the web renderer) cannot be taken.
@@ -557,7 +568,7 @@ class App:
                 or "?" in path or "#" in path or (WEB_DIR / rel).exists()):
             raise ValueError(f"route {path!r} is reserved by the framework or not a plain path")
 
-        def register(func):
+        def register(func: F) -> F:
             self._routes[path] = (func, tuple(m.upper() for m in methods), public)
             return func
         return register
@@ -565,7 +576,7 @@ class App:
     # ---- connections ----------------------------------------------------------------
 
     @property
-    def user(self):
+    def user(self) -> str | None:
         """Inside a handler or rows provider: name of the logged-in user who caused the call.
         None without the login option or outside a handler."""
         return getattr(self._local, "user", None)
@@ -711,7 +722,7 @@ class App:
 
     # ---- server ---------------------------------------------------------------------
 
-    def start(self):
+    def start(self) -> str:
         """Start listening in a background thread; returns the URL (without token)."""
         app = self
 
@@ -909,11 +920,11 @@ class App:
         return self.url
 
     @property
-    def url(self):
+    def url(self) -> str:
         host = f"[{self.host}]" if ":" in self.host else self.host
         return f"{'https' if self.tls else 'http'}://{host}:{self.port}/"
 
-    def open_native(self, on_exit=None):
+    def open_native(self, on_exit: Callable[[], object] | None = None) -> subprocess.Popen[bytes]:
         """Open this application in the native display program (start() must have run).
         on_exit is called when that window ends. Raises RuntimeError if the program is missing."""
         exe = find_native()
@@ -932,7 +943,7 @@ class App:
         threading.Thread(target=wait, daemon=True, name="uikit-native").start()
         return proc
 
-    def run(self, open_browser=True):
+    def run(self, open_browser: bool = True) -> None:
         """Start, open the browser or the native window (local use) and block until close(),
         Ctrl+C or, with the native renderer, until its window is closed."""
         self._stop = threading.Event()
@@ -949,7 +960,7 @@ class App:
         finally:
             self.close()
 
-    def close(self):
+    def close(self) -> None:
         """End the session: tell the renderers and stop listening."""
         self._broadcast({"type": "close"})
         if self._server:

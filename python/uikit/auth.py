@@ -5,6 +5,8 @@ see the README.
 
 User file (JSON, owner-only): {"users": {"name": {"salt": b64, "hash": b64, "n": .., "r": .., "p": ..}}}
 """
+from __future__ import annotations  # X | None and dict[...] in hints on Python 3.9
+
 import base64
 import hashlib
 import hmac
@@ -17,8 +19,9 @@ import secrets
 import threading
 import time
 from pathlib import Path
+from typing import Any, Callable, Union
 
-log = logging.getLogger("uikit")
+log =logging.getLogger("uikit")
 
 MIN_PASSWORD = 12
 NAME = re.compile(r"[a-z0-9._@-]{1,64}")
@@ -26,6 +29,8 @@ SCRYPT = {"n": 1 << 15, "r": 8, "p": 1}  # 32 MB per check
 MAX_FAILS, LOCK_START, LOCK_MAX = 5, 60, 900
 MAX_TRACKED = 10_000
 
+StrPath = Union[str, "os.PathLike[str]"]
+Entry = dict[str, Any]  # one user of the user file: salt, hash, n, r, p
 _scrypt_lock = threading.Lock()  # one check at a time: many parallel logins cannot eat the memory
 
 
@@ -38,13 +43,13 @@ def _scrypt(password, salt, n, r, p):
         return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=n, r=r, p=p, maxmem=1 << 27, dklen=32)
 
 
-def clean_name(name):
+def clean_name(name: object) -> str | None:
     """Login names are case-insensitive; returns the stored form or None if not allowed."""
     name = str(name).strip().lower()
     return name if NAME.fullmatch(name) else None
 
 
-def hash_password(password):
+def hash_password(password: str) -> Entry:
     if len(password) < MIN_PASSWORD:
         raise ValueError(f"password needs at least {MIN_PASSWORD} characters")
     salt = os.urandom(16)
@@ -54,7 +59,7 @@ def hash_password(password):
 _DUMMY = None
 
 
-def check_password(entry, password):
+def check_password(entry: Entry | None, password: str) -> bool:
     """True if the password fits the entry. entry None (unknown name) costs the same time."""
     global _DUMMY
     if entry is None:
@@ -68,7 +73,7 @@ def check_password(entry, password):
 
 # ---- user file ----------------------------------------------------------------------
 
-def read_users(path):
+def read_users(path: StrPath) -> dict[str, Entry]:
     """Users from the file; raises ValueError with a message for the operator."""
     path = Path(path)
     try:
@@ -102,7 +107,7 @@ def _write_users(path, users):
     os.replace(tmp, path)
 
 
-def set_user(path, name, password):
+def set_user(path: StrPath, name: str, password: str) -> str:
     """Add a user or set a new password. The file is created if missing."""
     clean = clean_name(name)
     if not clean:
@@ -113,7 +118,7 @@ def set_user(path, name, password):
     return clean
 
 
-def remove_user(path, name):
+def remove_user(path: StrPath, name: str) -> None:
     users = read_users(path)
     if users.pop(clean_name(name), None) is None:
         raise ValueError(f"no user {name!r}")
@@ -126,7 +131,7 @@ class Login:
     """Users, sessions and lockout of one application. Sessions live in memory only: a
     restart logs everybody out."""
 
-    def __init__(self, path, idle=8 * 3600):
+    def __init__(self, path: StrPath | Callable[[str, str], bool], idle: float = 8 * 3600) -> None:
         """path: the user file, or a function check(name, password) -> bool of the application
         (its own user database); names reach it in the cleaned, lower-case form."""
         self.idle = idle
@@ -173,7 +178,7 @@ class Login:
                 self._users = {}
         return self._users
 
-    def login(self, name, password, addr):
+    def login(self, name: str, password: str, addr: str) -> tuple[str | None, str | None]:
         """(session id, None) or (None, "wrong" | "locked")."""
         shown = repr(str(name)[:64])
         name = clean_name(name)
@@ -211,7 +216,7 @@ class Login:
             log.info("login of %s from %s", shown, addr)
             return sid, None
 
-    def user(self, sid, touch=True):
+    def user(self, sid: str | None, touch: bool = True) -> str | None:
         """Name behind a session id or None: unknown, idle too long, or the user was removed
         or got a new password since the login. touch counts this call as activity."""
         with self._lock:
@@ -229,13 +234,13 @@ class Login:
                 session[2] = self.now()
             return name
 
-    def logout(self, sid):
+    def logout(self, sid: str | None) -> None:
         with self._lock:
             session = self._sessions.pop(sid, None)
         if session:
             log.info("logout of %r", session[0])
 
-    def end(self, name):
+    def end(self, name: str) -> list[str]:
         """Ends all sessions of a user; returns their session ids."""
         name = clean_name(name)
         with self._lock:
@@ -295,7 +300,7 @@ def _vars(theme, palette):
     return ":root{" + "".join(f"--{k}:{html.escape(str(v), quote=False)};" for k, v in pairs.items()) + "}"
 
 
-def login_page(title, theme, mode, lang, problem=None):
+def login_page(title: str, theme: dict[str, Any], mode: str, lang: str, problem: str | None = None) -> bytes:
     """The fixed login page as bytes. problem: None, "wrong" or "locked"."""
     t = TEXTS.get(lang, TEXTS["en"])
     if mode == "system":

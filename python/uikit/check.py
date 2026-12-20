@@ -14,11 +14,14 @@ A file with "uikit_theme" is checked against the theme schema.
 Lines starting with "warning:" (e.g. keys the browser keeps) are shown but do not fail.
 Exit code 0 = all files ok, 1 = at least one problem (or unreadable file).
 """
+from __future__ import annotations  # X | None and dict[...] in hints on Python 3.9
+
 import argparse
 import json
 import re
 import sys
 from pathlib import Path
+from typing import Any, Sequence
 
 # web/, schema/ and themes/: in the installed package under uikit/_data (pyproject.toml), else the repo root
 _HERE = Path(__file__).resolve().parent
@@ -46,7 +49,7 @@ def relative(el):
                for k, v in walk(own))
 
 
-def lint_schema(s, where="#"):
+def lint_schema(s: dict[str, Any], where: str = "#") -> None:
     """Fail loudly on keywords the validator would silently skip."""
     unknown = set(s) - IGNORED - CHECKED
     if unknown:
@@ -62,7 +65,7 @@ def lint_schema(s, where="#"):
             lint_schema(sub, f"{where}/{k}/{i}")
 
 
-def load_schema(name):
+def load_schema(name: str) -> dict[str, Any]:
     schema = json.loads((SCHEMA_DIR / name).read_text(encoding="utf-8"))
     lint_schema(schema)
     return schema
@@ -83,7 +86,7 @@ def is_type(v, t):
     return isinstance(v, {"object": dict, "array": list, "string": str, "boolean": bool, "null": type(None)}[t])
 
 
-def validate(s, v, root, path="root"):
+def validate(s: dict[str, Any], v: Any, root: dict[str, Any], path: str = "root") -> list[str]:
     """Return a list of messages; empty list = valid."""
     errs = []
     if "$ref" in s:
@@ -199,7 +202,10 @@ def web_only_types(schema):
     return {d["properties"]["type"]["const"] for d in schema["$defs"].values() if d.get("x-target") == "web"}
 
 
-def check_template(doc, base_dir, schema, target="web", state=None):
+def check_template(doc: dict[str, Any], base_dir: Path, schema: dict[str, Any], target: str = "web",
+                   state: Any = None) -> list[str]:
+    """Problems of a template; empty list = ok. Lines starting with "warning:" or (with
+    state) "state:" do not make it invalid."""
     errs = validate(schema, doc, schema)
     if errs:
         return errs  # the checks below rely on a well-formed document
@@ -304,7 +310,7 @@ def check_template(doc, base_dir, schema, target="web", state=None):
     return errs
 
 
-def check_file(path, target="web", state=None):
+def check_file(path: Path, target: str = "web", state: Any = None) -> list[str]:
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
@@ -315,14 +321,14 @@ def check_file(path, target="web", state=None):
     return check_template(doc, path.parent, load_schema("template.schema.json"), target, state)
 
 
-def list_elements():
+def list_elements() -> None:
     schema = load_schema("template.schema.json")
     for name, d in schema["$defs"].items():
         if name.startswith("el_"):
             print(f"{d['properties']['type']['const']:<10} {'web only' if d.get('x-target') == 'web' else 'both'}")
 
 
-def main(argv=None):
+def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Check uikit template and theme files.")
     ap.add_argument("files", nargs="*", type=Path)
     ap.add_argument("--target", choices=["web", "native"], default="web")

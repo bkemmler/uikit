@@ -36,7 +36,7 @@ class Package(unittest.TestCase):
 
     def test_wheel_carries_the_data(self):
         names = set(zipfile.ZipFile(self.wheel).namelist())
-        for name in ("uikit/check.py", "uikit/_data/web/uikit.js", "uikit/_data/web/core.js",
+        for name in ("uikit/check.py", "uikit/py.typed", "uikit/_data/web/uikit.js", "uikit/_data/web/core.js",
                      "uikit/_data/schema/template.schema.json",
                      "uikit/_data/themes/default.theme.json"):
             self.assertIn(name, names)
