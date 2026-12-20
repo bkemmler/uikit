@@ -470,7 +470,8 @@ Limits of the prototype:
 - Layout follows the web: `grow` shares the free space, `gap`/`padding` use the theme's
   `spacing` (s/m/l), tables are 240 px high or fill the space with `grow`. A row with growing
   children does not wrap.
-- A split divides its space by `ratio`, without a movable divider.
+- A split's divider is dragged with the mouse only (no arrow keys); the dragged ratio lasts
+  until the application sends a new template.
 - No file dialog (`choose_file` is answered as cancelled), no shortcuts, tooltips on buttons
   only, no table context menu, no theme colours except light/dark and the badge colours.
 

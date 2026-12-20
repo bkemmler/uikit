@@ -144,6 +144,15 @@ fn distribute(avail: f32, gap: f32, kids: &[(f32, f32)]) -> Vec<f32> {
     kids.iter().map(|&(size, grow)| if grow > 0.0 { rest * grow / total } else { size }).collect()
 }
 
+/// Width of a split's divider, as in the Slint program.
+const DIVIDER: f32 = 6.0;
+
+/// Ratio of a split after dragging its divider to `pointer` (main axis, from the split's start over its
+/// `length` including the divider), kept within 10 % to 90 % as `--min`/`--max` in the web (R3.4).
+fn drag_ratio(pointer: f32, length: f32) -> f32 {
+    ((pointer - DIVIDER / 2.0) / (length - DIVIDER).max(1.0)).clamp(0.1, 0.9)
+}
+
 /// Rows of a paged table: fetched from the application in pages while the user scrolls.
 struct Paged {
     tx: Sender<String>,
@@ -234,6 +243,8 @@ struct Rt {
     paged: HashMap<usize, Paged>,
     /// Natural size of each child of a row or column with growing children, from the last frame (R12.8).
     sizes: HashMap<usize, egui::Vec2>,
+    /// Ratio of each split the user dragged, until the next `init` (R3.4).
+    ratios: HashMap<usize, f32>,
     focus: Option<usize>,
     toast: Option<(String, String, Option<Instant>)>,
     quit: bool,
@@ -429,6 +440,7 @@ impl Rt {
         let mut nodes = Vec::new();
         flatten(&template["root"], 0, &mut nodes);
         self.paged.clear();
+        self.ratios.clear();
         for (n, node) in nodes.iter().enumerate() {
             if node.el["type"] == "table" && node.el["paged"] == true {
                 let mut paged = Paged::new(self.tx.clone(), node.el["id"].as_str().unwrap_or(""));
@@ -784,24 +796,38 @@ impl Rt {
         }
     }
 
-    /// Two panes along `orientation`, sized by `ratio`; each child fills its pane.
-    // shortcut: no movable divider yet (R3.4)
+    /// Two panes along `orientation`, sized by `ratio` and a divider the user drags (R3.4); each child fills its pane.
+    // shortcut: mouse only, no arrow keys on a focused divider as in the web; add them when someone works without a mouse
     fn split(&mut self, ui: &mut egui::Ui, n: usize, nodes: &[Node]) {
         let el = &nodes[n].el;
         let vertical = el["orientation"] == "vertical";
-        let ratio = el["ratio"].as_f64().unwrap_or(0.5).clamp(0.1, 0.9) as f32;
-        let gap = self.space("m");
+        let ratio = self.ratios.get(&n).copied().unwrap_or_else(|| el["ratio"].as_f64().unwrap_or(0.5).clamp(0.1, 0.9) as f32);
         let width = ui.available_width();
         // a split that does not grow is 200 px high, as `min-height` in web/uikit.css
         let height = if self.grows(n, nodes) { ui.available_height() } else { 200.0 };
-        let along = if vertical { height } else { width } - gap;
+        let length = if vertical { height } else { width };
+        let along = (length - DIVIDER).max(0.0);
         let sizes = [along * ratio, along * (1.0 - ratio)];
         let layout = if vertical { egui::Layout::top_down(egui::Align::Min) } else { egui::Layout::left_to_right(egui::Align::Min) };
         let kids: Vec<usize> = nodes[n].kids.iter().copied().filter(|&k| self.on(&nodes[k].el, "visible")).take(2).collect();
         let pad = self.space("s");
         ui.allocate_ui_with_layout(egui::vec2(width, height), layout, |ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            let start = ui.max_rect().min;
             for (i, &k) in kids.iter().enumerate() {
+                if i == 1 {
+                    let bar = if vertical { egui::vec2(width, DIVIDER) } else { egui::vec2(DIVIDER, height) };
+                    let (rect, response) = ui.allocate_exact_size(bar, egui::Sense::drag());
+                    let response = response.on_hover_cursor(if vertical { egui::CursorIcon::ResizeRow } else { egui::CursorIcon::ResizeColumn });
+                    if let Some(p) = response.interact_pointer_pos().filter(|_| response.dragged()) {
+                        let pointer = if vertical { p.y - start.y } else { p.x - start.x };
+                        self.ratios.insert(n, drag_ratio(pointer, length));
+                    }
+                    // border colour, stronger while the pointer is on it
+                    let v = ui.visuals();
+                    let color = if response.hovered() || response.dragged() { v.selection.bg_fill } else { v.widgets.noninteractive.bg_stroke.color };
+                    ui.painter().rect_filled(rect, 0.0, color);
+                }
                 let size = if vertical { egui::vec2(width, sizes[i]) } else { egui::vec2(sizes[i], height) };
                 ui.allocate_ui_with_layout(size, egui::Layout::top_down_justified(egui::Align::Min), |ui| {
                     ui.set_min_size(size);
@@ -1358,6 +1384,7 @@ fn main() {
         sort: HashMap::new(),
         last_sel: HashMap::new(),
         sizes: HashMap::new(),
+        ratios: HashMap::new(),
         paged: HashMap::new(),
         focus: None,
         toast: None,
@@ -1470,6 +1497,16 @@ mod tests {
         // too little space: the growing one gets nothing, the others keep their size
         assert_eq!(distribute(50.0, 0.0, &[(60.0, 0.0), (10.0, 2.0)]), [60.0, 0.0]);
         assert!(distribute(100.0, 8.0, &[]).is_empty());
+    }
+
+    #[test]
+    fn divider_follows_the_pointer_within_ten_to_ninety_percent() {
+        // 406 px with the divider leave 400 for the panes; pointer on the divider's middle at 163 → 160:240
+        assert_eq!(drag_ratio(163.0, 406.0), 0.4);
+        assert_eq!(drag_ratio(-50.0, 406.0), 0.1);
+        assert_eq!(drag_ratio(900.0, 406.0), 0.9);
+        // a split smaller than its divider must not divide by zero
+        assert_eq!(drag_ratio(3.0, 0.0), 0.1);
     }
 
     #[test]
