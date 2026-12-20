@@ -36,6 +36,11 @@ class PowerShellTest(unittest.TestCase):
                              capture_output=True, text=True, timeout=120)
         self.assertEqual(run.returncode, 0, run.stdout[-3000:] + run.stderr[-1000:])
 
+    def test_self_test_of_the_demo_report_ui(self):
+        run = subprocess.run([PWSH, "-NoProfile", "-File", str(ROOT / "tests" / "Test-DemoReportUi.ps1")],
+                             capture_output=True, text=True, timeout=180)
+        self.assertEqual(run.returncode, 0, run.stdout[-3000:] + run.stderr[-1000:])
+
     def test_catalog_answers_a_renderer(self):
         proc = self.catalog("-NoBrowser")
         url = next((line.split(": ", 1)[1].strip() for line in proc.stdout if line.startswith("Open in the browser: ")), None)

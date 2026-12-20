@@ -32,6 +32,7 @@ turns on debug logging.
 | `python/uikit/` | Python library: WebSocket server, state, events (`app.py`), the check command (`check.py`) and the optional login (`auth.py`). |
 | `powershell/uikit/` | PowerShell 7 library (`uikit.psm1`), same protocol and behaviour as the Python library. |
 | `powershell/Start-UikitCatalog.ps1` | The catalog application driven by the PowerShell library; example of its use. |
+| `powershell/examples/` | Browser GUI for an existing PowerShell script, see "GUI for an existing script". |
 | `web/` | Web renderer (`index.html`, `uikit.js`, `uikit.css`, `core.js`) and vendored libraries (`vendor/`). |
 | `catalog/app.py` | Catalog application: example for every part of the Python library. |
 | `designer/` | Designer, stage 1: text editor with schema help and live preview (`app.py`, `web/`). |
@@ -473,6 +474,39 @@ Everything under "Behaviour worth knowing" above also holds here. Differences an
   scrolling, `image`, card `title`, `on_focus`, table `context_menu`) work, they are renderer
   features.
 
+### GUI for an existing script
+
+`powershell/examples/` shows how to put a start form in front of a script that stays unchanged
+apart from one cancel check: parameters, Start, progress and log, result.
+
+| File | Content |
+|---|---|
+| `Get-DemoReport.ps1` | Stand-in for your script: `-SiteUrl`, `-Modus Manual\|Automatic`, `-DebugMode` (dry run), `-OutputFolder`; `Write-Log`, `Write-Progress`, 50 fake items, CSV report, pending file. |
+| `demo-report.ui.json` | The form: site URL, debug switch, output folder, Start/Cancel, progress, last 200 log lines, result line, confirmation dialog. |
+| `Start-DemoReportUi.ps1` | The runner: `-NoBrowser` prints the address, `-Port N`, `-LogPath FILE` (default `DemoReportUi.log`). End with Ctrl+C. |
+
+```bash
+pwsh -NoProfile -File powershell/examples/Start-DemoReportUi.ps1
+```
+
+How it works, to copy for your own script:
+
+- The script runs in `Start-Job`; the runner keeps its own loop of `Step(200)` and a look at the
+  job, so the form stays responsive.
+- Log lines come from the job's Information stream (`Write-Host` inside `Write-Log`), the
+  progress bar from its last `Write-Progress` record. Errors go to the log as `ERROR:` lines.
+- The script always runs with `-Modus Automatic` (no `Read-Host` in a job). Without debug mode
+  the form asks once before it starts.
+- Cancel creates `DemoReport.cancel` in the output folder; the script checks for it before each
+  item and stops cleanly (pending file written). If the job still runs 10 seconds later, the
+  runner calls `Stop-Job`.
+- The result line shows Done, Cancelled, Failed (with exit code) or Stopped and the report path.
+
+Needs PowerShell 7 on the machine that runs it. Where only Windows PowerShell 5.1 is available,
+`Show-Command .\Get-DemoReport.ps1` gives a plain parameter form without progress or log.
+Tested on Linux only (`tests/Test-DemoReportUi.ps1`); Windows and the hard `Stop-Job` after
+10 seconds are untested.
+
 ## Web renderer
 
 Web Awesome 3.16.0 (MIT), Tabulator 6.7.1 (MIT) and Chart.js 4.6.3 (MIT) are vendored under
@@ -646,8 +680,9 @@ pwsh -NoProfile -File tests/Test-UikitPowerShell.ps1
 
 The first covers check command, Python library (own WebSocket client), catalog application,
 designer server and the start of the native program (with a stand-in script, so no Rust is
-needed). Where `pwsh` is installed it also runs the PowerShell self-test (third command) and
-drives the PowerShell catalog with the Python test client; without `pwsh` these are skipped.
+needed). Where `pwsh` is installed it also runs the PowerShell self-test (third command), the
+self-test of the script GUI example (`tests/Test-DemoReportUi.ps1`) and drives the PowerShell
+catalog with the Python test client; without `pwsh` these are skipped.
 The second covers the template logic of the web renderer (`web/core.js`) and the
 problem locator of the designer (Node 20 or newer). Where Firefox is installed, the first
 command also loads the catalog in a headless Firefox and fails on any error in the page's

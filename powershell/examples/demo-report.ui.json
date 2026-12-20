@@ -1,0 +1,59 @@
+{
+  "$schema": "../../schema/template.schema.json",
+  "uikit": 1,
+  "root": {
+    "type": "window",
+    "title": "Demo report",
+    "padding": "m",
+    "children": [
+      {
+        "type": "column",
+        "gap": "m",
+        "grow": 1,
+        "children": [
+          { "type": "input", "label": "Site URL", "value": "{form.site_url}", "required": true, "pattern": "https://.+",
+            "message": "Starts with https://", "placeholder": "https://contoso.sharepoint.com/sites/hr", "enabled": "{!run.running}" },
+          { "type": "switch", "label": "Debug mode (dry run, changes nothing)", "value": "{form.debug}", "enabled": "{!run.running}" },
+          { "type": "input", "label": "Output folder", "value": "{form.output}", "required": true, "enabled": "{!run.running}" },
+          {
+            "type": "row",
+            "gap": "s",
+            "children": [
+              { "type": "button", "text": "Start", "variant": "primary", "on_click": "run.start", "validate": true, "enabled": "{!run.running}" },
+              { "type": "button", "text": "Cancel", "variant": "danger", "on_click": "run.cancel", "enabled": "{run.running}" }
+            ]
+          },
+          { "type": "progress", "value": "{run.percent}", "label": "{run.status}" },
+          {
+            "type": "table",
+            "id": "log",
+            "grow": 1,
+            "rows": "{run.log}",
+            "row_key": "nr",
+            "selected": "{run.last}",
+            "columns": [ { "key": "line", "title": "Log (last 200 lines)" } ]
+          },
+          { "type": "text", "text": "{run.result}" }
+        ]
+      },
+      {
+        "type": "dialog",
+        "id": "confirm",
+        "title": "Run without debug mode?",
+        "open": "{ui.confirm}",
+        "on_close": "confirm.no",
+        "children": [
+          { "type": "text", "text": "Debug mode is off: the script will make changes on {form.site_url}." },
+          {
+            "type": "row",
+            "gap": "s",
+            "children": [
+              { "type": "button", "text": "Run", "variant": "danger", "on_click": "confirm.yes" },
+              { "type": "button", "text": "Back", "on_click": "confirm.no", "default": true }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
