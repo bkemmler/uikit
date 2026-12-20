@@ -9,7 +9,8 @@
     "padding": "m",
     "keys": [
       { "key": "Alt+1", "on_key": "key.slot", "data": { "slot": 1 } },
-      { "key": "Alt+2", "on_key": "key.slot", "data": { "slot": 2 } }
+      { "key": "Alt+2", "on_key": "key.slot", "data": { "slot": 2 } },
+      { "key": "Alt+3", "on_key": "key.slot", "data": { "slot": 3 } }
     ],
     "on_blur": "window.blur",
     "children": [

@@ -507,7 +507,8 @@ class App:
         """Control the native window; only the given arguments change. visible: show or hide
         (a hidden window keeps its connection); focus=True: bring it to the front; position:
         (x, y) or "pointer" (at the mouse, X11 only); size: (width, height); on_top: keep
-        above other windows; maximized: maximize or restore. The window is kept on the screen. On Wayland position, "pointer"
+        above other windows; maximized: maximize or restore (size is applied first, so
+        restoring in the same call may undo it: call size separately). The window is kept on the screen. On Wayland position, "pointer"
         and focus have no effect (the program logs it once). Inside a handler only the window
         that caused the event, otherwise all. The web renderer ignores it (nothing is sent)."""
         def pair(name, v):

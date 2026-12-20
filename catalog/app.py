@@ -60,6 +60,7 @@ def main():
                   doc=native_template() if args.native else None, host=args.host, users=args.users, tls=args.tls)
     except (ValueError, OSError) as e:  # broken template, user file or certificate: one line, no traceback
         sys.exit(f"catalog: {e}")
+    maximized = [False]  # Alt+3 toggles it
 
     @app.on("about.open")
     def about_open(data):
@@ -232,10 +233,14 @@ def main():
         return LOG_ROWS, rows
 
     @app.on("key.slot")
-    def key_slot(data):  # Alt+1: window to the mouse, Alt+2: hidden for 2 s; native only, the web just shows the event
+    def key_slot(data):  # Alt+1: window to the mouse, Alt+2: hidden for 2 s, Alt+3: maximize/restore; native only, the web just shows the event
         app.set("status.message", f"key.slot {json.dumps(data)}")
         if data.get("slot") == 1:
             app.window(position="pointer", focus=True)
+        elif data.get("slot") == 3:
+            # shortcut: the renderer does not report the window state, so a hand-maximized window needs two presses; add a report when an app needs it
+            maximized[0] = not maximized[0]
+            app.window(maximized=maximized[0])
         else:
             app.window(visible=False)
             threading.Timer(2, app.window, kwargs={"visible": True, "focus": True}).start()
