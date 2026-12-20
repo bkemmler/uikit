@@ -162,6 +162,41 @@ fn extensions(patterns: &str) -> Vec<String> {
         .collect()
 }
 
+/// A table's `context_menu` with its texts and `enabled` worked out: the rows are drawn while the
+/// table holds `self`. Hidden entries are left out, as in the main menu.
+fn context_items(items: &[J], i18n: &J, state: &J) -> Vec<J> {
+    items
+        .iter()
+        .filter(|it| it["separator"] == true || rules::cond(it.get("visible"), state))
+        .map(|it| match it["items"].as_array() {
+            _ if it["separator"] == true => json!({"separator": true}),
+            Some(sub) => json!({"text": rules::text(it["text"].as_str().unwrap_or(""), i18n, state), "items": context_items(sub, i18n, state)}),
+            None => json!({
+                "text": rules::text(it["text"].as_str().unwrap_or(""), i18n, state),
+                "enabled": rules::cond(it.get("enabled"), state),
+                "on_click": it["on_click"],
+            }),
+        })
+        .collect()
+}
+
+/// Draws a context menu from `context_items`; returns the `on_click` of the entry picked.
+fn context_menu(ui: &mut egui::Ui, items: &[J]) -> Option<J> {
+    let mut pick = None;
+    for item in items {
+        let text = item["text"].as_str().unwrap_or("");
+        if item["separator"] == true {
+            ui.separator();
+        } else if let Some(sub) = item["items"].as_array() {
+            pick = pick.or(ui.menu_button(text, |ui| context_menu(ui, sub)).inner.flatten());
+        } else if ui.add_enabled(item["enabled"] == true, egui::Button::new(text)).clicked() {
+            pick = Some(item["on_click"].clone());
+            ui.close();
+        }
+    }
+    pick
+}
+
 /// A template shortcut like "Ctrl+S" as (Ctrl, Alt, Shift, key); None if R3.32 does not allow it.
 fn key_spec(spec: &str) -> Option<(bool, bool, bool, egui::Key)> {
     let mut mods: Vec<&str> = spec.split('+').collect();
@@ -1192,9 +1227,10 @@ impl Rt {
         // 240 px with the header as `.uk-table` in the web; a growing table fills what its row or column gave it
         let header = row_height + 4.0;
         let body = (if self.grows(n, nodes) { ui.available_height() } else { 240.0 } - header).max(row_height);
+        let context = context_items(el["context_menu"].as_array().map(Vec::as_slice).unwrap_or(&[]), &self.i18n, &self.state);
         let mut paged = self.paged.get_mut(&n);
         let total = paged.as_ref().map_or(rows.len(), |p| p.total);
-        let (mut sort_click, mut select, mut activate) = (None, None, None);
+        let (mut sort_click, mut select, mut activate, mut picked) = (None, None, None, None);
         let mut builder = TableBuilder::new(ui)
             .id_salt(("table", n))
             .striped(true)
@@ -1256,6 +1292,14 @@ impl Rt {
                     if response.double_clicked() {
                         activate = Some(i);
                     }
+                    // the right click above has selected the row already, as in the web
+                    if !context.is_empty() {
+                        response.context_menu(|ui| {
+                            if let Some(on_click) = context_menu(ui, &context) {
+                                picked = Some((i, on_click));
+                            }
+                        });
+                    }
                 });
             });
 
@@ -1289,6 +1333,12 @@ impl Rt {
         }
         if let Some(k) = activate.and_then(|row| self.key_at(n, el, row)) {
             self.event(&el["on_activate"], &el["id"], Some(json!({"row_key": k})));
+        }
+        if let Some((row, on_click)) = picked {
+            if let Some(k) = self.key_at(n, el, row) {
+                self.flush(nodes);
+                self.event(&on_click, &el["id"], Some(json!({"row_key": k})));
+            }
         }
     }
 }
@@ -1646,6 +1696,24 @@ mod tests {
         for bad in ["S", "Enter", "F13", "Ctrl+s", "Meta+S", "Ctrl+Space", "Ctrl+", ""] {
             assert_eq!(key_spec(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn context_menu_entries_are_worked_out_before_drawing() {
+        let state = json!({"on": false});
+        let items = json!([
+            {"text": "Open", "on_click": "open"},
+            {"separator": true},
+            {"text": "Ping", "on_click": "ping", "enabled": {"path": "on", "eq": true}},
+            {"text": "Gone", "on_click": "gone", "visible": {"path": "on", "eq": true}},
+            {"text": "More", "items": [{"text": "Sub", "on_click": "sub"}]}
+        ]);
+        let got = context_items(items.as_array().unwrap(), &J::Null, &state);
+        assert_eq!(got.len(), 4); // "Gone" is hidden
+        assert_eq!(got[0], json!({"text": "Open", "enabled": true, "on_click": "open"}));
+        assert_eq!(got[1], json!({"separator": true}));
+        assert_eq!(got[2]["enabled"], false);
+        assert_eq!(got[3]["items"][0]["on_click"], "sub");
     }
 
     #[test]

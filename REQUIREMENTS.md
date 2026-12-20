@@ -74,6 +74,7 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 - ✅ R3.37 `on_focus` an `input` und `select`: Event ohne Daten, wenn das Feld den Fokus bekommt. Aus TaxMe G5. Web und nativ.
 - ✅ R3.38 `title` an `column` und `grid`: Karte mit Rahmen und Überschrift; ohne `title` unverändert. Aus TaxMe G12. Web und nativ.
 - ✅ R3.39 `context_menu` an `table` (Einträge wie im Menü): Rechtsklick wählt die Zeile und öffnet das Menü; `on_click` bekommt `{row_key}`. Aus Clipboard G6. Web und nativ (nativ, falls Slint 1.19 es in der Tabelle erlaubt, sonst ignoriert und dokumentiert).
+  🔧 egui (Grill-Runde Kontextmenü 2026-12-20): wie im Web (Trennlinie, `enabled`, Untermenü, keine Kürzel), dazu `visible` wie im Hauptmenü (Web ignoriert es: Lücke). Rechtsklick wählt die Zeile, nur auf Zeilen; gilt auch für seitenweise geladene Tabellen. Umgesetzt, ungebaut; fertig mit `cargo test` grün und Sichtprüfung im Katalog (Menü erscheint, Zeile gewählt, „Öffnen“ in der Statusleiste, „Ping“ grau bis `form.active`).
 - ✅ R3.40 Neues Element `image`: `src` Data-URL (PNG/JPEG, meist `{pfad}`), optional `width`, `height`, `fit` (`contain`/`cover`). Keine Bilder in Tabellenzellen. Aus Clipboard G4, Screenshot G2. Web und nativ.
 
 ## 4 Darstellungen

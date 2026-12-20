@@ -463,7 +463,7 @@ column, grid, split, toolbar, menu and statusbar (fixed at the top and bottom), 
 default button), select, checkbox and switch (as checkbox), stat, progress, tabs with
 `visible`/`enabled` per tab, dialog (modal; Esc, a click beside it or `✕` close it), table
 (virtual scrolling, row selection, double click, sort by header click, paged loading, column
-`visible`, `align`, `badges`). Image shows as a grey `[image]` marker.
+`visible`, `align`, `badges`, `context_menu`). Image shows as a grey `[image]` marker.
 
 Limits of the prototype:
 
@@ -476,7 +476,9 @@ Limits of the prototype:
   program does; the window waits while it is open. Without a running `xdg-desktop-portal` the
   application gets `{"path": null}`, the same as a cancel.
 - Shortcuts work as in the web; a button also counts its parents' `enabled`. Tooltips on buttons
-  only, no table context menu.
+  only.
+- Table `context_menu`: a right click selects the row and opens the menu, as in the web; unlike
+  the web, entries with `visible` false are left out, as in the main menu.
 - The theme file sets colours, radius, font size and row height; the font itself is the system
   font found at start, not `font.family`.
 
