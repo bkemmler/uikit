@@ -184,7 +184,7 @@ fn key_spec(spec: &str) -> Option<(bool, bool, bool, egui::Key)> {
 fn pressed(ctx: &egui::Context, spec: &J) -> bool {
     let Some((ctrl, alt, shift, want)) = spec.as_str().and_then(key_spec) else { return false };
     // Delete without modifiers belongs to the text field that has the focus
-    if want == egui::Key::Delete && !(ctrl || alt || shift) && ctx.wants_keyboard_input() {
+    if want == egui::Key::Delete && !(ctrl || alt || shift) && ctx.egui_wants_keyboard_input() {
         return false;
     }
     ctx.input_mut(|i| {
@@ -1091,8 +1091,9 @@ impl Rt {
 
     /// Shortcuts of the menu entries: checked every frame, as the entries are only drawn while their menu is open.
     fn menu_keys(&mut self, ctx: &egui::Context, items: &[J], nodes: &[Node]) {
-        for item in items.iter().filter(|i| self.on(i, "visible") && self.on(i, "enabled")) {
-            if let Some(sub) = item["items"].as_array() {
+        for item in items {
+            if !self.on(item, "visible") || !self.on(item, "enabled") {
+            } else if let Some(sub) = item["items"].as_array() {
                 self.menu_keys(ctx, sub, nodes);
             } else if pressed(ctx, &item["shortcut"]) {
                 self.flush(nodes);
