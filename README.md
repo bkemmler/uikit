@@ -472,8 +472,10 @@ Limits of the prototype:
   children does not wrap.
 - A split's divider is dragged with the mouse only (no arrow keys); the dragged ratio lasts
   until the application sends a new template.
-- No file dialog (`choose_file` is answered as cancelled), no shortcuts, tooltips on buttons
-  only, no table context menu.
+- `choose_file` opens the system's file dialog through the XDG desktop portal, as the Slint
+  program does; the window waits while it is open. Without a running `xdg-desktop-portal` the
+  application gets `{"path": null}`, the same as a cancel.
+- No shortcuts, tooltips on buttons only, no table context menu.
 - The theme file sets colours, radius, font size and row height; the font itself is the system
   font found at start, not `font.family`.
 

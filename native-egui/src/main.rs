@@ -153,6 +153,15 @@ fn drag_ratio(pointer: f32, length: f32) -> f32 {
 }
 
 /// A colour of the theme file (`#rrggbb`); anything else becomes grey, as in the Slint program.
+/// File dialog filter patterns ("*.png; *.jpg") as rfd's extensions (["png", "jpg"]); "*" means all files.
+fn extensions(patterns: &str) -> Vec<String> {
+    patterns
+        .split(|c: char| c == ';' || c == ',' || c.is_whitespace())
+        .map(|p| p.trim_start_matches('*').trim_start_matches('.').to_string())
+        .filter(|p| !p.is_empty() && p != "*")
+        .collect()
+}
+
 fn color(v: &J) -> egui::Color32 {
     v.as_str().and_then(|h| egui::Color32::from_hex(h).ok()).unwrap_or(egui::Color32::GRAY)
 }
@@ -540,10 +549,26 @@ impl Rt {
                 self.focus = self.nodes.iter().position(|node| node.el["type"] == "input" && node.el["id"] == msg["id"]);
             }
             "choose_file" => {
-                // shortcut: no file dialog in the prototype (rfd pulls in GTK or a portal; licence
-                // check pending); the application gets "cancelled".
-                eprintln!("uikit-native-egui: choose_file: no file dialog in this prototype, answered as cancelled");
-                self.event(&msg["event"], &J::Null, Some(json!({"path": null})));
+                // shortcut: the dialog blocks the window until it closes (as the protocol says); switch
+                // to rfd's AsyncFileDialog if updates must be drawn meanwhile.
+                // Without a running xdg-desktop-portal rfd returns nothing: the application gets "cancelled".
+                let mut dialog = rfd::FileDialog::new();
+                for (name, patterns) in msg["filters"].as_object().into_iter().flatten() {
+                    let exts = extensions(patterns.as_str().unwrap_or(""));
+                    if !exts.is_empty() {
+                        dialog = dialog.add_filter(name.as_str(), &exts);
+                    }
+                }
+                if let Some(name) = msg["name"].as_str() {
+                    dialog = dialog.set_file_name(name);
+                }
+                let path = match msg["mode"].as_str().unwrap_or("open") {
+                    "save" => dialog.save_file(),
+                    "folder" => dialog.pick_folder(),
+                    _ => dialog.pick_file(),
+                };
+                let path = path.map_or(J::Null, |p| J::String(p.to_string_lossy().into_owned()));
+                self.event(&msg["event"], &J::Null, Some(json!({"path": path})));
             }
             "download" => eprintln!("uikit-native-egui: download '{}' ignored: only the web renderer saves files", rules::show(msg.get("name"))),
             "close" => self.quit = true,
@@ -1538,6 +1563,14 @@ mod tests {
         assert_eq!(host_of("ws://localhost:1/ws"), Some("localhost:1"));
         assert_eq!(host_of("https://example.org/"), None);
         assert_eq!(host_of("http://"), None);
+    }
+
+    #[test]
+    fn filter_patterns_become_extensions() {
+        assert_eq!(extensions("*.png; *.jpg"), ["png", "jpg"]);
+        assert_eq!(extensions("*.ui.json,*.json"), ["ui.json", "json"]);
+        assert!(extensions("*").is_empty());
+        assert!(extensions("").is_empty());
     }
 
     #[test]
