@@ -33,6 +33,7 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 ("Native display program").
 - ✅ R3.1 Fenster/Seite
 - ✅ R3.2 Layout: Zeile, Spalte, Raster
+  Bekannte Grenzen (Grill-Runde Layout 2026-12-20): Slint bricht eine Zeile nicht um; Slint-Tabelle dehnbar ab 100 px, Web fest 240 px; `grow` wirkt im Raster nicht (Web, Slint, egui); `padding` am Raster nur in Slint.
 - ✅ R3.3 Tabs
 - ✅ R3.4 Geteilte Fläche (Splitter); nativ Eigenbau, da in Slint nicht vorhanden
 - ✅ R3.5 Text
@@ -186,6 +187,7 @@ Stand 2026-12-20: vom Nutzer gebaut (egui/eframe 0.38, ohne Fehler), Katalog mit
   - Bei Stopp bleibt `native-egui/` mit Grund und Messwerten liegen; die nächste Runde wählt zwischen iced und Slint behalten. Gepusht wird erst nach der Auswertung.
 - ⬜ R12.6 Aussehen: erkennbar dieselbe Anwendung wie im Web (Farben, Abstände, Rundungen aus der Theme-Datei), nicht pixelgleich. Zählt erst nach dem Prototyp.
 - ⬜ R12.7 Plattform: Linux (Wayland und X11); Windows/macOS dürfen nicht verbaut werden.
+- 🔧 R12.8 Layout im egui-Programm nach Web-Maßstab (`web/uikit.css`): `grow` teilt den Rest auf, `gap`/`padding`/`align` mit Abständen s/m/l aus der Theme-Datei, Toolbar/Menü/Statuszeile fest, Fensterinhalt und Tab-Inhalt scrollen nur ohne wachsende Kinder, Tabelle 240 px oder mit `grow` füllend, Split im Verhältnis `ratio` (Trenner bleibt R3.4), Zeilen mit wachsenden Kindern brechen nicht um. Umgesetzt 2026-12-20, ungebaut. Fertig, wenn `cargo test` (Platzverteilung) grün ist und Web neben egui beim Vergrößern/Verkleinern verglichen ist.
 
 ## Bewusst akzeptiert
 - Aufwand von Wochen bis Monaten und dauerhafte Pflege zweier Darstellungen.

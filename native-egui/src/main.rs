@@ -134,6 +134,16 @@ fn badges(value: Option<&J>, map: &J) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Main-axis sizes of the children of a row or column, as CSS `flex: grow 1 0` (R12.8): children without
+/// `grow` keep their natural size, the growing ones share what is left by their `grow`, never below zero.
+/// `kids`: (natural size, grow) per child.
+fn distribute(avail: f32, gap: f32, kids: &[(f32, f32)]) -> Vec<f32> {
+    let total: f32 = kids.iter().map(|k| k.1.max(0.0)).sum();
+    let fixed: f32 = kids.iter().filter(|k| k.1 <= 0.0).map(|k| k.0).sum::<f32>() + gap * kids.len().saturating_sub(1) as f32;
+    let rest = (avail - fixed).max(0.0);
+    kids.iter().map(|&(size, grow)| if grow > 0.0 { rest * grow / total } else { size }).collect()
+}
+
 /// Rows of a paged table: fetched from the application in pages while the user scrolls.
 struct Paged {
     tx: Sender<String>,
@@ -222,6 +232,8 @@ struct Rt {
     /// Selection of each table in the last frame, to scroll to a new one (R3.34).
     last_sel: HashMap<usize, J>,
     paged: HashMap<usize, Paged>,
+    /// Natural size of each child of a row or column with growing children, from the last frame (R12.8).
+    sizes: HashMap<usize, egui::Vec2>,
     focus: Option<usize>,
     toast: Option<(String, String, Option<Instant>)>,
     quit: bool,
@@ -530,10 +542,10 @@ impl Rt {
             return;
         }
         match ty {
-            // shortcut: a split shows its children one below the other, without a movable divider
-            "window" | "column" | "row" | "toolbar" | "grid" | "split" => self.layout(ui, n, nodes),
-            // drawn by `ui` in panels at the top and bottom of the window, outside the scroll area
-            "menu" | "statusbar" => {}
+            "column" | "row" | "toolbar" | "grid" => self.layout(ui, n, nodes),
+            "split" => self.split(ui, n, nodes),
+            // drawn by `ui`: the window as the central panel, these in panels at its top and bottom
+            "window" | "menu" | "statusbar" => {}
             "text" => {
                 let t = self.txt(&el["text"]);
                 match el["style"].as_str() {
@@ -561,13 +573,16 @@ impl Rt {
                     Some(p) => rules::get(&self.state, &p).and_then(J::as_f64),
                     None => el["value"].as_f64(),
                 };
+                let grow = self.grows(n, nodes);
                 ui.horizontal(|ui| {
                     if !label.is_empty() {
                         ui.label(label);
                     }
                     match value {
                         Some(v) => {
-                            ui.add(egui::ProgressBar::new((v / 100.0) as f32).desired_width(160.0).show_percentage());
+                            // a growing bar takes the width its row gave it, else 8rem as `min-width` in the web
+                            let bar = egui::ProgressBar::new((v / 100.0) as f32).show_percentage();
+                            ui.add(if grow { bar } else { bar.desired_width(128.0) });
                         }
                         // no value: running, end unknown
                         None => {
@@ -648,16 +663,40 @@ impl Rt {
         }
     }
 
-    // shortcut: `grow`, `gap`, `padding` and `align` are ignored; egui's own spacing applies.
+    /// Pixels of a spacing step none/s/m/l from the theme file (`spacing`), as the web's --uk-s/m/l.
+    fn space(&self, step: &str) -> f32 {
+        match step {
+            "none" => 0.0,
+            s => self.theme["spacing"][s].as_f64().unwrap_or(match s {
+                "s" => 4.0,
+                "l" => 16.0,
+                _ => 8.0,
+            }) as f32,
+        }
+    }
+
+    fn grows(&self, k: usize, nodes: &[Node]) -> bool {
+        self.on(&nodes[k].el, "visible") && nodes[k].el["grow"].as_f64().unwrap_or(0.0) > 0.0
+    }
+
+    /// row, column, grid, toolbar and status bar with `gap`, `padding` and `align` as in web/uikit.css (R12.8).
     fn layout(&mut self, ui: &mut egui::Ui, n: usize, nodes: &[Node]) {
         let node = &nodes[n];
-        match node.el["type"].as_str().unwrap_or("") {
-            "row" | "toolbar" | "statusbar" => {
-                ui.horizontal_wrapped(|ui| self.children(ui, node));
-            }
+        let el = &node.el;
+        let ty = el["type"].as_str().unwrap_or("");
+        let gap = self.space(match ty {
+            "toolbar" => "s",
+            "statusbar" => "l",
+            _ => el["gap"].as_str().unwrap_or("m"),
+        });
+        let pad = self.space(el["padding"].as_str().unwrap_or("none"));
+        egui::Frame::NONE.inner_margin(pad).show(ui, |ui| match ty {
             "grid" => {
-                let columns = node.el["columns"].as_u64().unwrap_or(1).clamp(1, 12) as usize;
-                egui::Grid::new(("grid", n)).num_columns(columns).show(ui, |ui| {
+                // equal columns as `repeat(n, minmax(0, 1fr))`; `grow` and `padding` have no effect in a grid
+                let columns = el["columns"].as_u64().unwrap_or(1).clamp(1, 12) as usize;
+                let width = ((ui.available_width() - gap * (columns - 1) as f32) / columns as f32).max(0.0);
+                egui::Grid::new(("grid", n)).num_columns(columns).spacing([gap, gap]).min_col_width(width).max_col_width(width).show(ui, |ui| {
+                    ui.spacing_mut().text_edit_width = width;
                     let mut i = 0;
                     for &k in &node.kids {
                         if self.on(&nodes[k].el, "visible") {
@@ -670,10 +709,116 @@ impl Rt {
                     }
                 });
             }
-            _ => {
-                ui.vertical(|ui| self.children(ui, node));
+            "row" | "toolbar" | "statusbar" => self.flex(ui, &node.kids, true, gap, el["align"].as_str(), nodes),
+            _ => self.flex(ui, &node.kids, false, gap, el["align"].as_str(), nodes),
+        });
+    }
+
+    /// Children in a row or one below the other, as CSS flex: `gap` apart, growing children share the
+    /// space the others leave (`distribute`), across the direction by `align` (row: center, column: stretch).
+    fn flex(&mut self, ui: &mut egui::Ui, kids: &[usize], horizontal: bool, gap: f32, align: Option<&str>, nodes: &[Node]) {
+        let kids: Vec<usize> = kids.iter().copied().filter(|&k| self.on(&nodes[k].el, "visible")).collect();
+        let align = align.unwrap_or(if horizontal { "center" } else { "stretch" });
+        let cross = match align {
+            "center" => egui::Align::Center,
+            "end" => egui::Align::Max,
+            _ => egui::Align::Min,
+        };
+        let grows = kids.iter().any(|&k| self.grows(k, nodes));
+        let layout = if horizontal {
+            // shortcut: only a row without growing children wraps as in the web; one with them takes the rest instead
+            egui::Layout::left_to_right(cross).with_main_wrap(!grows)
+        } else {
+            egui::Layout::top_down(cross).with_cross_justify(align == "stretch")
+        };
+        // a row starts one control high and grows with its content, as egui's own `horizontal`
+        let size = if horizontal { egui::vec2(ui.available_width(), ui.spacing().interact_size.y) } else { ui.available_size() };
+        ui.allocate_ui_with_layout(size, layout, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+            if !grows {
+                for &k in &kids {
+                    self.draw(ui, k);
+                }
+                return;
             }
+            let main = if horizontal { ui.available_width() } else { ui.available_height() };
+            let natural: Vec<(f32, f32)> = kids
+                .iter()
+                .map(|&k| {
+                    let s = self.sizes.get(&k).copied().unwrap_or_default();
+                    (if horizontal { s.x } else { s.y }, if self.grows(k, nodes) { nodes[k].el["grow"].as_f64().unwrap_or(0.0) as f32 } else { 0.0 })
+                })
+                .collect();
+            let share = distribute(main, gap, &natural);
+            for (i, &k) in kids.iter().enumerate() {
+                let grow = natural[i].1 > 0.0;
+                let space = if horizontal { egui::vec2(share[i], ui.available_height()) } else { egui::vec2(ui.available_width(), share[i]) };
+                let used = ui
+                    .allocate_ui_with_layout(space, layout, |ui| {
+                        if grow && horizontal {
+                            ui.set_min_width(share[i]);
+                        } else if grow {
+                            ui.set_min_height(share[i]);
+                        }
+                        self.draw(ui, k);
+                    })
+                    .response
+                    .rect
+                    .size();
+                // the natural size is known only after drawing: a change is laid out again in the next frame
+                if !grow && self.sizes.insert(k, used) != Some(used) {
+                    ui.ctx().request_repaint();
+                }
+            }
+        });
+    }
+
+    /// The body of the window or of a tab: a column over the whole space; scrolls when nothing in it grows,
+    /// as the web's `overflow: auto` (R3.28).
+    fn area(&mut self, ui: &mut egui::Ui, kids: &[usize], nodes: &[Node]) {
+        let gap = self.space("m");
+        if kids.iter().any(|&k| self.grows(k, nodes)) {
+            self.flex(ui, kids, false, gap, None, nodes);
+        } else {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.flex(ui, kids, false, gap, None, nodes));
         }
+    }
+
+    /// Two panes along `orientation`, sized by `ratio`; each child fills its pane.
+    // shortcut: no movable divider yet (R3.4)
+    fn split(&mut self, ui: &mut egui::Ui, n: usize, nodes: &[Node]) {
+        let el = &nodes[n].el;
+        let vertical = el["orientation"] == "vertical";
+        let ratio = el["ratio"].as_f64().unwrap_or(0.5).clamp(0.1, 0.9) as f32;
+        let gap = self.space("m");
+        let width = ui.available_width();
+        // a split that does not grow is 200 px high, as `min-height` in web/uikit.css
+        let height = if self.grows(n, nodes) { ui.available_height() } else { 200.0 };
+        let along = if vertical { height } else { width } - gap;
+        let sizes = [along * ratio, along * (1.0 - ratio)];
+        let layout = if vertical { egui::Layout::top_down(egui::Align::Min) } else { egui::Layout::left_to_right(egui::Align::Min) };
+        let kids: Vec<usize> = nodes[n].kids.iter().copied().filter(|&k| self.on(&nodes[k].el, "visible")).take(2).collect();
+        let pad = self.space("s");
+        ui.allocate_ui_with_layout(egui::vec2(width, height), layout, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+            for (i, &k) in kids.iter().enumerate() {
+                let size = if vertical { egui::vec2(width, sizes[i]) } else { egui::vec2(sizes[i], height) };
+                ui.allocate_ui_with_layout(size, egui::Layout::top_down_justified(egui::Align::Min), |ui| {
+                    ui.set_min_size(size);
+                    ui.set_max_size(size);
+                    ui.push_id(("pane", i), |ui| {
+                        egui::Frame::NONE.inner_margin(pad).show(ui, |ui| {
+                            // a child with growing children of its own fills the pane, anything else scrolls in it
+                            if nodes[k].kids.iter().any(|&c| self.grows(c, nodes)) {
+                                self.draw(ui, k);
+                            } else {
+                                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.draw(ui, k));
+                            }
+                        });
+                    });
+                });
+            }
+        });
     }
 
     fn input(&mut self, ui: &mut egui::Ui, n: usize, nodes: &[Node]) {
@@ -832,7 +977,7 @@ impl Rt {
             }
         }
         let tab = &nodes[node.kids[pick.unwrap_or(shown)]];
-        ui.push_id(("tab", pick.unwrap_or(shown)), |ui| self.children(ui, tab));
+        ui.push_id(("tab", pick.unwrap_or(shown)), |ui| self.area(ui, &tab.kids, nodes));
     }
 
     fn table(&mut self, ui: &mut egui::Ui, n: usize, nodes: &[Node]) {
@@ -861,8 +1006,16 @@ impl Rt {
         let total = paged.as_ref().map_or(rows.len(), |p| p.total);
         let (mut sort_click, mut select, mut activate) = (None, None, None);
 
-        // shortcut: fixed height of 300 px; a table that fills the window needs the `grow` layout
-        let mut builder = TableBuilder::new(ui).id_salt(("table", n)).striped(true).sense(egui::Sense::click()).max_scroll_height(300.0);
+        // 240 px with the header as `.uk-table` in the web; a growing table fills what its row or column gave it
+        let header = ROW_HEIGHT + 4.0;
+        let body = (if self.grows(n, nodes) { ui.available_height() } else { 240.0 } - header).max(ROW_HEIGHT);
+        let mut builder = TableBuilder::new(ui)
+            .id_salt(("table", n))
+            .striped(true)
+            .sense(egui::Sense::click())
+            .auto_shrink([false, false])
+            .min_scrolled_height(body)
+            .max_scroll_height(body);
         for c in &columns {
             builder = builder.column(match c["width"].as_f64() {
                 Some(w) => Column::initial(w as f32).resizable(true).clip(true),
@@ -1029,7 +1182,7 @@ impl eframe::App for Rt {
             return;
         }
         let nodes = self.nodes.clone();
-        // menu and status bar stay in place while the content scrolls
+        // menu, toolbar and status bar stay in place while the content scrolls, as outside `.uk-body` in the web
         for (n, node) in nodes.iter().enumerate() {
             if !self.on(&node.el, "visible") {
             } else if node.el["type"] == "menu" {
@@ -1037,6 +1190,8 @@ impl eframe::App for Rt {
                 egui::Panel::top("menu").show(ui, |ui| {
                     egui::containers::menu::MenuBar::new().ui(ui, |ui| self.menu(ui, items, &nodes));
                 });
+            } else if node.el["type"] == "toolbar" && nodes[0].kids.contains(&n) {
+                egui::Panel::top(egui::Id::new(("toolbar", n))).show(ui, |ui| self.layout(ui, n, &nodes));
             } else if node.el["type"] == "statusbar" {
                 egui::Panel::bottom("statusbar").show(ui, |ui| self.layout(ui, n, &nodes));
             }
@@ -1063,8 +1218,17 @@ impl eframe::App for Rt {
                     });
                 });
         }
-        egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.draw(ui, 0));
+        let pad = self.space(nodes[0].el["padding"].as_str().unwrap_or("none"));
+        let frame = egui::Frame::central_panel(ui.style()).inner_margin(pad);
+        let (bars, body): (Vec<usize>, Vec<usize>) = nodes[0].kids.iter().copied().partition(|&&k| {
+            matches!(nodes[k].el["type"].as_str(), Some("menu" | "toolbar" | "statusbar" | "dialog"))
+        });
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+            self.area(ui, &body, &nodes);
+            // dialogs draw themselves as modal windows on top
+            for k in bars.into_iter().filter(|&k| nodes[k].el["type"] == "dialog") {
+                self.draw(ui, k);
+            }
         });
     }
 }
@@ -1194,6 +1358,7 @@ fn main() {
         sel: HashMap::new(),
         sort: HashMap::new(),
         last_sel: HashMap::new(),
+        sizes: HashMap::new(),
         paged: HashMap::new(),
         focus: None,
         toast: None,
@@ -1293,6 +1458,19 @@ mod tests {
         assert_eq!(pairs(json!("online")), ["online:success"]);
         assert_eq!(pairs(json!(["offline", null, "", "x", 3])), ["offline:danger", "x:neutral", "3:neutral"]);
         assert!(pairs(json!(null)).is_empty() && badges(None, &map).is_empty());
+    }
+
+    #[test]
+    fn growing_children_share_what_the_others_leave() {
+        // nothing grows: natural sizes, whatever the space
+        assert_eq!(distribute(500.0, 8.0, &[(30.0, 0.0), (40.0, 0.0)]), [30.0, 40.0]);
+        // 500 - 30 - 40 - 2 gaps of 8 = 414 for the one that grows
+        assert_eq!(distribute(500.0, 8.0, &[(30.0, 0.0), (999.0, 1.0), (40.0, 0.0)]), [30.0, 414.0, 40.0]);
+        // shares by grow 1:3
+        assert_eq!(distribute(408.0, 8.0, &[(0.0, 1.0), (0.0, 3.0)]), [100.0, 300.0]);
+        // too little space: the growing one gets nothing, the others keep their size
+        assert_eq!(distribute(50.0, 0.0, &[(60.0, 0.0), (10.0, 2.0)]), [60.0, 0.0]);
+        assert!(distribute(100.0, 8.0, &[]).is_empty());
     }
 
     #[test]

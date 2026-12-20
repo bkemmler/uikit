@@ -456,9 +456,9 @@ It needs a system font: DejaVu Sans, Noto Sans or Liberation Sans under `/usr/sh
 (egui's bundled fonts are switched off for the licence check). Without one it exits with
 code 1 and lists the paths it tried.
 
-State: first version built and seen on screen 2026-12-20; menu, modal dialog, select, stat,
-progress and the message box were added afterwards and are not built yet. Drawn: window,
-row, column, grid, toolbar, menu and statusbar (fixed at the top and bottom), text, button
+State: built, tested and accepted 2026-12-20 (block 1); the layout after `web/uikit.css`
+(REQUIREMENTS.md R12.8) was added afterwards and is not built yet. Drawn: window, row,
+column, grid, split, toolbar, menu and statusbar (fixed at the top and bottom), text, button
 (with tooltip), input (single and multi line, password, secret, validation, live, on_submit,
 default button), select, checkbox and switch (as checkbox), stat, progress, tabs with
 `visible`/`enabled` per tab, dialog (modal; Esc, a click beside it or `✕` close it), table
@@ -467,8 +467,10 @@ default button), select, checkbox and switch (as checkbox), stat, progress, tabs
 
 Limits of the prototype:
 
-- `grow`, `gap`, `padding` and `align` of containers are ignored; tables are at most 300 px high.
-- A split shows its children one below the other, without a movable divider.
+- Layout follows the web: `grow` shares the free space, `gap`/`padding` use the theme's
+  `spacing` (s/m/l), tables are 240 px high or fill the space with `grow`. A row with growing
+  children does not wrap.
+- A split divides its space by `ratio`, without a movable divider.
 - No file dialog (`choose_file` is answered as cancelled), no shortcuts, tooltips on buttons
   only, no table context menu, no theme colours except light/dark and the badge colours.
 

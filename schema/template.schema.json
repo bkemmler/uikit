@@ -29,7 +29,7 @@
       "pattern": "^((Ctrl\\+)?(Alt\\+)?(Shift\\+)?(F([1-9]|1[0-2])|Delete)|(Ctrl\\+(Alt\\+)?|Alt\\+)(Shift\\+)?([A-Z0-9]|Enter|F([1-9]|1[0-2])|Delete))$"
     },
     "gap": { "enum": ["none", "s", "m", "l"] },
-    "grow": { "type": "number", "minimum": 0, "description": "Share of free space inside row/column." },
+    "grow": { "type": "number", "minimum": 0, "description": "Share of free space inside row/column. No effect inside a grid." },
     "condition": {
       "description": "true/false, {path} (truthy), {!path} (falsy) or a comparison.",
       "anyOf": [
