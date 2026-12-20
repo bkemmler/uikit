@@ -686,6 +686,48 @@ struct Rt {
 }
 
 impl Rt {
+    fn new(tx: Sender<String>, rx: Receiver<Option<String>>, code: Rc<std::cell::Cell<i32>>) -> Self {
+        Rt {
+            tx,
+            rx,
+            nodes: Rc::new(Vec::new()),
+            base: 0,
+            lens: Vec::new(),
+            theme: J::Null,
+            mode: None,
+            state: J::Null,
+            i18n: J::Null,
+            lang: String::new(),
+            title: String::new(),
+            text: HashMap::new(),
+            shown: HashMap::new(),
+            edited: HashMap::new(),
+            errors: HashMap::new(),
+            tab: HashMap::new(),
+            flags: HashMap::new(),
+            sel: HashMap::new(),
+            sort: HashMap::new(),
+            open: HashMap::new(),
+            last_sel: HashMap::new(),
+            sizes: HashMap::new(),
+            ratios: HashMap::new(),
+            images: HashMap::new(),
+            keys: 0,
+            pages: HashMap::new(),
+            window: Vec::new(),
+            focused: None,
+            noted: false,
+            tray: None,
+            tray_on: None,
+            clicks: channel(),
+            paged: HashMap::new(),
+            focus: None,
+            toast: None,
+            quit: false,
+            code,
+        }
+    }
+
     fn send(&self, msg: J) {
         let _ = self.tx.send(msg.to_string());
     }
@@ -1486,14 +1528,50 @@ impl Rt {
         });
     }
 
+    /// Light/dark, palettes and text sizes from an init message, once after it came.
+    fn style(&mut self, ctx: &egui::Context) {
+        let Some(mode) = self.mode.take() else { return };
+        // "system" on a desktop that does not tell its setting: light (egui's own default is dark)
+        ctx.options_mut(|o| o.fallback_theme = egui::Theme::Light);
+        ctx.set_theme(match mode.as_str() {
+            "dark" => egui::ThemePreference::Dark,
+            "light" => egui::ThemePreference::Light,
+            _ => egui::ThemePreference::System,
+        });
+        // both palettes at once, so switching the mode or the desktop's setting needs no new message
+        ctx.set_visuals_of(egui::Theme::Light, visuals(&self.theme, false));
+        ctx.set_visuals_of(egui::Theme::Dark, visuals(&self.theme, true));
+        // shortcut: the size comes from the theme, the font stays the system's (fonts()); load `font.family` when the look must match exactly
+        let size = self.font_size();
+        ctx.all_styles_mut(|style| {
+            use egui::{FontId, TextStyle};
+            style.text_styles = [
+                (TextStyle::Small, FontId::proportional(size * 0.85)),
+                (TextStyle::Body, FontId::proportional(size)),
+                (TextStyle::Button, FontId::proportional(size)),
+                (TextStyle::Heading, FontId::proportional(size * 1.4)),
+                (TextStyle::Monospace, FontId::monospace(size)),
+            ]
+            .into();
+        });
+    }
+
     /// The body of the window or of a tab: a column over the whole space; scrolls when nothing in it grows,
     /// as the web's `overflow: auto` (R3.28).
     fn area(&mut self, ui: &mut egui::Ui, kids: &[usize], nodes: &[Node]) {
         let gap = self.space("m");
-        if kids.iter().any(|&k| self.grows(k, nodes)) {
+        let right = ui.max_rect().right();
+        let _wider = if kids.iter().any(|&k| self.grows(k, nodes)) {
             self.flex(ui, kids, false, gap, None, nodes);
+            ui.min_rect().right() - right
         } else {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.flex(ui, kids, false, gap, None, nodes));
+            let out = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.flex(ui, kids, false, gap, None, nodes));
+            out.content_size.x - out.inner_rect.width()
+        };
+        // what the layout test checks: content wider than its space is cut off at the window's edge
+        #[cfg(test)]
+        if _wider > 0.5 {
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("overflow"), _wider));
         }
     }
 
@@ -2058,31 +2136,7 @@ impl eframe::App for Rt {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        if let Some(mode) = self.mode.take() {
-            // "system" on a desktop that does not tell its setting: light (egui's own default is dark)
-            ctx.options_mut(|o| o.fallback_theme = egui::Theme::Light);
-            ctx.set_theme(match mode.as_str() {
-                "dark" => egui::ThemePreference::Dark,
-                "light" => egui::ThemePreference::Light,
-                _ => egui::ThemePreference::System,
-            });
-            // both palettes at once, so switching the mode or the desktop's setting needs no new message
-            ctx.set_visuals_of(egui::Theme::Light, visuals(&self.theme, false));
-            ctx.set_visuals_of(egui::Theme::Dark, visuals(&self.theme, true));
-            // shortcut: the size comes from the theme, the font stays the system's (fonts()); load `font.family` when the look must match exactly
-            let size = self.font_size();
-            ctx.all_styles_mut(|style| {
-                use egui::{FontId, TextStyle};
-                style.text_styles = [
-                    (TextStyle::Small, FontId::proportional(size * 0.85)),
-                    (TextStyle::Body, FontId::proportional(size)),
-                    (TextStyle::Button, FontId::proportional(size)),
-                    (TextStyle::Heading, FontId::proportional(size * 1.4)),
-                    (TextStyle::Monospace, FontId::monospace(size)),
-                ]
-                .into();
-            });
-        }
+        self.style(ctx);
         for msg in std::mem::take(&mut self.window) {
             self.window_cmd(ctx, &msg);
         }
@@ -2126,9 +2180,15 @@ impl eframe::App for Rt {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        if self.quit {
-            return;
+        if !self.quit {
+            self.page(ui);
         }
+    }
+}
+
+impl Rt {
+    /// Everything inside the window: bars, toast, body and dialogs.
+    fn page(&mut self, ui: &mut egui::Ui) {
         let nodes = self.nodes.clone();
         // while a dialog is open only its shortcuts work (R3.32)
         let open = |d: &Node| d.el["type"] == "dialog" && self.on(&d.el, "visible") && d.el.get("open").is_some_and(|c| rules::cond(Some(c), &self.state));
@@ -2301,45 +2361,7 @@ fn main() {
     let (tx_out, rx_out) = channel();
     let (tx_in, rx_in) = channel();
     let code = Rc::new(std::cell::Cell::new(0));
-    let mut rt = Rt {
-        tx: tx_out,
-        rx: rx_in,
-        nodes: Rc::new(Vec::new()),
-        base: 0,
-        lens: Vec::new(),
-        theme: J::Null,
-        mode: None,
-        state: J::Null,
-        i18n: J::Null,
-        lang: String::new(),
-        title: String::new(),
-        text: HashMap::new(),
-        shown: HashMap::new(),
-        edited: HashMap::new(),
-        errors: HashMap::new(),
-        tab: HashMap::new(),
-        flags: HashMap::new(),
-        sel: HashMap::new(),
-        sort: HashMap::new(),
-        open: HashMap::new(),
-        last_sel: HashMap::new(),
-        sizes: HashMap::new(),
-        ratios: HashMap::new(),
-        images: HashMap::new(),
-        keys: 0,
-        pages: HashMap::new(),
-        window: Vec::new(),
-        focused: None,
-        noted: false,
-        tray: None,
-        tray_on: None,
-        clicks: channel(),
-        paged: HashMap::new(),
-        focus: None,
-        toast: None,
-        quit: false,
-        code: code.clone(),
-    };
+    let mut rt = Rt::new(tx_out, rx_in, code.clone());
     if let Err((code, message)) = rt.build(&first) {
         let _ = ws.send(Message::from(json!({"type": "error", "code": code, "message": message}).to_string()));
         let _ = ws.close(None);
@@ -2676,5 +2698,55 @@ mod tests {
         assert_eq!(dialog_width(&json!({"width": 560}), 1000.0), Some(560.0));
         assert_eq!(dialog_width(&json!({"width": 560}), 400.0), Some(368.0));
         assert_eq!(dialog_width(&json!({}), 1000.0), None);
+    }
+
+    /// Drops each tab that holds an element this renderer cannot show, as catalog/app.py does.
+    fn native_only(el: &mut J) {
+        if el["type"] == "tabs" {
+            if let Some(tabs) = el["children"].as_array_mut() {
+                tabs.retain(|tab| unsupported(tab).is_empty());
+            }
+        }
+        if let Some(kids) = el["children"].as_array_mut() {
+            kids.iter_mut().for_each(native_only);
+        }
+    }
+
+    /// The native catalog drawn without a window at the default window size: nothing on any tab may be
+    /// wider than its space, or the right edge is cut off (as the date picker once did with the contacts).
+    #[test]
+    fn catalog_fits_the_window_on_every_tab() {
+        let read = |s: &str| -> J { serde_json::from_str(s).unwrap() };
+        let mut template = read(include_str!("../../catalog/catalog.ui.json"));
+        native_only(&mut template["root"]);
+        let init = json!({"protocol": 1, "template": template, "mode": "light", "lang": "en",
+            "theme": read(include_str!("../../themes/default.theme.json")),
+            "i18n": read(include_str!("../../catalog/i18n/en.json")),
+            "state": read(include_str!("../../catalog/state.json"))});
+        let (tx, _sent) = channel();
+        let (_incoming, rx) = channel();
+        let mut rt = Rt::new(tx, rx, Rc::new(std::cell::Cell::new(0)));
+        rt.build(&init).unwrap();
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        rt.style(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 750.0));
+        let input = || egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        let overflow = egui::Id::unique("overflow");
+        let tabs = rt.nodes.iter().find(|n| n.el["type"] == "tabs").map_or(0, |n| n.kids.len());
+        assert!(tabs >= 2, "the native catalog has the inputs and tables tabs");
+        for i in 0..tabs {
+            rt.state["ui"]["tab"] = json!(i);
+            // row and column sizes come from the frame before, so a few frames to settle
+            for frame in 0..6 {
+                if frame == 5 {
+                    ctx.data_mut(|d| d.remove_temp::<f32>(overflow));
+                }
+                // no window takes the font textures, so they are dropped here
+                ctx.run_ui(input(), |ui| rt.page(ui)).textures_delta.clear();
+            }
+            let wider = ctx.data(|d| d.get_temp::<f32>(overflow));
+            assert_eq!(wider, None, "tab {i}: content wider than its space by this many points");
+        }
     }
 }
