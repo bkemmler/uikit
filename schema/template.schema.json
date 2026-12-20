@@ -324,7 +324,11 @@
         "grow": { "$ref": "#/$defs/grow" },
         "text": { "$ref": "#/$defs/text" },
         "label": { "$ref": "#/$defs/text" },
-        "active": { "$ref": "#/$defs/condition", "description": "Marks the tile, e.g. the statistic filter in use. Set by the application only." },
+        "variant": {
+          "anyOf": [{ "enum": ["neutral", "primary", "success", "warning", "danger"] }, { "$ref": "#/$defs/binding" }],
+          "description": "Colour of border and number, like the badge colours; {path} lets the application decide. Unknown values show as neutral."
+        },
+        "active": { "$ref": "#/$defs/condition", "description": "Marks the tile, e.g. the statistic filter in use: a light background in the tile's colour (primary border when neutral). Set by the application only." },
         "tooltip": { "$ref": "#/$defs/tooltip" },
         "on_click": { "$ref": "#/$defs/event" }
       }

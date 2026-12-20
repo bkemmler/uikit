@@ -120,7 +120,7 @@
                         "type": "row",
                         "gap": "m",
                         "children": [
-                          { "type": "stat", "id": "stat_devices", "text": "{status.count}", "label": "@stat.devices", "on_click": "stat.devices", "tooltip": "@tip.devices", "active": "{ui.stat_active}" },
+                          { "type": "stat", "id": "stat_devices", "text": "{status.count}", "label": "@stat.devices", "on_click": "stat.devices", "tooltip": "@tip.devices", "active": "{ui.stat_active}", "variant": "{ui.stat_variant}" },
                           { "type": "stat", "text": "{version}", "label": "@stat.version" },
                           { "type": "checkbox", "label": "@tables.show_ms", "value": "{ui.show_ms}" }
                         ]

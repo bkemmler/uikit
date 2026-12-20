@@ -117,6 +117,7 @@ Additions of package E1 (2026-12-20):
 |---|---|---|---|
 | `visible` | menu item | Hides the entry (condition, e.g. `{"path": "me.role", "eq": "admin"}`); a hidden entry's shortcut does nothing. Table `context_menu` entries too. | yes |
 | `kind: "time"`, `kind: "datetime"` | input | Value `HH:MM` or `YYYY-MM-DDTHH:MM` (local time, no zone). | text field with format hint, no picker |
+| `variant` | stat | `neutral` (default), `primary`, `success`, `warning`, `danger` or `{path}`, so the application decides (e.g. red only while a count is above 0). Border and number take the colour; an `active` tile gets a light background of it. Unknown values show as neutral. | yes |
 | `columns` | grid | Now a maximum: on a narrow window the grid uses fewer columns (at least 10rem each). | fixed columns |
 
 Not planned for now: window control, tray icon, several windows, shortcuts without a button

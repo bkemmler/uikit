@@ -71,10 +71,15 @@ body {
   display: flex; flex-direction: column; gap: var(--uk-s); align-items: flex-start;
   min-width: 8rem; padding: var(--uk-m); box-sizing: border-box;
   background: var(--uk-surface); color: var(--uk-text);
-  border: 1px solid var(--uk-border); border-radius: var(--uk-radius);
+  border: 1px solid var(--c, var(--uk-border)); border-radius: var(--uk-radius);
   font: inherit; text-align: start;
 }
-.uk-stat-value { font-size: 1.6rem; font-weight: 600; }
+/* --c only for known variants: neutral and unknown values keep the plain tile */
+.uk-stat[data-variant="primary"] { --c: var(--uk-primary); }
+.uk-stat[data-variant="success"] { --c: var(--uk-success); }
+.uk-stat[data-variant="warning"] { --c: var(--uk-warning); }
+.uk-stat[data-variant="danger"] { --c: var(--uk-danger); }
+.uk-stat-value { font-size: 1.6rem; font-weight: 600; color: var(--c, inherit); }
 .uk-stat-label { color: var(--uk-muted); font-size: 0.9rem; }
 .uk-progress { min-width: 8rem; }
 .uk-progress-label { color: var(--uk-muted); font-size: 0.9rem; margin-bottom: var(--uk-s); }
@@ -82,7 +87,8 @@ button.uk-stat { cursor: pointer; }
 button.uk-stat:hover:not(:disabled) { border-color: var(--uk-primary); }
 button.uk-stat:focus-visible { outline: 2px solid var(--uk-focus); outline-offset: 2px; }
 button.uk-stat:disabled { opacity: 0.5; cursor: default; }
-.uk-stat.uk-stat-active { border-color: var(--uk-primary); box-shadow: inset 0 0 0 1px var(--uk-primary); }
+.uk-stat.uk-stat-active { border-color: var(--c, var(--uk-primary)); box-shadow: inset 0 0 0 1px var(--c, var(--uk-primary)); }
+.uk-stat.uk-stat-active[data-variant] { background: color-mix(in srgb, var(--c, transparent) 14%, var(--uk-surface)); }
 
 /* --- tabs: let the active panel fill the height ----------------------- */
 wa-tab-group { display: flex; flex-direction: column; }

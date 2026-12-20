@@ -298,6 +298,16 @@ fn color(v: &J) -> egui::Color32 {
     v.as_str().and_then(|h| egui::Color32::from_hex(h).ok()).unwrap_or(egui::Color32::GRAY)
 }
 
+/// Colour of a stat tile's border and number and its active background (R3.44); None for neutral and unknown.
+fn stat_tint(variant: &str, palette: &J) -> Option<(egui::Color32, egui::Color32)> {
+    matches!(variant, "primary" | "success" | "warning" | "danger").then(|| {
+        let (c, s) = (color(&palette[variant]), color(&palette["surface"]));
+        // 14 % of the colour over the surface, as color-mix in web/uikit.css
+        let mix = |a: u8, b: u8| ((a as u32 * 14 + b as u32 * 86) / 100) as u8;
+        (c, egui::Color32::from_rgb(mix(c.r(), s.r()), mix(c.g(), s.g()), mix(c.b(), s.b())))
+    })
+}
+
 /// egui's look for one mode from the theme file, mapped as the web maps it onto its components (R12.6).
 fn visuals(theme: &J, dark: bool) -> egui::Visuals {
     let c = &theme[if dark { "dark" } else { "light" }];
@@ -816,14 +826,22 @@ impl Rt {
             }
             "stat" => {
                 let (text, label) = (self.txt(&el["text"]), self.txt(&el["label"]));
+                let palette = &self.theme[if ui.visuals().dark_mode { "dark" } else { "light" }];
+                let tint = stat_tint(&self.txt(&el["variant"]), palette);
                 let mut frame = egui::Frame::group(ui.style());
+                if let Some((c, _)) = tint {
+                    frame = frame.stroke(egui::Stroke::new(1.0, c));
+                }
                 if el.get("active").is_some_and(|c| rules::cond(Some(c), &self.state)) {
-                    frame = frame.fill(ui.visuals().selection.bg_fill);
+                    frame = frame.fill(tint.map_or(ui.visuals().selection.bg_fill, |(_, bg)| bg));
                 }
                 let response = frame
                     .show(ui, |ui| {
                         ui.vertical(|ui| {
-                            ui.heading(text);
+                            match tint {
+                                Some((c, _)) => ui.heading(egui::RichText::new(text).color(c)),
+                                None => ui.heading(text),
+                            };
                             ui.weak(label);
                         });
                     })
@@ -1891,6 +1909,14 @@ mod tests {
         assert_eq!(pairs(json!("online")), ["online:success"]);
         assert_eq!(pairs(json!(["offline", null, "", "x", 3])), ["offline:danger", "x:neutral", "3:neutral"]);
         assert!(pairs(json!(null)).is_empty() && badges(None, &map).is_empty());
+    }
+
+    #[test]
+    fn stat_tint_only_for_known_variants_and_mixes_14_percent() {
+        let palette = json!({"danger": "#ff0000", "surface": "#ffffff"});
+        let (c, bg) = stat_tint("danger", &palette).unwrap();
+        assert_eq!((c, bg), (egui::Color32::from_rgb(255, 0, 0), egui::Color32::from_rgb(255, 219, 219)));
+        assert!(stat_tint("neutral", &palette).is_none() && stat_tint("", &palette).is_none() && stat_tint("pink", &palette).is_none());
     }
 
     #[test]

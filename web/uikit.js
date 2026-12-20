@@ -522,6 +522,7 @@ const ELEMENTS = {
     node.append(value, label);
     bindText(el.text, (v) => { value.textContent = v; });
     bindText(el.label, (v) => { label.textContent = v; });
+    if (el.variant !== undefined) bindText(el.variant, (v) => { node.dataset.variant = v; });
     if (el.on_click) {
       node.type = 'button';
       node.addEventListener('click', () => event(el, el.on_click));
