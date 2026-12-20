@@ -1594,9 +1594,15 @@ impl Rt {
                 let response = match date.as_mut() {
                     Some(date) => ui
                         .horizontal(|ui| {
-                            let response = ui.add(edit);
+                            // field and icon button together as wide as any other field: wider, they would
+                            // widen a grid column and with it everything below
+                            let icon = egui::WidgetText::from(" 📆").into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button);
+                            let button = icon.size().x + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x;
+                            let width = ui.spacing().text_edit_width.min(ui.available_width()) - button;
+                            let response = ui.add(edit.desired_width(width.max(40.0)));
                             let salt = format!("date{n}");
-                            let button = egui_extras::DatePickerButton::new(date).id_salt(&salt).calendar_week(false);
+                            // the date is in the field already; the button shows the icon only (format "")
+                            let button = egui_extras::DatePickerButton::new(date).id_salt(&salt).calendar_week(false).format("");
                             picked = ui.add(button).changed();
                             response
                         })
