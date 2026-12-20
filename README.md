@@ -44,6 +44,7 @@ turns on debug logging.
 | `catalog/` | Catalog template showing every element once, with test state and DE/EN texts. |
 | `tools/uikit_check.py` | Check command for templates and themes (wrapper around `python/uikit/check.py`). |
 | `tools/uikit_user.py` | Maintains the user file of the login option. |
+| `tools/collect_gaps.py` | Copies the `FRAMEWORK-GAPS.md` of the neighbouring projects into this folder, see "Collecting gap files". |
 | `tests/` | Self-tests: check command, Python library, PowerShell library, catalog application, web logic. |
 
 ## Template in short
@@ -180,6 +181,29 @@ window, shortcuts and `keys` used twice, `navigates` pointing to a table, table 
 
 The schema validator inside the tool supports only the JSON Schema keywords used by the two
 schema files and stops with an error on any other keyword, so extend both together.
+
+## Collecting gap files
+
+Projects built on uikit list what the framework cannot do yet in their own
+`FRAMEWORK-GAPS.md`. This copies them all into the framework folder, one file per project.
+Prerequisite: Python 3.9 or newer, no packages.
+
+```bash
+python3 tools/collect_gaps.py
+```
+
+| Parameter | Meaning |
+|---|---|
+| `--root DIR` | Folder holding the projects. Default: the folder that holds the framework. |
+
+Every folder in `DIR` except the framework and folders starting with `.` is looked at. Its
+`FRAMEWORK-GAPS.md` becomes `FRAMEWORK-GAPS-<folder name in lower case>.md` here, replacing an
+older copy. A copy whose project no longer has a gap file stays and is reported as orphaned
+(delete it yourself). The copies are in `.gitignore` and never committed.
+
+Output: one line per project (`kopiert`, `unverändert`, `keine GAP-Datei` or `Fehler: …`),
+one per orphaned copy (`verwaist`), then a summary. Exit code `0` = done, `1` = a folder
+could not be read or a copy failed; the other projects are still collected.
 
 ## Python library
 

@@ -141,7 +141,7 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 - ⬜ R8.1 Projekte führen `FRAMEWORK-GAPS.md`: Datum, Darstellung, gewünschte Funktion, Anlass, Zwischenlösung.
 - ⬜ R8.2 Status je Lücke: ⬜ offen, 🔧 im Framework umgesetzt, ✅ im Projekt übernommen.
 - ⬜ R8.3 Regel für die Projekt-`CLAUDE.md`: Lücke eintragen und Zwischenlösung bauen, Framework nicht aus dem Projekt heraus ändern.
-- ⬜ R8.4 Sammelskript im Framework liest die Gap-Dateien aus einer Liste von Projektpfaden.
+- 🔧 R8.4 Sammelskript `tools/collect_gaps.py` (Grill-Runde 2026-12-20): geht alle Ordner neben dem Framework durch (oder unter `--root`), außer dem Framework und Ordnern mit `.`, und kopiert `<projekt>/FRAMEWORK-GAPS.md` als `FRAMEWORK-GAPS-<ordnername klein>.md` in den Framework-Hauptordner; eine vorhandene Kopie wird ersetzt. Kopien ohne GAP-Datei im Projekt bleiben liegen und werden als verwaist gemeldet. Eine Zeile je Projekt plus Summe; Fehler je Projekt gemeldet, Lauf geht weiter, Exit-Code 1. Die Kopien stehen in `.gitignore`. Ersetzt die frühere Liste von Projektpfaden.
 
 ## 9 Vorab-Prüfungen (vor dem Bau)
 - ✅ R9.1 Messung Web gegen Slint: Liste mit 100.000 Einträgen, Startzeit, Speicher, Scrollen, Tastatur-Reaktion.

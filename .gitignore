@@ -11,3 +11,5 @@ output/
 __pycache__/
 .scratch/
 native/target/
+# copies made by tools/collect_gaps.py
+FRAMEWORK-GAPS-*.md
