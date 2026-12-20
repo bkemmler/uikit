@@ -1,0 +1,25 @@
+# The Python library as an installable package (R7.4):
+#   uv add "uikit @ git+https://github.com/bkemmler/uikit@<commit>"
+# hatchling is needed only to build; at run time uikit uses the standard library alone.
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "uikit"
+version = "0.2.0"  # same as native/Cargo.toml; raised by hand in both when a package is done
+description = "Universal UI framework: JSON template, Python application, web and native renderer"
+readme = "README.md"
+requires-python = ">=3.9"
+
+[project.scripts]
+uikit-check = "uikit.check:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["python/uikit"]
+
+# the files the library reads; check.ROOT finds them here once installed, in the repo root otherwise
+[tool.hatch.build.targets.wheel.force-include]
+"web" = "uikit/_data/web"
+"schema" = "uikit/_data/schema"
+"themes" = "uikit/_data/themes"

@@ -136,8 +136,8 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 ## 7 Test und Auslieferung
 - ✅ R7.1 Katalog-Anwendung zeigt jedes Element einmal, in beiden Darstellungen. Web: `python3 catalog/app.py`, Abläufe über `tests/test_catalog.py` geprüft, im Browser angesehen 2026-12-19. Nativ: `python3 catalog/app.py --native` (ohne den Nur-Web-Reiter), Sichtprüfung durch den Nutzer bestanden 2026-12-19 (Eingaben, Tabellen, Trenner, Dialog, Sprache, Hell/Dunkel).
 - ✅ R7.2 Prüfbefehl: Template gegen Schema und "nur Web"-Markierung prüfen. `tools/uikit_check.py`, Selbsttest `tests/test_check.py` (21 Tests) gelaufen 2026-12-19.
-- ⬜ R7.3 Ein Git-Repository mit gemeinsamer Versionsnummer für alle Teile.
-- ⬜ R7.4 Projekte binden eine feste Framework-Version ein.
+- 🔧 R7.3 Ein Git-Repository mit gemeinsamer Versionsnummer für alle Teile. Python-Paket (`pyproject.toml`) und natives Programm (`native/Cargo.toml`) beide 0.2.0, von Hand gemeinsam hochgezählt.
+- ✅ R7.4 Projekte binden eine feste Framework-Version ein: installierbares Python-Paket `uikit` (`pyproject.toml`, hatchling) mit Web-Darstellung, Schemas und Theme unter `uikit/_data`, Befehl `uikit-check`; Einbindung per `uv add "uikit @ git+https://github.com/bkemmler/uikit@<commit>"`, natives Programm per `cargo install --git … --rev <commit> uikit-native`. Selbsttest `tests/test_package.py` (Wheel bauen, in frische venv installieren, Daten aus dem Paket, `uikit-check` am Katalog) gelaufen 2026-12-20; `cargo install` nicht geprüft.
 - 🔧 R7.5 README (Englisch) je Teil: Zweck, Aufruf, Parameter, Voraussetzungen. Bisher eine gemeinsame `README.md` für Format, Prüfbefehl, Python-Bibliothek und Web-Darstellung.
 - ✅ R7.7 Rauchtest der Web-Darstellung: Katalog im unsichtbaren Firefox laden, jeder Konsolenfehler lässt den Test scheitern (`tests/test_browser.py`, ohne Firefox übersprungen). Gelaufen 2026-12-19; Gegenprobe mit dem Fehler aus Paket A schlägt wie erwartet fehl.
 - ⬜ R7.6 Später, bei Bedarf: automatische Klick-Tests, Barrierefreiheit, Druck/PDF.

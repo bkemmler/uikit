@@ -4,6 +4,7 @@
 Usage:
   python3 tools/uikit_check.py FILE [FILE ...] [--target web|native] [--state STATE.json]
   python3 tools/uikit_check.py --list-elements
+  uikit-check ...   (same, with uikit installed as a package)
 
 Checks for a template: format schema, unique ids, placement of menu/toolbar/statusbar/dialog,
 table rules, repeat rules ({.x} only inside, allowed elements), translation keys in every language, and with --target native that no web-only
@@ -19,7 +20,9 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+# web/, schema/ and themes/: in the installed package under uikit/_data (pyproject.toml), else the repo root
+_HERE = Path(__file__).resolve().parent
+ROOT = _HERE / "_data" if (_HERE / "_data").is_dir() else _HERE.parents[1]
 SCHEMA_DIR = ROOT / "schema"
 
 # shortcut: own validator for exactly the keywords our two schemas use, so that no project

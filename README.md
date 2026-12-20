@@ -218,7 +218,30 @@ could not be read or a copy failed; the other projects are still collected.
 
 ## Python library
 
-Put `python/` on the module path (`PYTHONPATH` or `sys.path`), then:
+### Install as a package
+
+An application declares uikit as a dependency, pinned to a commit:
+
+```bash
+uv add "uikit @ git+https://github.com/bkemmler/uikit@<commit>"
+```
+
+The package needs no other packages at run time. It contains the library, the web renderer,
+the schemas and the default theme, and installs the command `uikit-check` (same arguments
+as `tools/uikit_check.py`). The native display program is not part of it; install it once
+from the same commit (needs Rust), which puts `uikit-native` on `PATH`, where `App` finds it:
+
+```bash
+cargo install --git https://github.com/bkemmler/uikit --rev <commit> uikit-native
+```
+
+The Python package and the native program carry the same version number (`pyproject.toml`,
+`native/Cargo.toml`). Inside this repository nothing needs installing: put `python/` on the
+module path (`PYTHONPATH` or `sys.path`).
+
+### Use
+
+Then:
 
 ```python
 from uikit import App

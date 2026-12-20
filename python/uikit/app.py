@@ -59,7 +59,7 @@ def _is_me(path):
 
 def find_native():
     """Path of the native display program or None: UIKIT_NATIVE, then the build folder of
-    this framework, then PATH."""
+    this framework (only in the repo), then PATH (`cargo install` puts it there)."""
     for candidate in (os.environ.get("UIKIT_NATIVE"),
                       check.ROOT / "native" / "target" / "release" / NATIVE_NAME,
                       shutil.which("uikit-native")):
