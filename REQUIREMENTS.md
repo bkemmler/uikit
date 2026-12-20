@@ -41,6 +41,7 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 - ✅ R3.6 Eingabefeld
 - ✅ R3.7 Auswahlliste
 - ✅ R3.8 Checkbox/Schalter
+  🔧 egui (Grill-Runde Schalter 2026-12-20): eigener Schalter nach egui-Demo (Schiene mit gleitendem Knopf, an in `primary`, Text rechts, Klick auf Schalter oder Text, Leertaste, accesskit-Rolle Switch); Tooltip an Checkbox und Schalter mitgenommen (R3.29). Umgesetzt, ungebaut; fertig mit `cargo test` grün und Sichtprüfung im Katalog (Expertenmodus schaltet, hell und dunkel, Tab+Leertaste, Tooltip an „Tab Web anzeigen“).
 - ✅ R3.9 Knopf; mit `validate: true` löst er nur aus, wenn alle Eingaben gültig sind.
 - ✅ R3.10 Tabelle, virtuell (100.000 Zeilen), sortierbar, seitenweises Nachladen. Web: Tabulator, Seiten zu 100 Zeilen nacheinander beim Scrollen; Sprung ans Ende dauert entsprechend.
 - ✅ R3.11 Baum (Web, angesehen 2026-12-19); zunächst "nur Web", nativ erst, wenn ncmd ihn verlangt (dann über Gap-Datei)

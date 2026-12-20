@@ -460,7 +460,7 @@ State: built, tested and accepted 2026-12-20 (block 1); the layout after `web/ui
 (REQUIREMENTS.md R12.8) was added afterwards and checked against the web the same day. Drawn: window, row,
 column, grid, split, toolbar, menu and statusbar (fixed at the top and bottom), text, button
 (with tooltip), input (single and multi line, password, secret, validation, live, on_submit,
-default button), select, checkbox and switch (as checkbox), stat, progress, tabs with
+default button), select, checkbox, switch, stat, progress, tabs with
 `visible`/`enabled` per tab, dialog (modal; Esc, a click beside it or `✕` close it), table
 (virtual scrolling, row selection, double click, sort by header click, paged loading, column
 `visible`, `align`, `badges`, `context_menu`), image (png/jpeg data URL, `width`, `height`, `fit`).
@@ -475,8 +475,8 @@ Limits of the prototype:
 - `choose_file` opens the system's file dialog through the XDG desktop portal, as the Slint
   program does; the window waits while it is open. Without a running `xdg-desktop-portal` the
   application gets `{"path": null}`, the same as a cancel.
-- Shortcuts work as in the web; a button also counts its parents' `enabled`. Tooltips on buttons
-  only.
+- Shortcuts work as in the web; a button also counts its parents' `enabled`. Tooltips on buttons,
+  checkboxes and switches only.
 - Table `context_menu`: a right click selects the row and opens the menu, as in the web; unlike
   the web, entries with `visible` false are left out, as in the main menu.
 - An image's `alt` goes to screen readers (accesskit), untested; a `src` that is no png/jpeg

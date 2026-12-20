@@ -162,6 +162,34 @@ fn extensions(patterns: &str) -> Vec<String> {
         .collect()
 }
 
+/// A switch after egui's demo (toggle_switch.rs): a pill with a sliding knob, the label to its
+/// right; a click on either toggles, Space too when it has the focus.
+fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str, fill_on: egui::Color32, knob_on: egui::Color32) -> egui::Response {
+    let galley = egui::WidgetText::from(label).into_galley(ui, None, f32::INFINITY, egui::TextStyle::Button);
+    let track = egui::vec2(2.0, 1.0) * ui.spacing().interact_size.y;
+    let gap = ui.spacing().item_spacing.x;
+    let size = egui::vec2(track.x + gap + galley.size().x, track.y.max(galley.size().y));
+    let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), *on, galley.text()));
+    if ui.is_rect_visible(rect) {
+        let how_on = ui.ctx().animate_bool_responsive(response.id, *on);
+        let visuals = ui.style().interact_selectable(&response, *on);
+        let track_rect = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.center().y - track.y / 2.0), track);
+        let radius = track.y / 2.0;
+        let (fill, knob) = if *on { (fill_on, knob_on) } else { (visuals.bg_fill, visuals.fg_stroke.color) };
+        ui.painter().rect(track_rect.expand(visuals.expansion), radius, fill, visuals.bg_stroke, egui::StrokeKind::Inside);
+        let x = egui::lerp((track_rect.left() + radius)..=(track_rect.right() - radius), how_on);
+        ui.painter().circle_filled(egui::pos2(x, track_rect.center().y), 0.75 * radius, knob);
+        let text_at = egui::pos2(track_rect.right() + gap, rect.center().y - galley.size().y / 2.0);
+        ui.painter().galley(text_at, galley, ui.visuals().text_color());
+    }
+    response
+}
+
 /// A data URL (png or jpeg, base64) -> pixels; anything else None, as image_value() in native/.
 fn decode_image(src: &str) -> Option<egui::ColorImage> {
     let data = src.strip_prefix("data:image/png;base64,").or_else(|| src.strip_prefix("data:image/jpeg;base64,"))?;
@@ -812,7 +840,17 @@ impl Rt {
                     Some(p) => rules::truthy(rules::get(&self.state, p)),
                     None => self.flags.get(&n).copied().unwrap_or(false),
                 };
-                if ui.checkbox(&mut on, self.txt(&el["label"])).changed() {
+                let label = self.txt(&el["label"]);
+                let mut response = if ty == "switch" {
+                    switch(ui, &mut on, &label, self.tone(ui, "primary"), self.tone(ui, "on_primary"))
+                } else {
+                    ui.checkbox(&mut on, label)
+                };
+                let tip = self.txt(&el["tooltip"]);
+                if !tip.is_empty() {
+                    response = response.on_hover_text(tip);
+                }
+                if response.changed() {
                     self.flush(nodes);
                     self.flags.insert(n, on);
                     let value = J::Bool(on);
