@@ -108,6 +108,11 @@ wa-split-panel { min-height: 200px; --min: 10%; --max: 90%; }
 .uk-pane { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; overflow: auto; padding: var(--uk-s); }
 .uk-pane > * { flex: 1 0 auto; min-height: 0; } /* fills the pane, so children with grow (tables) get its height */
 
+/* --- dialog with a height (R3.57): the body fills it, the content scrolls or grows in it --- */
+wa-dialog.uk-high::part(dialog) { height: var(--uk-height); } /* wa-dialog keeps it within the window */
+wa-dialog.uk-high::part(body) { min-height: 0; display: flex; flex-direction: column; }
+wa-dialog.uk-high > .uk-column { flex: 1 0 auto; }
+
 /* --- table (Tabulator, recoloured from the theme) ---------------------- */
 .uk-table { height: 240px; outline-offset: 2px; }
 .uk-table:focus-visible { outline: 2px solid var(--uk-focus); }

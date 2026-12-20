@@ -279,6 +279,7 @@ connections). Only the fields present change.
 | `position` | `[x, y]` in screen pixels, or `"pointer"` (at the mouse; X11 only) |
 | `size` | `[width, height]` |
 | `on_top` | keep above other windows |
+| `maximized` | `true`: maximize, `false`: restore |
 
 The renderer keeps the window fully on the screen. On Wayland `position`, `"pointer"` and
 `focus` have no effect; the renderer logs that once.

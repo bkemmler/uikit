@@ -336,6 +336,7 @@
         "title": "@about.title",
         "open": "{ui.about_open}",
         "width": 560,
+        "height": 380,
         "on_close": "about.closed",
         "children": [
           { "type": "row", "gap": "m", "align": "center", "children": [

@@ -867,6 +867,10 @@ const ELEMENTS = {
   dialog(el) {
     const dlg = h('wa-dialog');
     if (el.width) dlg.style.setProperty('--width', `${el.width}px`); // wa-dialog keeps it within the window
+    if (el.height) {
+      dlg.classList.add('uk-high');
+      dlg.style.setProperty('--uk-height', `${el.height}px`);
+    }
     bindText(el.title, (v) => { dlg.label = v; });
     const body = h('div', 'uk-column uk-gap-m');
     const scope = []; // a dialog validates its own inputs and has its own shortcuts

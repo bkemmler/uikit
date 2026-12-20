@@ -93,6 +93,11 @@ struct Node {
     scope: usize,
 }
 
+/// Whether element `n` is a pane of a split.
+fn in_split(n: usize, nodes: &[Node]) -> bool {
+    nodes.iter().any(|p| p.el["type"] == "split" && p.kids.contains(&n))
+}
+
 fn flatten(el: &J, scope: usize, out: &mut Vec<Node>) -> usize {
     let n = out.len();
     let mut own = el.clone();
@@ -147,9 +152,9 @@ fn align(el: &J) -> Option<egui::Align> {
     }
 }
 
-/// `width` of a dialog (R3.51), kept inside a window `room` wide (minus the modal's margin).
-fn dialog_width(el: &J, room: f32) -> Option<f32> {
-    el["width"].as_f64().map(|w| (w as f32).min(room - 32.0).max(0.0))
+/// `width` or `height` of a dialog (R3.51, R3.57), kept inside a window `room` wide or high (minus the modal's margin).
+fn dialog_size(el: &J, key: &str, room: f32) -> Option<f32> {
+    el[key].as_f64().map(|w| (w as f32).min(room - 32.0).max(0.0))
 }
 
 fn row_key(el: &J) -> &str {
@@ -830,7 +835,8 @@ impl Rt {
 
     /// Checks one input and shows or clears its message.
     fn check(&mut self, n: usize, el: &J) -> bool {
-        let text = self.text.get(&n).cloned().unwrap_or_default();
+        // a field never drawn is checked with the value it would show
+        let text = self.text.get(&n).cloned().unwrap_or_else(|| rules::binding(el, "value").map(|p| rules::show(rules::get(&self.state, &p))).unwrap_or_default());
         let off = |key: &str| el.get(key).is_some_and(|c| !rules::cond(Some(c), &self.state));
         let ok = off("visible") || off("enabled") || rules::valid(el, &rules::typed(el, &text));
         let message = match (ok, el["message"].as_str()) {
@@ -858,7 +864,8 @@ impl Rt {
     fn commit(&mut self, n: usize, el: &J) {
         self.edited.remove(&n);
         let Some(path) = rules::binding(el, "value") else { return };
-        let text = self.text.get(&n).cloned().unwrap_or_default();
+        // never drawn (a tab not opened yet): nothing typed, the state stays as it is (TaxMe G19)
+        let Some(text) = self.text.get(&n).cloned() else { return };
         if self.shown.get(&n) == Some(&text) {
             return;
         }
@@ -952,7 +959,7 @@ impl Rt {
         }
     }
 
-    /// A `window` message of the application (R5.17), in the order size, position, on_top, visible, focus.
+    /// A `window` message of the application (R5.17), in the order size, position, on_top, maximized, visible, focus.
     fn window_cmd(&mut self, ctx: &egui::Context, msg: &J) {
         use egui::ViewportCommand as V;
         // winit uses Wayland whenever it is there
@@ -985,6 +992,9 @@ impl Rt {
         }
         if let Some(top) = msg["on_top"].as_bool() {
             ctx.send_viewport_cmd(V::WindowLevel(if top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal }));
+        }
+        if let Some(max) = msg["maximized"].as_bool() {
+            ctx.send_viewport_cmd(V::Maximized(max));
         }
         if let Some(visible) = msg["visible"].as_bool() {
             ctx.send_viewport_cmd(V::Visible(visible));
@@ -1348,7 +1358,8 @@ impl Rt {
                 }
                 let title = self.txt(&el["title"]);
                 let ctx = ui.ctx().clone();
-                let width = dialog_width(el, ctx.content_rect().width());
+                let room = ctx.content_rect().size();
+                let (width, height) = (dialog_size(el, "width", room.x), dialog_size(el, "height", room.y));
                 // over the window; Esc and a click beside it close it like ✕ (R3.31)
                 let modal = egui::Modal::new(ui.make_persistent_id(("dialog", n))).show(&ctx, |ui| {
                     match width {
@@ -1358,6 +1369,12 @@ impl Rt {
                         }
                         None => ui.set_min_width(320.0),
                     }
+                    if let Some(h) = height {
+                        // the frame's inner margin is outside of this ui
+                        let h = (h - 2.0 * ui.spacing().window_margin.topf()).max(0.0);
+                        ui.set_min_height(h);
+                        ui.set_max_height(h);
+                    }
                     let close = ui
                         .horizontal(|ui| {
                             ui.heading(title);
@@ -1365,7 +1382,11 @@ impl Rt {
                         })
                         .inner;
                     ui.separator();
-                    self.children(ui, node);
+                    match height {
+                        // a fixed height: the content scrolls in it, or grows into it
+                        Some(_) => self.area(ui, &node.kids, nodes),
+                        None => self.children(ui, node),
+                    }
                     close
                 });
                 if modal.inner || modal.should_close() {
@@ -1589,8 +1610,9 @@ impl Rt {
         let vertical = el["orientation"] == "vertical";
         let ratio = self.ratios.get(&n).copied().unwrap_or_else(|| el["ratio"].as_f64().unwrap_or(0.5).clamp(0.1, 0.9) as f32);
         let width = ui.available_width();
-        // a split that does not grow is 200 px high, as `min-height` in web/uikit.css
-        let height = if self.grows(n, nodes) { ui.available_height() } else { 200.0 };
+        // a split that does not grow is 200 px high, as `min-height` in web/uikit.css; one in a split
+        // pane fills it, as `.uk-pane > *` does (TaxMe G18)
+        let height = if self.grows(n, nodes) || in_split(n, nodes) { ui.available_height() } else { 200.0 };
         let length = if vertical { height } else { width };
         let along = (length - DIVIDER).max(0.0);
         let sizes = [along * ratio, along * (1.0 - ratio)];
@@ -1620,8 +1642,8 @@ impl Rt {
                     ui.set_max_size(size);
                     ui.push_id(("pane", i), |ui| {
                         egui::Frame::NONE.inner_margin(pad).show(ui, |ui| {
-                            // a child with growing children of its own fills the pane, anything else scrolls in it
-                            if nodes[k].kids.iter().any(|&c| self.grows(c, nodes)) {
+                            // a split or a child with growing children of its own fills the pane, anything else scrolls in it
+                            if nodes[k].el["type"] == "split" || nodes[k].kids.iter().any(|&c| self.grows(c, nodes)) {
                                 self.draw(ui, k);
                             } else {
                                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.draw(ui, k));
@@ -2738,10 +2760,41 @@ mod tests {
     }
 
     #[test]
-    fn dialog_width_stays_inside_the_window() {
-        assert_eq!(dialog_width(&json!({"width": 560}), 1000.0), Some(560.0));
-        assert_eq!(dialog_width(&json!({"width": 560}), 400.0), Some(368.0));
-        assert_eq!(dialog_width(&json!({}), 1000.0), None);
+    fn dialog_size_stays_inside_the_window() {
+        assert_eq!(dialog_size(&json!({"width": 560}), "width", 1000.0), Some(560.0));
+        assert_eq!(dialog_size(&json!({"width": 560}), "width", 400.0), Some(368.0));
+        assert_eq!(dialog_size(&json!({"height": 900}), "height", 700.0), Some(668.0));
+        assert_eq!(dialog_size(&json!({}), "width", 1000.0), None);
+    }
+
+    /// TaxMe G19: an input that was never drawn (a tab not opened) keeps its value on the next click.
+    #[test]
+    fn inputs_never_drawn_keep_their_value_and_pass_the_check() {
+        let input = json!({"type": "input", "id": "days", "value": "{n.days}", "required": true});
+        let init = json!({"protocol": 1, "mode": "light", "lang": "en", "theme": {}, "i18n": {},
+            "template": {"uikit": 1, "root": {"type": "window", "title": "t", "children": [input]}},
+            "state": {"n": {"days": "0"}}});
+        let (tx, sent) = channel();
+        let (_incoming, rx) = channel();
+        let mut rt = Rt::new(tx, rx, Rc::new(std::cell::Cell::new(0)));
+        rt.build(&init).unwrap();
+        let nodes = rt.nodes.clone();
+        rt.flush(&nodes);
+        assert_eq!(rt.state["n"]["days"], "0");
+        assert!(sent.try_iter().all(|m| !m.contains("\"change\"")), "no change sent for a field never drawn");
+        assert!(rt.validate(&nodes, 0), "checked with the value from the state, not with empty text");
+    }
+
+    /// TaxMe G18: a split right inside a split pane fills the pane.
+    #[test]
+    fn split_in_a_split_pane_fills_it() {
+        let text = json!({"type": "text", "text": "x"});
+        let inner = json!({"type": "split", "orientation": "vertical", "children": [text.clone(), text.clone()]});
+        let outer = json!({"type": "split", "children": [text, inner]});
+        let mut nodes = Vec::new();
+        flatten(&json!({"type": "window", "children": [outer]}), 0, &mut nodes);
+        let splits: Vec<usize> = (0..nodes.len()).filter(|&k| nodes[k].el["type"] == "split").collect();
+        assert_eq!(splits.iter().map(|&k| in_split(k, &nodes)).collect::<Vec<_>>(), [false, true]);
     }
 
     /// Drops each tab that holds an element this renderer cannot show, as catalog/app.py does.

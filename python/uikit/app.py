@@ -503,11 +503,11 @@ class App:
 
     def window(self, visible: bool | None = None, focus: bool | None = None,
                position: Sequence[float] | str | None = None, size: Sequence[float] | None = None,
-               on_top: bool | None = None) -> None:
+               on_top: bool | None = None, maximized: bool | None = None) -> None:
         """Control the native window; only the given arguments change. visible: show or hide
         (a hidden window keeps its connection); focus=True: bring it to the front; position:
         (x, y) or "pointer" (at the mouse, X11 only); size: (width, height); on_top: keep
-        above other windows. The window is kept on the screen. On Wayland position, "pointer"
+        above other windows; maximized: maximize or restore. The window is kept on the screen. On Wayland position, "pointer"
         and focus have no effect (the program logs it once). Inside a handler only the window
         that caused the event, otherwise all. The web renderer ignores it (nothing is sent)."""
         def pair(name, v):
@@ -515,7 +515,7 @@ class App:
                 raise ValueError(f"{name} must be two numbers, not {v!r}")
             return list(v)
         msg = {"type": "window"}
-        for name, v in (("visible", visible), ("focus", focus), ("on_top", on_top)):
+        for name, v in (("visible", visible), ("focus", focus), ("on_top", on_top), ("maximized", maximized)):
             if v is not None:
                 if not isinstance(v, bool):
                     raise ValueError(f"{name} must be True or False, not {v!r}")

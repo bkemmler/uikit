@@ -292,11 +292,11 @@ class AppTest(unittest.TestCase):
         w, _ = self.connected()
         self.app.window(visible=True, focus=True, position="pointer", size=(480, 600))
         self.assertEqual(n.recv(), {"type": "window", "visible": True, "focus": True, "position": "pointer", "size": [480, 600]})
-        self.app.window(visible=False, position=(10, 20), on_top=True)
-        self.assertEqual(n.recv(), {"type": "window", "visible": False, "position": [10, 20], "on_top": True})
+        self.app.window(visible=False, position=(10, 20), on_top=True, maximized=True)
+        self.assertEqual(n.recv(), {"type": "window", "visible": False, "position": [10, 20], "on_top": True, "maximized": True})
         self.app.notify("next")
         self.assertEqual(w.recv()["type"], "notify")  # the web renderer got nothing
-        for bad in ({"visible": 1}, {"position": "mouse"}, {"size": (1, 2, 3)}, {"position": ("a", 1)}):
+        for bad in ({"visible": 1}, {"maximized": "yes"}, {"position": "mouse"}, {"size": (1, 2, 3)}, {"position": ("a", 1)}):
             with self.assertRaises(ValueError):
                 self.app.window(**bad)
 

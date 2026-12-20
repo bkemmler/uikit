@@ -517,6 +517,7 @@
         "title": { "$ref": "#/$defs/text" },
         "open": { "$ref": "#/$defs/binding" },
         "width": { "type": "integer", "minimum": 200, "description": "Width in pixels, at most the window width. Without it the renderer's default width." },
+        "height": { "type": "integer", "minimum": 150, "description": "Height in pixels including the title, at most the window height; the content scrolls or, with grow, fills it. Without it as high as the content." },
         "on_close": { "$ref": "#/$defs/event" },
         "keys": { "$ref": "#/$defs/keys", "description": "Keys of this dialog while it is open; Escape closes the dialog and is not allowed here." },
         "children": { "$ref": "#/$defs/children" }
