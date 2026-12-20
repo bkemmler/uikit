@@ -81,7 +81,7 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 - 🔧 R3.41 `visible` an Menüeinträgen (Hauptmenü und Kontextmenü der Tabelle), z. B. `{"path": "me.role", "eq": "admin"}`; ein verborgener Eintrag löst auch sein Kürzel nicht aus. Aus MyTasks G9. Web neu, nativ war schon da. Paket E1 (Grill-Runde 2026-12-20).
 - 🔧 R3.42 Eingabearten `time` (`HH:MM`) und `datetime` (`YYYY-MM-DDTHH:MM`, Ortszeit) als Text im Zustand. Web: Browser-Auswahl; nativ: Textfeld mit dem Format als Hinweis (wie `date`). `color` später. Aus MyTasks G6.
 - 🔧 R3.43 `grid` folgt der Fensterbreite: höchstens `columns` Spalten, weniger, sobald eine Spalte schmaler als 10rem würde (Telefon: eine). Nur Web sichtbar, nativ unverändert. Aus MyTasks G4, Dashboard G8.
-- 🔧 R3.44 `variant` an `stat`: `neutral` (Standard), `primary`, `success`, `warning`, `danger` oder `{pfad}`, damit die Anwendung entscheidet (z. B. rot nur bei Anzahl > 0); Unbekanntes wie `neutral`. Rand und Zahl in der Farbe; eine aktive Kachel bekommt einen hellen Hintergrund ihrer Farbe statt des festen primary-Rands. Aus NetWatcher G17. Web und nativ.
+- 🔧 R3.44 `variant` an `stat`: `neutral` (Standard), `primary`, `success`, `warning`, `danger` oder `{pfad}`, damit die Anwendung entscheidet (z. B. rot nur bei Anzahl > 0); Unbekanntes wie `neutral`. Rand und Zahl in der Farbe; eine aktive Kachel bekommt einen hellen Hintergrund ihrer Farbe statt des festen primary-Rands. Aus NetWatcher G17. Web und nativ. Nativ geprüft 2026-12-20: `cargo test` 18/18, Sichtprüfung im Katalog ok (Kachel „Geräte“ grün, Klick tönt). Web noch nicht angesehen.
 
 ## 4 Darstellungen
 - ✅ R4.1 Web-Darstellung läuft im Browser (kein eigenes Webview-Fenster). Katalog vom Nutzer im Browser angesehen 2026-12-19.
