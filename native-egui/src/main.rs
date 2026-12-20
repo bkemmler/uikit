@@ -821,7 +821,15 @@ impl Rt {
             let share = distribute(main, gap, &natural);
             for (i, &k) in kids.iter().enumerate() {
                 let grow = natural[i].1 > 0.0;
-                let space = if horizontal { egui::vec2(share[i], ui.available_height()) } else { egui::vec2(ui.available_width(), share[i]) };
+                // the others get all that is left and take what they need: measured in a squeezed space
+                // they would shrink (an input with its label) and stay that small
+                let space = if !grow {
+                    ui.available_size()
+                } else if horizontal {
+                    egui::vec2(share[i], ui.available_height())
+                } else {
+                    egui::vec2(ui.available_width(), share[i])
+                };
                 let used = ui
                     .allocate_ui_with_layout(space, layout, |ui| {
                         if grow && horizontal {
