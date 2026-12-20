@@ -130,7 +130,7 @@ class Designer:
         found = check.check_template(doc, self.template_path.parent, self.schema, "web", state)
         for text in found:
             # a binding without test data is no reason to hide the preview
-            add("template", "warning" if text.startswith("state:") else "error", text)
+            add("template", "warning" if text.startswith(("state:", "warning:")) else "error", text)
         errors = [p for p in problems if p["level"] == "error"]
         if not any(p["file"] == "template" for p in errors):
             web_only = check.web_only_types(self.schema)

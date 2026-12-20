@@ -141,7 +141,7 @@ class _Connection:
     def __init__(self, rfile, wfile):
         self.rfile, self.wfile = rfile, wfile
         self.lock = threading.Lock()
-        self.lang = self.renderer = None
+        self.lang = self.renderer = self.geometry = None
         self.ready = False  # hello accepted
         self.sid = self.user = None  # login option: session id and user name
 
@@ -282,7 +282,7 @@ class App:
         if doc is None:
             doc = json.loads(self.template_path.read_text(encoding="utf-8"))
         problems = check.check_template(doc, self.template_path.parent, schema, self.renderer, self.state)
-        errors = [p for p in problems if not p.startswith("state:")]
+        errors = [p for p in problems if not p.startswith(("state:", "warning:"))]
         if errors:
             raise ValueError(f"{self.template_path}: " + "; ".join(errors))
         for p in problems:
@@ -455,6 +455,32 @@ class App:
                     continue
                 self._send(conn, msg)
 
+    def window(self, visible=None, focus=None, position=None, size=None, on_top=None):
+        """Control the native window; only the given arguments change. visible: show or hide
+        (a hidden window keeps its connection); focus=True: bring it to the front; position:
+        (x, y) or "pointer" (at the mouse, X11 only); size: (width, height); on_top: keep
+        above other windows. The window is kept on the screen. On Wayland position, "pointer"
+        and focus have no effect (the program logs it once). Inside a handler only the window
+        that caused the event, otherwise all. The web renderer ignores it (nothing is sent)."""
+        def pair(name, v):
+            if not (isinstance(v, (list, tuple)) and len(v) == 2 and all(isinstance(n, (int, float)) for n in v)):
+                raise ValueError(f"{name} must be two numbers, not {v!r}")
+            return list(v)
+        msg = {"type": "window"}
+        for name, v in (("visible", visible), ("focus", focus), ("on_top", on_top)):
+            if v is not None:
+                if not isinstance(v, bool):
+                    raise ValueError(f"{name} must be True or False, not {v!r}")
+                msg[name] = v
+        if position is not None:
+            msg["position"] = "pointer" if position == "pointer" else pair("position", position)
+        if size is not None:
+            msg["size"] = pair("size", size)
+        with self._lock:
+            for conn in self._targets():
+                if conn.renderer == "native":
+                    self._send(conn, msg)
+
     # ---- handlers -------------------------------------------------------------------
 
     def on(self, name):
@@ -462,7 +488,8 @@ class App:
         that handler is called as handler(name, data). Reserved, never reaching "*":
         "uikit.connect" when a window is connected and has its first picture, "uikit.disconnect"
         when it closes its connection, both with {"renderer": "web"|"native", "user": name or
-        None}; app.user is set, so app.set("me.role", ...) there reaches that user only.
+        None}; the native program adds "geometry" {x, y, width, height} to "uikit.connect"
+        (the window's on_close has it too). app.user is set, so app.set("me.role", ...) there reaches that user only.
         Events from buttons and on_submit carry
         the content of secret inputs of the same window or dialog in data["secrets"][id];
         never log or store them."""
@@ -544,6 +571,7 @@ class App:
             raise ProtocolError("bad_token", "access token missing or wrong")
         conn.lang = msg.get("lang") if isinstance(msg.get("lang"), str) else None
         conn.renderer = msg.get("renderer")
+        conn.geometry = msg.get("geometry") if isinstance(msg.get("geometry"), dict) else None
         with self._lock:  # init and registration together, so that no patch is lost in between
             conn.send(self._init_message(conn))
             conn.ready = True
@@ -618,7 +646,10 @@ class App:
                         self._dispatch(conn, msg)
                     else:
                         self._hello(conn, msg)
-                        self._reserved("uikit.connect", {"renderer": conn.renderer, "user": conn.user})
+                        data = {"renderer": conn.renderer, "user": conn.user}
+                        if conn.geometry:  # native: where the window is, to restore it later
+                            data["geometry"] = conn.geometry
+                        self._reserved("uikit.connect", data)
                 except ProtocolError as e:
                     log.warning("protocol error %s: %s", e.code, e)
                     conn.send({"type": "error", "code": e.code, "message": str(e)})

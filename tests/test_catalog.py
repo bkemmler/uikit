@@ -33,6 +33,7 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(self.event("about.open")["ops"], [{"path": "ui.about_open", "value": True}])
         self.assertEqual(self.event("demo.notify")["text"], "@msg.hello")
         self.assertEqual(self.event("view.toggle_dark")["mode"], "dark")
+        self.assertEqual(self.client.recv()["ops"], [{"path": "ui.dark", "value": True}])
         self.assertEqual(self.event("lang.de")["lang"], "de")
         by_ms = self.event("device.sort", key="ms", dir="desc")["ops"][0]["value"]
         self.assertEqual([d["ms"] for d in by_ms], [None, 12, 3, 1])

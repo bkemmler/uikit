@@ -112,6 +112,12 @@ test('keyMatch: modifiers exact, Ctrl is Cmd on macOS, layout letters, Option fa
   assert.equal(core.keyMatch('F5', ev('F5'), false), true);
   assert.equal(core.keyMatch('Delete', ev('Delete', { ctrlKey: true }), false), false);
   assert.equal(core.keyMatch('Ctrl+Enter', ev('Enter', { ctrlKey: true }), false), true);
+  // window and dialog "keys"
+  assert.equal(core.keyMatch('Escape', ev('Escape'), false), true);
+  assert.equal(core.keyMatch('PageDown', ev('PageDown', { shiftKey: true }), false), false);
+  assert.equal(core.keyMatch('Alt+Shift+ArrowUp', ev('ArrowUp', { altKey: true, shiftKey: true }), false), true);
+  assert.equal(core.keyMatch('Alt+1', ev('¡', { altKey: true }, 'Digit1'), true), true);
+  assert.equal(core.keyMatch('Ctrl+Tab', ev('Tab', { ctrlKey: true }), false), true);
 });
 
 test('markdown: blocks, inline marks, and only http(s) links', () => {

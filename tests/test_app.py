@@ -287,6 +287,29 @@ class AppTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.app.choose_file(**bad)
 
+    def test_window_only_for_the_native_renderer(self):
+        n, _ = self.connected(renderer="native")
+        w, _ = self.connected()
+        self.app.window(visible=True, focus=True, position="pointer", size=(480, 600))
+        self.assertEqual(n.recv(), {"type": "window", "visible": True, "focus": True, "position": "pointer", "size": [480, 600]})
+        self.app.window(visible=False, position=(10, 20), on_top=True)
+        self.assertEqual(n.recv(), {"type": "window", "visible": False, "position": [10, 20], "on_top": True})
+        self.app.notify("next")
+        self.assertEqual(w.recv()["type"], "notify")  # the web renderer got nothing
+        for bad in ({"visible": 1}, {"position": "mouse"}, {"size": (1, 2, 3)}, {"position": ("a", 1)}):
+            with self.assertRaises(ValueError):
+                self.app.window(**bad)
+
+    def test_connect_carries_the_native_geometry(self):
+        import queue
+        seen = queue.Queue()
+        self.app.on("uikit.connect")(seen.put)
+        geometry = {"x": 10, "y": 20, "width": 480, "height": 600}
+        self.connected(renderer="native", geometry=geometry)
+        self.assertEqual(seen.get(timeout=5), {"renderer": "native", "user": None, "geometry": geometry})
+        self.connected(geometry="bad")
+        self.assertEqual(seen.get(timeout=5), {"renderer": "web", "user": None})
+
     def test_connect_and_disconnect_handlers_are_reserved(self):
         import threading
         seen, done = [], threading.Event()

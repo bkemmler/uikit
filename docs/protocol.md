@@ -90,6 +90,7 @@ First message after connecting. The application answers with `init` or `error`.
 | `renderer` | `"web"` or `"native"` |
 | `token` | access token; omitted in service use |
 | `lang` | preferred language code (browser or system setting), optional |
+| `geometry` | native only: `{ "x", "y", "width", "height" }` of the window in screen pixels, optional; the library passes it on with `uikit.connect` |
 
 ### change
 
@@ -124,6 +125,9 @@ A named event from the template (`on_click`, `on_submit`, `on_select`, ...).
 | `on_click` of a table's `context_menu` entry | `{ "row_key": … }`, the row that was right-clicked (`null` if none) |
 | `on_select`, `on_activate` (tree) | `{ "node_id": … }` |
 | `on_sort` | `{ "key": "name", "dir": "asc" }`, `dir` is `asc`, `desc` or `none` |
+| `on_key` (`keys` of window or dialog) | the entry's `data` unchanged, or none |
+| `on_blur` (window) | none |
+| `on_close` (window, native only) | `{ "geometry": { "x", "y", "width", "height" } }` |
 
 `on_submit` is only sent when all inputs of the surrounding window or dialog pass their
 validation; otherwise the renderer shows the messages and sends nothing. The same applies to
@@ -258,6 +262,26 @@ and `data` `{ "path": "/home/…/case.estcase" }`, or `{ "path": null }` when th
 | `name` | suggested file name (`save`), or `null` |
 
 The native window waits while the dialog is open.
+
+### window
+
+Controls the native window (native renderer only; the library does not send it to web
+connections). Only the fields present change.
+
+```json
+{ "type": "window", "visible": true, "focus": true, "position": "pointer", "size": [480, 600], "on_top": true }
+```
+
+| Field | Meaning |
+|---|---|
+| `visible` | show or hide; a hidden window keeps its connection |
+| `focus` | `true`: bring the window to the front with the keyboard focus |
+| `position` | `[x, y]` in screen pixels, or `"pointer"` (at the mouse; X11 only) |
+| `size` | `[width, height]` |
+| `on_top` | keep above other windows |
+
+The renderer keeps the window fully on the screen. On Wayland `position`, `"pointer"` and
+`focus` have no effect; the renderer logs that once.
 
 ### close
 

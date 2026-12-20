@@ -122,7 +122,7 @@ function build(init) {
     return stop(`${MSG.error}: template format ${init.template?.uikit}`);
   }
   ctx?.cleanup.forEach((f) => f());
-  ctx = { init, state: init.state, i18n: init.i18n ?? {}, watchers: [], tables: {}, cleanup: [], after: [], dialogs: [] };
+  ctx = { init, state: init.state, i18n: init.i18n ?? {}, watchers: [], tables: {}, navs: {}, cleanup: [], after: [], dialogs: [] };
   applyTheme(init.theme, init.mode);
   document.documentElement.lang = init.lang || 'en';
   app.replaceChildren(render(init.template.root, null));
@@ -217,6 +217,9 @@ function takeSecrets(scope) {
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 const keyLabel = (spec) => (MAC ? spec.replace('Ctrl+', '⌘') : spec);
 const addKey = (scope, spec, fire) => spec && (scope.shortcuts ??= []).push({ spec, fire });
+// "keys" of a window or dialog: keys without a button
+const addKeys = (el, scope) => el.keys?.forEach((k) => addKey(scope, k.key,
+  () => (k.enabled === undefined || core.cond(k.enabled, ctx.state)) && event(el, k.on_key, k.data)));
 
 // Shortcuts: while a dialog is open only its own work.
 document.addEventListener('keydown', (e) => {
@@ -287,11 +290,18 @@ const ELEMENTS = {
     const body = h('div', `uk-body uk-column uk-gap-m uk-pad-${el.padding ?? 'none'}`);
     const places = { menu: [], toolbar: [], statusbar: [], dialog: [] };
     for (const child of el.children) {
+      if (child.type === 'tray') continue; // native only
       if (places[child.type]) places[child.type].push(render(child, child.type === 'dialog' ? [] : scope));
       else body.append(render(child, scope));
     }
     root.append(...places.menu, ...places.toolbar, body, ...places.statusbar, ...places.dialog);
     bindText(el.title, (v) => { document.title = v; });
+    addKeys(el, scope);
+    if (el.on_blur) {
+      const blur = () => event(el, el.on_blur);
+      window.addEventListener('blur', blur);
+      ctx.cleanup.push(() => window.removeEventListener('blur', blur));
+    }
     return root;
   },
 
@@ -446,6 +456,13 @@ const ELEMENTS = {
     if (el.live) {
       let timer;
       ctl.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(commit, 150); });
+    }
+    if (el.navigates && !multi) {
+      // after the suggestion list's handler: a list that is open takes the arrows first
+      ctl.addEventListener('keydown', (e) => {
+        if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+        if (ctx.navs[el.navigates]?.(e.key)) e.preventDefault();
+      });
     }
     if (!multi) {
       ctl.addEventListener('keydown', (e) => {
@@ -672,17 +689,24 @@ const ELEMENTS = {
       ctx.cleanup.push(() => { resized.disconnect(); tab.destroy(); });
     });
 
+    // Arrow and page keys move the selection; also from an input with navigates (ctx.navs).
+    const move = (key) => {
+      const page = Math.max(1, Math.floor(node.clientHeight / ctx.init.theme.row_height) - 2); // minus header
+      const step = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page }[key];
+      if (!step || !ready) return false;
+      const list = tab.getRows('active');
+      const next = list[Math.max(0, Math.min(list.length - 1, list.findIndex((r) => keyOf(r) === selected) + step))];
+      if (next) {
+        select(keyOf(next));
+        tab.scrollToRow(next, 'nearest', false).catch(() => {});
+      }
+      return true;
+    };
+    if (el.id) ctx.navs[el.id] = move;
     node.addEventListener('keydown', (e) => {
       if (!ready) return;
       if (e.key === 'Enter' && selected !== null) return event(el, el.on_activate, { row_key: selected });
-      const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-      if (!step) return;
-      e.preventDefault();
-      const list = tab.getRows('active');
-      const next = list[Math.max(0, Math.min(list.length - 1, list.findIndex((r) => keyOf(r) === selected) + step))];
-      if (!next) return;
-      select(keyOf(next));
-      tab.scrollToRow(next, 'nearest', false).catch(() => {});
+      if (move(e.key)) e.preventDefault();
     });
     return node;
   },
@@ -747,6 +771,12 @@ const ELEMENTS = {
       node.append(label);
       bindText(it.text, (v) => { label.data = v; });
       conds(it, node);
+      if (it.checked !== undefined) {
+        node.type = 'checkbox';
+        const show = () => { node.checked = core.cond(it.checked, ctx.state); };
+        watch(core.condDeps(it.checked), show);
+        node.addEventListener('click', () => setTimeout(show)); // the item ticks itself; the state decides
+      }
       if (it.items) node.append(...it.items.map((sub) => Object.assign(entry(sub), { slot: 'submenu' })));
       else events.set(node, it.on_click);
       if (it.shortcut) {
@@ -785,6 +815,7 @@ const ELEMENTS = {
     scope.open = () => dlg.open;
     ctx.dialogs.push(scope);
     kids(el, body, scope);
+    addKeys(el, scope);
     dlg.append(body);
     watch([core.bindingPath(el.open)], () => {
       dlg.open = !!read(el.open);

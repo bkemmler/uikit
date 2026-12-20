@@ -10,6 +10,7 @@ table rules, translation keys in every language, and with --target native that n
 element is used. With --state every {path} binding must exist in the given state file.
 A file with "uikit_theme" is checked against the theme schema.
 
+Lines starting with "warning:" (e.g. keys the browser keeps) are shown but do not fail.
 Exit code 0 = all files ok, 1 = at least one problem (or unreadable file).
 """
 import argparse
@@ -27,7 +28,8 @@ IGNORED = {"$schema", "$id", "title", "description", "$defs", "x-target"}
 CHECKED = {"$ref", "type", "const", "enum", "pattern", "minimum", "maximum", "required",
            "properties", "additionalProperties", "items", "minItems", "maxItems", "anyOf", "oneOf"}
 PLACEHOLDER = re.compile(r"\{!?([A-Za-z_][A-Za-z0-9_.]*)\}")
-WINDOW_ONLY = {"menu", "toolbar", "statusbar", "dialog"}
+WINDOW_ONLY = {"menu", "toolbar", "statusbar", "dialog", "tray"}
+BROWSER_KEYS = {"Ctrl+N", "Ctrl+T", "Ctrl+W", "Ctrl+Tab"}  # the browser never hands them to the page
 
 
 def lint_schema(s, where="#"):
@@ -155,6 +157,8 @@ def shortcuts(node, top=True):
             return
         if "shortcut" in node:
             yield node["shortcut"]
+        if node.get("type") in ("window", "dialog"):
+            yield from (k["key"] for k in node.get("keys", []))
         node = list(node.values())
     if isinstance(node, list):
         for v in node:
@@ -182,7 +186,7 @@ def check_template(doc, base_dir, schema, target="web", state=None):
     if errs:
         return errs  # the checks below rely on a well-formed document
 
-    seen = {}
+    seen, navigates, tables = {}, [], set()
     web_only = web_only_types(schema)
     for el, path, parent in elements(doc["root"]):
         kind = el["type"]
@@ -193,6 +197,7 @@ def check_template(doc, base_dir, schema, target="web", state=None):
         if kind in WINDOW_ONLY and parent is not doc["root"]:
             errs.append(f"{path}: {kind} is only allowed directly inside the window")
         if kind == "table":
+            tables.add(el.get("id"))
             if el.get("paged") and "id" not in el:
                 errs.append(f"{path}: a paged table needs an id")
             if not el.get("paged") and "rows" not in el:
@@ -214,14 +219,23 @@ def check_template(doc, base_dir, schema, target="web", state=None):
             found = list(shortcuts(el))
             for s in sorted({s for s in found if found.count(s) > 1}):
                 errs.append(f"{path}: shortcut {s} is used more than once")
+            for s in sorted(set(found) & BROWSER_KEYS):
+                errs.append(f"warning: {path}: {s} does not arrive in the web, the browser keeps it")
+        if kind == "dialog" and any(k["key"] == "Escape" for k in el.get("keys", [])):
+            errs.append(f"{path}: Escape closes the dialog and cannot be one of its keys")
+        if "navigates" in el:
+            navigates.append((path, el["navigates"]))
         if target == "native" and kind in web_only:
             errs.append(f"{path}: {kind} is web only" + (f" (id '{el['id']}')" if "id" in el else ""))
+    for path, target in navigates:
+        if target not in tables:
+            errs.append(f"{path}: navigates '{target}' is not the id of a table")
 
     # texts: everything except regular expressions of inputs
     texts = [v for k, v in walk(doc["root"]) if isinstance(v, str) and k != "pattern"]
     paths = set()
     for k, v in walk(doc["root"]):
-        if isinstance(v, dict) and k in ("visible", "enabled", "active"):
+        if isinstance(v, dict) and k in ("visible", "enabled", "active", "checked"):
             paths.add(v["path"])
 
     keys = sorted({t[1:] for t in texts if t.startswith("@")})
@@ -295,8 +309,9 @@ def main(argv=None):
     failed = 0
     for path in args.files:
         errs = check_file(path, args.target, state)
-        failed += bool(errs)
-        print(f"{path}: {'ok' if not errs else f'{len(errs)} problem(s)'}")
+        bad = [e for e in errs if not e.startswith("warning:")]
+        failed += bool(bad)
+        print(f"{path}: {'ok' if not bad else f'{len(bad)} problem(s)'}")
         for e in errs:
             print(f"  {e}")
     return 1 if failed else 0

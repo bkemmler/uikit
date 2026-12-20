@@ -92,6 +92,7 @@ def main():
     @app.on("view.toggle_dark")
     def toggle_dark(data):
         app.set_mode("light" if app.mode == "dark" else "dark")
+        app.set("ui.dark", app.mode == "dark")  # tick in the menu
 
     @app.on("lang.de")
     def lang_de(data):

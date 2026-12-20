@@ -43,7 +43,7 @@ class Catalog(unittest.TestCase):
     def test_shows_every_element(self):
         used = {el["type"] for el, _, _ in uc.elements(DOC["root"])}
         known = {d["properties"]["type"]["const"] for n, d in SCHEMA["$defs"].items() if n.startswith("el_")}
-        self.assertEqual(known - used, set())
+        self.assertEqual(known - used, {"tray"})  # the catalog gets its tray in Paket D step 4 (native)
 
     def test_languages_have_the_same_keys(self):
         de, en = (json.loads((CATALOG / "i18n" / f).read_text(encoding="utf-8")) for f in ("de.json", "en.json"))
@@ -109,6 +109,29 @@ class BrokenTemplates(unittest.TestCase):
             d = broken()
             d["root"]["children"].append(dict(button, shortcut=bad))
             self.assertProblem(d, "shortcut: ")
+
+    def test_keys_navigates_and_tray(self):
+        d = broken()
+        dialog = next(c for c in d["root"]["children"] if c["type"] == "dialog")
+        d["root"]["keys"] = [{"key": k, "on_key": "k"} for k in ("Escape", "PageDown", "Ctrl+Tab", "Alt+Shift+ArrowUp")]
+        dialog["keys"] = [{"key": "Alt+1", "on_key": "k", "data": {"slot": 1}, "enabled": "{ui.find}"}]
+        d["root"]["children"].append({"type": "tray", "icon": "{ui.find}", "items": [{"text": "x", "on_click": "x", "checked": "{ui.find}"}]})
+        errs = check(d, state=STATE)
+        self.assertEqual(errs, ["warning: root: Ctrl+Tab does not arrive in the web, the browser keeps it"])
+        d["root"]["keys"].append({"key": "F1", "on_key": "k"})  # the catalog's About entry has F1
+        dialog["keys"].append({"key": "Escape", "on_key": "k"})
+        by_id = {el.get("id"): el for el, _, _ in uc.elements(d["root"])}
+        by_id["vendor"]["navigates"] = "uptime"
+        self.assertProblem(d, "root: shortcut F1 is used more than once")
+        self.assertProblem(d, "Escape closes the dialog")
+        self.assertProblem(d, "navigates 'uptime' is not the id of a table")
+        for bad in ("Tab", "Shift+Tab", "Q", "Up", "ArrowUp+Ctrl"):
+            d = broken()
+            d["root"]["keys"] = [{"key": bad, "on_key": "k"}]
+            self.assertProblem(d, "key: ")
+        d = broken()
+        d["root"]["children"].append({"type": "row", "children": [{"type": "tray", "icon": "data:image/png;base64,AA"}]})
+        self.assertProblem(d, "tray is only allowed directly inside the window")
 
     def test_secret_input(self):
         d = broken()
