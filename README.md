@@ -456,20 +456,21 @@ It needs a system font: DejaVu Sans, Noto Sans or Liberation Sans under `/usr/sh
 (egui's bundled fonts are switched off for the licence check). Without one it exits with
 code 1 and lists the paths it tried.
 
-State: written 2026-12-20, not yet built or seen on screen. Drawn: window, row, column,
-grid, toolbar, statusbar, text, button, input (single and multi line, password, secret,
-validation, live, on_submit, default button), checkbox and switch (as checkbox), tabs with
-`visible`/`enabled` per tab, table (virtual scrolling, row selection, double click, sort by
-header click, paged loading, column `visible`, `align`, `badges`). Everything else shows as
-a grey `[type]` marker; its children are still drawn.
+State: first version built and seen on screen 2026-12-20; menu, modal dialog, select, stat,
+progress and the message box were added afterwards and are not built yet. Drawn: window,
+row, column, grid, toolbar, menu and statusbar (fixed at the top and bottom), text, button
+(with tooltip), input (single and multi line, password, secret, validation, live, on_submit,
+default button), select, checkbox and switch (as checkbox), stat, progress, tabs with
+`visible`/`enabled` per tab, dialog (modal; Esc, a click beside it or `✕` close it), table
+(virtual scrolling, row selection, double click, sort by header click, paged loading, column
+`visible`, `align`, `badges`). Image shows as a grey `[image]` marker.
 
 Limits of the prototype:
 
 - `grow`, `gap`, `padding` and `align` of containers are ignored; tables are at most 300 px high.
-- select, split, menu, stat, progress and image are markers only; a dialog is drawn in place
-  (not as a window) while it is open, with a `✕` button that closes it.
-- No file dialog (`choose_file` is answered as cancelled), no tooltips, no shortcuts, no table
-  context menu, no theme colours except light/dark and the badge colours.
+- A split shows its children one below the other, without a movable divider.
+- No file dialog (`choose_file` is answered as cancelled), no shortcuts, tooltips on buttons
+  only, no table context menu, no theme colours except light/dark and the badge colours.
 
 ## Self-test
 

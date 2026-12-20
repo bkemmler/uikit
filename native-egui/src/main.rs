@@ -530,7 +530,10 @@ impl Rt {
             return;
         }
         match ty {
-            "window" | "column" | "row" | "toolbar" | "statusbar" | "grid" => self.layout(ui, n, nodes),
+            // shortcut: a split shows its children one below the other, without a movable divider
+            "window" | "column" | "row" | "toolbar" | "grid" | "split" => self.layout(ui, n, nodes),
+            // drawn by `ui` in panels at the top and bottom of the window, outside the scroll area
+            "menu" | "statusbar" => {}
             "text" => {
                 let t = self.txt(&el["text"]);
                 match el["style"].as_str() {
@@ -542,7 +545,52 @@ impl Rt {
                 };
             }
             "button" => {
-                if ui.button(self.txt(&el["text"])).clicked() {
+                let mut response = ui.button(self.txt(&el["text"]));
+                let tip = self.txt(&el["tooltip"]);
+                if !tip.is_empty() {
+                    response = response.on_hover_text(tip);
+                }
+                if response.clicked() {
+                    self.click(n, nodes);
+                }
+            }
+            "select" => self.select(ui, n, nodes),
+            "progress" => {
+                let label = self.txt(&el["label"]);
+                let value = match rules::binding(el, "value") {
+                    Some(p) => rules::get(&self.state, &p).and_then(J::as_f64),
+                    None => el["value"].as_f64(),
+                };
+                ui.horizontal(|ui| {
+                    if !label.is_empty() {
+                        ui.label(label);
+                    }
+                    match value {
+                        Some(v) => {
+                            ui.add(egui::ProgressBar::new((v / 100.0) as f32).desired_width(160.0).show_percentage());
+                        }
+                        // no value: running, end unknown
+                        None => {
+                            ui.spinner();
+                        }
+                    }
+                });
+            }
+            "stat" => {
+                let (text, label) = (self.txt(&el["text"]), self.txt(&el["label"]));
+                let mut frame = egui::Frame::group(ui.style());
+                if el.get("active").is_some_and(|c| rules::cond(Some(c), &self.state)) {
+                    frame = frame.fill(ui.visuals().selection.bg_fill);
+                }
+                let response = frame
+                    .show(ui, |ui| {
+                        ui.vertical(|ui| {
+                            ui.heading(text);
+                            ui.weak(label);
+                        });
+                    })
+                    .response;
+                if el["on_click"].is_string() && response.interact(egui::Sense::click()).clicked() {
                     self.click(n, nodes);
                 }
             }
@@ -565,26 +613,32 @@ impl Rt {
             "tabs" => self.tabs(ui, n, nodes),
             "table" => self.table(ui, n, nodes),
             "dialog" => {
-                // shortcut: the dialog is drawn in place, not as a window over the others
                 if !el.get("open").is_some_and(|c| rules::cond(Some(c), &self.state)) {
                     self.take_secrets(nodes, n); // a closed dialog forgets its secret fields
                     return;
                 }
                 let title = self.txt(&el["title"]);
-                ui.group(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.weak("[dialog]");
-                        ui.strong(title);
-                    });
+                let ctx = ui.ctx().clone();
+                // over the window; Esc and a click beside it close it like ✕ (R3.31)
+                let modal = egui::Modal::new(ui.make_persistent_id(("dialog", n))).show(&ctx, |ui| {
+                    ui.set_min_width(320.0);
+                    let close = ui
+                        .horizontal(|ui| {
+                            ui.heading(title);
+                            ui.button("✕").clicked()
+                        })
+                        .inner;
+                    ui.separator();
                     self.children(ui, node);
-                    if ui.button("✕").clicked() {
-                        self.flush(nodes);
-                        self.take_secrets(nodes, n);
-                        if self.changed(el, "open", &J::Bool(false)) {
-                            self.event(&el["on_close"], &el["id"], None);
-                        }
-                    }
+                    close
                 });
+                if modal.inner || modal.should_close() {
+                    self.flush(nodes);
+                    self.take_secrets(nodes, n);
+                    if self.changed(el, "open", &J::Bool(false)) {
+                        self.event(&el["on_close"], &el["id"], None);
+                    }
+                }
             }
             _ => {
                 // not drawn yet: a marker, and the children (if any) as usual
@@ -665,6 +719,83 @@ impl Rt {
             self.commit(n, el);
             if !multiline && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 self.submit(n, nodes);
+            }
+        }
+    }
+
+    /// The options of a select as (value, label).
+    fn options(&self, el: &J) -> Vec<(J, String)> {
+        let list = match rules::binding(el, "options") {
+            Some(path) => rules::get(&self.state, &path).cloned().unwrap_or(J::Null),
+            None => el["options"].clone(),
+        };
+        let list = list.as_array().cloned().unwrap_or_default();
+        list.iter()
+            .map(|o| {
+                let label = if o["label"].is_null() { rules::show(o.get("value")) } else { rules::show(o.get("label")) };
+                (o["value"].clone(), rules::text(&label, &self.i18n, &self.state))
+            })
+            .collect()
+    }
+
+    fn select(&mut self, ui: &mut egui::Ui, n: usize, nodes: &[Node]) {
+        let el = &nodes[n].el;
+        let options = self.options(el);
+        let current = match rules::binding(el, "value") {
+            Some(p) => rules::get(&self.state, &p).cloned().unwrap_or(J::Null),
+            None => self.sel.get(&n).cloned().unwrap_or(J::Null),
+        };
+        let shown = options.iter().find(|(v, _)| rules::same(v, &current)).map(|(_, l)| l.clone()).unwrap_or_default();
+        let label = el.get("label").map(|l| self.txt(l));
+        let error = self.txt(&el["error"]);
+        let mut pick = None;
+        let response = ui
+            .vertical(|ui| {
+                if let Some(label) = label {
+                    ui.label(label);
+                }
+                let response = egui::ComboBox::from_id_salt(("select", n))
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        for (value, text) in &options {
+                            if ui.selectable_label(rules::same(value, &current), text.clone()).clicked() {
+                                pick = Some(value.clone());
+                            }
+                        }
+                    })
+                    .response;
+                if !error.is_empty() {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
+                response
+            })
+            .inner;
+        // shortcut: opening the list counts as focus, so on_focus can come again while it has it
+        if response.gained_focus() || response.clicked() {
+            self.event(&el["on_focus"], &el["id"], None);
+        }
+        if let Some(value) = pick {
+            self.flush(nodes);
+            self.sel.insert(n, value.clone());
+            if self.changed(el, "value", &value) {
+                self.event(&el["on_change"], &el["id"], Some(json!({"value": value})));
+            }
+        }
+    }
+
+    /// The entries of a menu or submenu.
+    // shortcut: shortcuts (R3.32) are neither shown nor taken yet
+    fn menu(&mut self, ui: &mut egui::Ui, items: &[J], nodes: &[Node]) {
+        for item in items {
+            if item["separator"] == true {
+                ui.separator();
+            } else if !self.on(item, "visible") {
+            } else if let Some(sub) = item["items"].as_array() {
+                ui.menu_button(self.txt(&item["text"]), |ui| self.menu(ui, sub, nodes));
+            } else if ui.add_enabled(self.on(item, "enabled"), egui::Button::new(self.txt(&item["text"]))).clicked() {
+                self.flush(nodes);
+                self.event(&item["on_click"], &J::Null, None);
+                ui.close();
             }
         }
     }
@@ -895,20 +1026,40 @@ impl eframe::App for Rt {
         if self.quit {
             return;
         }
-        if let Some((text, level, _)) = self.toast.clone() {
-            egui::Panel::bottom("toast").show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let color = match level.as_str() {
-                        "error" => ui.visuals().error_fg_color,
-                        "warning" => ui.visuals().warn_fg_color,
-                        _ => ui.visuals().text_color(),
-                    };
-                    ui.colored_label(color, text);
-                    if ui.button("✕").clicked() {
-                        self.toast = None;
-                    }
+        let nodes = self.nodes.clone();
+        // menu and status bar stay in place while the content scrolls
+        for (n, node) in nodes.iter().enumerate() {
+            if !self.on(&node.el, "visible") {
+            } else if node.el["type"] == "menu" {
+                let items = node.el["items"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+                egui::Panel::top("menu").show(ui, |ui| {
+                    egui::containers::menu::MenuBar::new().ui(ui, |ui| self.menu(ui, items, &nodes));
                 });
-            });
+            } else if node.el["type"] == "statusbar" {
+                egui::Panel::bottom("statusbar").show(ui, |ui| self.layout(ui, n, &nodes));
+            }
+        }
+        if let Some((text, level, _)) = self.toast.clone() {
+            let ctx = ui.ctx().clone();
+            // a box in the lower right corner, above everything including an open dialog
+            egui::Area::new(ui.make_persistent_id("toast"))
+                .anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -40.0])
+                .order(egui::Order::Tooltip)
+                .show(&ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let color = match level.as_str() {
+                                "error" => ui.visuals().error_fg_color,
+                                "warning" => ui.visuals().warn_fg_color,
+                                _ => ui.visuals().text_color(),
+                            };
+                            ui.colored_label(color, text);
+                            if ui.button("✕").clicked() {
+                                self.toast = None;
+                            }
+                        });
+                    });
+                });
         }
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.draw(ui, 0));
