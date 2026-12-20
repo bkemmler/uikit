@@ -120,9 +120,21 @@ Additions of package E1 (2026-12-20):
 | `variant` | stat | `neutral` (default), `primary`, `success`, `warning`, `danger` or `{path}`, so the application decides (e.g. red only while a count is above 0). Border and number take the colour; an `active` tile gets a light background of it. Unknown values show as neutral. | yes |
 | `columns` | grid | Now a maximum: on a narrow window the grid uses fewer columns (at least 10rem each). | fixed columns |
 
-Not planned for now: window control, tray icon, several windows, shortcuts without a button
-(package D); deep links, bulk edit, row groups, native tree and rich text (rest of package E).
-Never: free drawing surfaces and overlays.
+Additions of package D (2026-12-20):
+
+| Property | Where | Meaning | Native |
+|---|---|---|---|
+| `keys` | window, dialog | Shortcuts without a button: `[{"key": "Alt+1", "on_key": "pick", "data": {"slot": 1}, "enabled": condition}]`. Keys as `shortcut`, plus `Escape`, the arrow keys, `PageUp`/`PageDown` and `Tab` with a modifier. While a dialog is open only its keys work; a dialog's `Escape` is taken (it closes the dialog). The event has `source` = the window or dialog id and the entry's `data`. The check command reports keys used twice, also against button shortcuts, and warns for `Ctrl+N`, `Ctrl+T`, `Ctrl+W`, `Ctrl+Tab` (the browser keeps them). | yes |
+| `navigates` | input | `"<table id>"`: Up/Down and PageUp/PageDown in the field move the table's selection, the focus stays in the field; Enter stays `on_submit`. | yes, see limits |
+| `on_blur` | window | Event when the window loses the keyboard focus (browser: the tab or window). | yes |
+| `on_close` | window | With it, ✕ no longer ends the program: the event arrives with `data.geometry` `{x, y, width, height}` and the application decides, e.g. `app.window(visible=False)`. Without it nothing changes. | yes (web: ignored) |
+| `hidden` | window | `true`: the native window starts invisible until `app.window(visible=True)`. | yes (web: ignored) |
+| `tray` element | directly in the window | Icon in the system tray: `icon` (PNG data URL or `{path}`), `tooltip`, `on_click` (left click, `source` = the tray id), `items` (menu on right click, like `menu` items). Linux only (StatusNotifierItem); without a tray host (e.g. GNOME without the AppIndicator extension) the program logs one line and runs on. | Linux only (web: ignored) |
+| `checked` | menu item | Condition; shows a tick in the main menu and the tray. The renderer never changes it, the application does (e.g. in the entry's `on_click`). | yes |
+
+Not planned for now: several windows, tray messages, tray on macOS/Windows, mouse position
+outside X11 (rest of package D); deep links, bulk edit, row groups, native tree and rich text
+(rest of package E). Never: free drawing surfaces and overlays.
 
 Dialogs close with Escape (same as ✕, sends `on_close`). Native windows and dialogs scroll when
 their content is taller than the window; `grow` elements still fill the free space otherwise.
@@ -149,8 +161,8 @@ Output: one line per file (`ok` or the number of problems) followed by one line 
 with its position in the template. Exit code `0` = everything ok, `1` = problems found or a
 file could not be read.
 
-Checked: format schema, unique ids, menu/toolbar/statusbar/dialog only directly inside the
-window, table rules, translation keys present in every language, web-only elements, bindings.
+Checked: format schema, unique ids, menu/toolbar/statusbar/dialog/tray only directly inside the
+window, shortcuts and `keys` used twice, `navigates` pointing to a table, table rules, translation keys present in every language, web-only elements, bindings.
 
 The schema validator inside the tool supports only the JSON Schema keywords used by the two
 schema files and stops with an error on any other keyword, so extend both together.
@@ -189,6 +201,7 @@ app.run()                            # blocks; opens the browser
 | `focus(element_id)` | Moves the keyboard focus to the element with this `id`. Inside a handler only the renderer of the caller, otherwise all. Native: inputs only. |
 | `download(data, name, mime=None)` | Offers `data` (`bytes`, or `str` as UTF-8) as a file `name` to save. Inside a handler only the caller gets it, otherwise all web renderers. One-time link, valid 60 s, bound to the login session. The native renderer cannot save files: it gets nothing and the library logs a warning. |
 | `route(path, methods=("GET",), public=False)` | Decorator for an own HTTP path (exact match), e.g. a health check or an API for scripts. `handler(request)` gets `method`, `path`, `query` (dict of lists), `headers`, `body` (bytes), `user` (login name or `None`) and returns `(status, body)` or `(status, body, headers)`; a dict or list body becomes JSON, `str` text. Framework paths are refused (`ValueError`). `public=True`: no access check at all. Otherwise the login cookie (login option) or the access token as `Authorization: Bearer <token>` is required. |
+| `window(visible=None, focus=None, position=None, size=None, on_top=None)` | Native only: controls the window, only the given arguments change. `position` is `(x, y)` or `"pointer"` (at the mouse, X11 only); `size` is `(width, height)`; the window is kept on the screen. On Wayland `position`, `"pointer"` and `focus` have no effect (logged once). Inside a handler only the caller's window, otherwise all. Web renderers get nothing. `uikit.connect` may carry `geometry` `{x, y, width, height}` (the native program does not send it yet). |
 | `set_lang(lang)`, `set_mode(mode)`, `load(doc=None)` | Switch language or light/dark, or re-read template, theme and texts; renderers rebuild. `doc` shows a template given as dict instead of the file (used by the designer). With users, `set_lang` inside a handler switches only the caller's language. |
 | `start()`, `url`, `run(open_browser=True)`, `close()` | `start` serves in the background, `run` blocks until `close()` or Ctrl+C. |
 
@@ -203,6 +216,29 @@ Behaviour worth knowing:
   written to the log. The renderer removes it from the address bar after reading it.
 - Requests with a foreign `Origin` header are refused (403). Behind a reverse proxy the proxy
   must pass the original `Host` header through, and it does TLS and login.
+
+### Global hotkey
+
+uikit has no system-wide shortcut. Let the desktop environment run a command on the key, and
+let that command call an own route of the application, e.g. to bring a hidden window to the mouse:
+
+```python
+app = App("my.ui.json", renderer="native", port=8765)
+
+@app.route("/show", methods=("POST",), public=True)   # harmless: it only shows the window
+def show(request):
+    app.window(visible=True, focus=True, position="pointer")
+    return 204, ""
+```
+
+Command for the desktop's keyboard settings (e.g. on Super+V):
+
+```bash
+curl -s -X POST http://127.0.0.1:8765/show
+```
+
+Keep `public=True` to routes that do nothing harmful; the default host `127.0.0.1` keeps them
+on this computer. On Wayland the window shows, but neither moves to the mouse nor gets the focus.
 
 ### Login option
 
@@ -474,6 +510,8 @@ default button), select, checkbox, switch, stat, progress, tabs with
 `visible`/`enabled` per tab, dialog (modal; Esc, a click beside it or `✕` close it), table
 (virtual scrolling, row selection, double click, sort by header click, paged loading, column
 `visible`, `align`, `badges`, `context_menu`), image (png/jpeg data URL, `width`, `height`, `fit`).
+Package D (accepted on Linux/X11 2026-12-20): `keys`, `navigates`, `on_blur`, `on_close`,
+`hidden`, `app.window`, tray with `checked` entries, `checked` in the main menu.
 
 Known limits:
 
@@ -495,6 +533,12 @@ Known limits:
 - Inputs: `pattern` uses Rust regex syntax, not JavaScript's; `suggestions` is ignored (free
   text still works).
 - A new `init` (language or light/dark switch) forgets typed text and local table settings.
+- `navigates` on a `paged` table reaches the rows loaded so far only and does not scroll.
+- `app.window` keeps the window on one monitor that starts at 0,0; `"pointer"` reads the mouse
+  through X11 (`x11rb`). Wayland: position, `"pointer"` and focus have no effect.
+- A menu entry with `checked` shows a tick box instead of its shortcut text (the shortcut still
+  works). Table `context_menu` entries show no tick.
+- Tray: Linux only; `on_close` and the native `geometry` on connect are not tried in the catalog.
 
 ## Self-test
 
