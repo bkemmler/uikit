@@ -10,7 +10,8 @@ Exit code 0: all checks passed; 1: at least one failed.
 .EXAMPLE
 pwsh -NoProfile -File tests/Test-UikitPowerShell.ps1
 .NOTES
-Version 0.1.0
+Version 0.2.0
+0.2.0 - inputs inside repeat, one and two levels
 0.1.0 - first version
 #>
 param()
@@ -258,6 +259,32 @@ try {
     Send-Message $c @{ type = 'blink' }
     $null = Receive-Message $c
     Assert-Equal $script:app.Get('name') 'y' 'its input binding is writable'
+    $script:app.Close()
+
+    # ---- repeat -----------------------------------------------------------------------
+    $input_ = { param($id, $value) @{ type = 'input'; id = $id; label = 'Name'; value = $value } }
+    $lists = @{ uikit = 1; root = @{ type = 'window'; title = 'Lists'; children = @(
+                @{ type = 'repeat'; items = '{a}'; children = @(@{ type = 'column'; children = @(
+                                (& $input_ 'n' '{.name}'), (& $input_ 'q' '{q}'),
+                                @{ type = 'repeat'; items = '{.b}'; children = @(& $input_ 'x' '{.x}') },
+                                @{ type = 'repeat'; items = '{.c}'; children = @(
+                                        @{ type = 'repeat'; items = '{.}'; children = @(& $input_ 'v' '{.}') }) }) }) }) } }
+    $state = @{ q = ''; a = @(@{ name = 'one'; b = @(@{ x = '1' }); c = @(, @('p', 'q')) }, @{ name = 'two'; b = @(); c = @() }) }
+    $script:app = New-UikitApp -Template (Join-Path $tmp 'not-there.ui.json') -Document $lists -State $state -NoToken
+    $null = $script:app.Start()
+    $c = (Connect-Renderer).Client
+    foreach ($path in 'q', 'a.1.name', 'a.0.b.0.x', 'a.0.c.0.1') {
+        Send-Message $c @{ type = 'change'; path = $path; value = 'new' }
+        Send-Message $c @{ type = 'blink' }
+        Assert-Equal (Receive-Message $c)['code'] 'unknown_type' "input in a list may change '$path'"
+        Assert-Equal $script:app.Get($path) 'new' "the state has the change of '$path'"
+    }
+    foreach ($path in 'a.2.name', 'a.x.name', 'a.-1.name', 'a.*.name', 'a.99999999999.name', 'a.0', 'a.0.other',
+        'a.0.b.1.x', 'a.1.b.0.x', 'a.0.b.*.x', 'a.0.b.0.y', 'a.0.c.0.2') {
+        Send-Message $c @{ type = 'change'; path = $path; value = 'bad' }
+        Assert-Equal (Receive-Message $c)['code'] 'bad_message' "no entry or not an input: '$path' is refused"
+    }
+    Assert-Equal ((ConvertTo-Json -InputObject $script:app.State -Depth 20).Contains('bad')) $false 'refused changes did not touch the state'
 } finally {
     if ($script:app) { $script:app.Close() }
 }

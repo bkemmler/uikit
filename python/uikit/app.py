@@ -121,7 +121,7 @@ def writable_paths(node: Any) -> Iterator[str]:
         if node.get("type") == "progress":
             return
         if node.get("type") == "repeat":  # {.x} inside -> "list.*.x", * = index of an existing entry
-            base = node["items"][1:-1] + ".*"
+            base = ("" if node["items"] == "{.}" else node["items"][1:-1]) + ".*"
             for p in writable_paths(node["children"]):
                 yield base + ("" if p == "." else p) if p.startswith(".") else p
             return
@@ -137,23 +137,21 @@ def writable_paths(node: Any) -> Iterator[str]:
 
 
 def may_write(path: object, allowed: Collection[str], state: Any) -> bool:
-    """Is a renderer's change to path allowed? A * in an allowed path (repeat) stands for the
-    index of an entry that exists in state."""
+    """Is a renderer's change to path allowed? Each * in an allowed path (repeat, one per level)
+    stands for the index of an entry that exists in state."""
     if not isinstance(path, str):
         return False
-    if path in allowed:
-        return True
     segs = _split(path)
-    for a in allowed:
-        parts = a.split(".")
-        if "*" not in parts or len(parts) != len(segs):
-            continue
-        star = parts.index("*")
-        if parts[:star] == segs[:star] and parts[star + 1:] == segs[star + 1:] and segs[star].isdigit():
-            entries = get_path(state, ".".join(segs[:star]))
-            if isinstance(entries, list) and int(segs[star]) < len(entries):
-                return True
-    return False
+
+    def fits(i, part):
+        if part != "*":
+            return segs[i] == part
+        entries = get_path(state, ".".join(segs[:i]))
+        return (isinstance(entries, list) and re.fullmatch("[0-9]{1,9}", segs[i]) is not None
+                and int(segs[i]) < len(entries))
+
+    return any(len(parts) == len(segs) and all(fits(i, p) for i, p in enumerate(parts))
+               for parts in (a.split(".") for a in allowed))
 
 
 def remove_path(state: Any, path: str) -> None:

@@ -9,7 +9,8 @@
 #     $app.On('count.up', { param($data, $app) $app.Set('count', $app.Get('count') + 1) })
 #     $app.Run()
 #
-# Version 0.1.0
+# Version 0.2.0
+# 0.2.0 - inputs inside repeat reach the application, also in nested lists
 # 0.1.0 - first version: template check, state, events, paged rows, web files, native start
 
 Set-StrictMode -Version Latest
@@ -170,6 +171,15 @@ function Get-UikitWritablePath {
     param($Node, [string]$Key)
     if ($Node -is [System.Collections.IDictionary]) {
         if ($Node['type'] -ceq 'progress') { return }
+        if ($Node['type'] -ceq 'repeat') {
+            # {.x} inside -> 'list.*.x', * = index of an existing entry
+            $base = '.*'
+            if ($Node['items'] -cne '{.}') { $base = $Node['items'].Substring(1, $Node['items'].Length - 2) + '.*' }
+            foreach ($path in @(Get-UikitWritablePath -Node $Node['children'])) {
+                if ($path -ceq '.') { $base } elseif ($path.StartsWith('.')) { $base + $path } else { $path }
+            }
+            return
+        }
         foreach ($entry in $Node.GetEnumerator()) { Get-UikitWritablePath -Node $entry.Value -Key $entry.Key }
     } elseif ($Node -is [string]) {
         if ($Key -cin 'value', 'selected', 'open' -and $Node.Length -gt 2 -and $Node.StartsWith('{')) {
@@ -488,11 +498,28 @@ class UikitApp {
         $this.Log('INFO', "renderer connected ($name)")
     }
 
+    # Is a renderer's change to path allowed? Each * in an allowed path (repeat, one per level)
+    # stands for the index of an entry that exists in the state. Same rule as may_write in Python.
+    hidden [bool] MayWrite([string]$path) {
+        $segs = $path.Split('.')
+        foreach ($allowed in $this.Writable) {
+            $parts = $allowed.Split('.')
+            $fits = $parts.Length -eq $segs.Length
+            for ($i = 0; $fits -and $i -lt $parts.Length; $i++) {
+                if ($parts[$i] -cne '*') { $fits = $parts[$i] -ceq $segs[$i]; continue }
+                $entries = [UikitApp]::GetPath($this.State, ($segs[0..($i - 1)] -join '.'), $null)
+                $fits = $entries -is [System.Collections.IList] -and $segs[$i] -match '^[0-9]{1,9}\z' -and [int]$segs[$i] -lt $entries.Count
+            }
+            if ($fits) { return $true }
+        }
+        return $false
+    }
+
     hidden [void] Dispatch([UikitConnection]$conn, [System.Collections.IDictionary]$msg) {
         $kind = $msg['type']
         if ($kind -ceq 'change') {
             $path = $msg['path']
-            if ($path -isnot [string] -or -not $this.Writable.Contains($path) -or -not $msg.Contains('value')) {
+            if ($path -isnot [string] -or -not $this.MayWrite($path) -or -not $msg.Contains('value')) {
                 throw [UikitProtocolError]::new('bad_message', "change to '$path' is not allowed by the template")
             }
             [UikitApp]::SetPath($this.State, $path, $msg['value'])

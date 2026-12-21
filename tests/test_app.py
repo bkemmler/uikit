@@ -379,7 +379,22 @@ class AppTest(unittest.TestCase):
         state = {"rows": [{"name": "a"}, {"name": "b"}]}
         self.assertTrue(may_write("rows.1.name", allowed, state))
         self.assertTrue(may_write("q", allowed, state))
-        for bad in ("rows.2.name", "rows.x.name", "rows.-1.name", "rows.1.other", "rows", None, 5):
+        for bad in ("rows.2.name", "rows.x.name", "rows.-1.name", "rows.².name", "rows.*", "rows.1.other", "rows", None, 5):
+            self.assertFalse(may_write(bad, allowed, state), bad)
+
+    def test_repeat_inside_repeat_is_writable_by_index(self):
+        from uikit.app import writable_paths, may_write
+        doc = {"type": "repeat", "items": "{a}", "children": [{"type": "column", "children": [
+            {"type": "repeat", "items": "{.b}", "children": [{"type": "input", "value": "{.x}"}]},
+            {"type": "repeat", "items": "{.c}", "children": [
+                {"type": "repeat", "items": "{.}", "children": [{"type": "input", "value": "{.}"}]}]}]}]}
+        allowed = set(writable_paths(doc))
+        self.assertEqual(allowed, {"a.*.b.*.x", "a.*.c.*.*"})
+        state = {"a": [{"b": [{"x": "1"}], "c": [["p", "q"]]}, {"b": [], "c": []}]}
+        for good in ("a.0.b.0.x", "a.0.c.0.1"):
+            self.assertTrue(may_write(good, allowed, state), good)
+        for bad in ("a.0.b.1.x", "a.1.b.0.x", "a.2.b.0.x", "a.0.b.x.x", "a.*.b.*.x", "a.0.b.*.x", "a.0.b.0.y",
+                    "a.0.b.0", "a.0.c.0.2"):
             self.assertFalse(may_write(bad, allowed, state), bad)
 
     def test_invalid_template_is_refused_at_start(self):
