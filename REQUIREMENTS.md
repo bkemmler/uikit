@@ -144,6 +144,7 @@ angesehen ("alles passt"). Die nativen Grenzen der Version 0.1 stehen im README
 - 🔧 R7.5 README (Englisch) je Teil: Zweck, Aufruf, Parameter, Voraussetzungen. Bisher eine gemeinsame `README.md` für Format, Prüfbefehl, Python-Bibliothek und Web-Darstellung.
 - ✅ R7.7 Rauchtest der Web-Darstellung: Katalog im unsichtbaren Firefox laden, jeder Konsolenfehler lässt den Test scheitern (`tests/test_browser.py`, ohne Firefox übersprungen). Gelaufen 2026-12-19; Gegenprobe mit dem Fehler aus Paket A schlägt wie erwartet fehl.
 - ✅ R7.8 Typ-Hinweise auf der öffentlichen Python-API (`App`, `find_native`, `uikit.auth`, `uikit.check`), lauffähig ab Python 3.9 (`from __future__ import annotations`), Paket mit `py.typed`; Version 0.3.0. Selbsttest `tests/test_typing.py`: Beispiel-Anwendung besteht `mypy --strict`, falsche Aufrufe werden gemeldet (ohne uvx/mypy übersprungen). Gelaufen 2026-12-20. Innere Teile der Bibliothek sind nicht durchgehend annotiert (mypy über `python/uikit` meldet 26 Stellen, keine davon für Anwendungen sichtbar).
+- ✅ R7.9 Bildschirmfotos in der README mit erfundenen Daten (Katalog: Eingaben, Tabellen, Diagramme dunkel, Dialog; PowerShell-Startformular). Erzeugt von `tools/readme_screenshots.py` (unsichtbarer Firefox über Marionette) nach `docs/images/`; Lauf 2026-12-22 „5 of 5 shots taken“, alle fünf Bilder angesehen. Nur Web-Darstellung, nur Linux-Firefox.
 - ⬜ R7.6 Später, bei Bedarf: automatische Klick-Tests, Barrierefreiheit, Druck/PDF.
 
 ## 8 Gap-Datei

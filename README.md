@@ -25,6 +25,19 @@ Opens the catalog (every element once) in the browser. With `--no-browser` the a
 including the access token is printed instead; `--port N` sets a fixed port, `--verbose`
 turns on debug logging.
 
+## Screenshots
+
+The catalog in the web renderer, with the made-up test data of `catalog/state.json`:
+
+| Inputs | Tables |
+|---|---|
+| ![Inputs tab: form grid with every input type](docs/images/catalog-inputs.png) | ![Tables tab: stat tiles, progress bar, device table with badges, paged table, tree table](docs/images/catalog-tables.png) |
+| **Charts, dark mode** | **Dialog** |
+| ![Web only tab in dark mode: tree, line chart and stepped up/down chart](docs/images/catalog-charts-dark.png) | ![About dialog over the Inputs tab](docs/images/catalog-dialog.png) |
+
+The pictures are taken by `python3 tools/readme_screenshots.py` (needs Firefox); run it again
+after a visible change. The native display program is not pictured.
+
 ## Layout
 
 | Path | Content |
@@ -45,6 +58,8 @@ turns on debug logging.
 | `catalog/` | Catalog template showing every element once, with test state and DE/EN texts. |
 | `tools/uikit_check.py` | Check command for templates and themes (wrapper around `python/uikit/check.py`). |
 | `tools/uikit_user.py` | Maintains the user file of the login option. |
+| `tools/readme_screenshots.py` | Takes the README screenshots (`docs/images/`) with a headless Firefox and made-up data. |
+| `docs/images/` | README screenshots. |
 | `tools/collect_gaps.py` | Copies the `FRAMEWORK-GAPS.md` of the neighbouring projects into this folder, see "Collecting gap files". |
 | `tests/` | Self-tests: check command, Python library, PowerShell library, catalog application, web logic. |
 
@@ -478,6 +493,8 @@ Everything under "Behaviour worth knowing" above also holds here. Differences an
 
 `powershell/examples/` shows how to put a start form in front of a script that stays unchanged
 apart from one cancel check: parameters, Start, progress and log, result.
+
+![Start form of the demo script during a dry run: parameters, progress bar, log lines](docs/images/powershell-script-gui.png)
 
 | File | Content |
 |---|---|
