@@ -703,6 +703,8 @@ catalog with the Python test client; without `pwsh` these are skipped.
 The second covers the template logic of the web renderer (`web/core.js`) and the
 problem locator of the designer (Node 20 or newer). Where Firefox is installed, the first
 command also loads the catalog in a headless Firefox and fails on any error in the page's
-console (`tests/test_browser.py`); it does not click anything. `designer/web/designer.js` has no
-automated test. The native program has its own unit tests
+console (`tests/test_browser.py`), and operates small templates with real mouse and key presses
+(`tests/test_clicks.py`: inputs, table, dialog, nested `repeat`, lost connection). It drives
+Firefox over its built-in remote control (`tests/marionette.py`), nothing has to be installed for
+that. `designer/web/designer.js` has no automated test. The native program has its own unit tests
 (`cargo test`, see above).

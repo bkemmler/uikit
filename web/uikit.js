@@ -241,6 +241,19 @@ function h(tag, cls, props) {
   return Object.assign(node, props);
 }
 
+// While a mouse button is down nothing may move: a message that appears or goes when a field
+// loses the focus would pull the button away from under the pointer, and the click would be lost.
+let held = null; // functions waiting for the release
+document.addEventListener('pointerdown', () => { held ??= []; }, true);
+for (const type of ['pointerup', 'pointercancel']) {
+  document.addEventListener(type, () => {
+    const waiting = held ?? [];
+    held = null;
+    setTimeout(() => waiting.forEach((f) => f())); // after the click
+  }, true);
+}
+const onRelease = (f) => (held ? held.push(f) : f());
+
 const controls = new WeakMap(); // wrapper node -> the form control inside it
 
 function render(el, scope) {
@@ -435,12 +448,12 @@ const ELEMENTS = {
       return el.kind === 'number' ? (s === '' ? null : Number(s)) : s;
     };
     let own = ''; // message of the field's own validation; wins over the application's error
-    const paint = () => {
+    const paint = () => onRelease(() => {
       const msg = own || (el.error ? T(el.error) : '');
       error.hidden = !msg;
       error.textContent = msg;
       wrap.classList.toggle('uk-invalid', !!msg);
-    };
+    });
     const check = () => {
       const ok = wrap.hidden || ctl.disabled || core.valid(el, value());
       own = ok ? '' : T(el.message ?? MSG.invalid);
@@ -546,11 +559,11 @@ const ELEMENTS = {
     const wrap = h('div', 'uk-field');
     wrap.append(ctl, error);
     controls.set(wrap, ctl);
-    bindText(el.error, (v) => {
+    bindText(el.error, (v) => onRelease(() => {
       error.hidden = !v;
       error.textContent = v;
       wrap.classList.toggle('uk-invalid', !!v);
-    });
+    }));
     return wrap;
   },
 

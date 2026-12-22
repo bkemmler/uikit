@@ -1,0 +1,154 @@
+"""Drives a headless Firefox over Marionette, its built-in remote control. Standard library only.
+Used by tests/test_clicks.py and tools/readme_screenshots.py."""
+import json
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+FIREFOX = shutil.which("firefox") or shutil.which("firefox-esr")
+ELEMENT = "element-6066-11e4-a52e-4f735466cecf"  # the key under which WebDriver hands out elements
+KEYS = {"Enter": "\ue007", "Tab": "\ue004", "Escape": "\ue00c", "Ctrl": "\ue009", "F2": "\ue032",
+        "ArrowUp": "\ue013", "ArrowDown": "\ue015", "PageDown": "\ue00f"}
+WAIT = 10  # seconds until something expected must have happened
+
+
+def until(condition, what="condition"):
+    """Polls until condition() is truthy and returns that value; no fixed waiting in the tests."""
+    deadline = time.monotonic() + WAIT
+    while True:
+        value = condition()
+        if value:
+            return value
+        if time.monotonic() > deadline:
+            raise AssertionError(f"not reached within {WAIT} s: {what}")
+        time.sleep(0.05)
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Marionette:
+    """Starts Firefox and speaks the few commands needed: messages are 'length:json'.
+    The page's console goes to the file self.console."""
+
+    def __init__(self, width=1200, height=900):
+        if not FIREFOX:
+            raise RuntimeError("Firefox not found; install it (apt install firefox-esr)")
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        port = free_port()
+        profile = Path(self.tmp.name) / "profile"
+        profile.mkdir()
+        # no proxy: only 127.0.0.1 is needed, and a proxy asking for a login would block the page
+        (profile / "user.js").write_text(f'user_pref("marionette.port", {port});\n'
+                                         'user_pref("network.proxy.type", 0);\n'
+                                         'user_pref("intl.accept_languages", "en");\n'
+                                         'user_pref("devtools.console.stdout.content", true);\n')
+        self.console = Path(self.tmp.name) / "console.log"
+        self.sock = None
+        with self.console.open("wb") as out:
+            self.process = subprocess.Popen([FIREFOX, "--headless", "--no-remote", "--marionette",
+                                             "--profile", str(profile)], stdout=out, stderr=subprocess.STDOUT)
+        try:
+            deadline = time.monotonic() + 60
+            while not self.sock:
+                try:
+                    self.sock = socket.create_connection(("127.0.0.1", port), timeout=60)
+                except OSError:
+                    if time.monotonic() > deadline:
+                        raise RuntimeError("Firefox did not open its remote control port") from None
+                    time.sleep(0.3)
+            self.file = self.sock.makefile("rb")
+            self.next_id = 0
+            self._read()  # greeting
+            self.call("WebDriver:NewSession", {"capabilities": {}})
+            self.call("WebDriver:SetWindowRect", {"width": width, "height": height})
+        except BaseException:
+            self.close()
+            raise
+
+    def _read(self):
+        size = b""
+        while not size.endswith(b":"):
+            ch = self.file.read(1)
+            if not ch:
+                raise RuntimeError("Firefox closed the remote control connection")
+            size += ch
+        return json.loads(self.file.read(int(size[:-1])))
+
+    def call(self, command, params):
+        self.next_id += 1
+        body = json.dumps([0, self.next_id, command, params]).encode()
+        self.sock.sendall(str(len(body)).encode() + b":" + body)
+        _kind, _id, error, result = self._read()
+        if error:
+            raise RuntimeError(f"{command}: {error.get('error')}: {error.get('message')}")
+        return result
+
+    def close(self):
+        if self.sock:
+            self.file.close()
+            self.sock.close()
+        self.process.kill()
+        self.process.wait()
+        self.tmp.cleanup()
+
+    # ---- pages ----
+
+    def open(self, app):
+        """Shows a started uikit App."""
+        self.call("WebDriver:Navigate", {"url": f"{app.url}#token={app.token}"})
+
+    def js(self, script, *args):
+        return self.call("WebDriver:ExecuteScript", {"script": script, "args": list(args)})["value"]
+
+    def text(self, css):
+        return self.js("return document.querySelector(arguments[0])?.textContent ?? null", css)
+
+    def texts(self, css):
+        return self.js("return [...document.querySelectorAll(arguments[0])].map((n) => n.textContent)", css)
+
+    def visible(self, css):
+        return self.js("return !!document.querySelector(arguments[0])?.checkVisibility()", css)
+
+    def find(self, css):
+        """The first visible element, once it has stopped moving (dialogs and lists open animated)."""
+        last = [None]
+
+        def settled():
+            found = self.js("""
+                const n = [...document.querySelectorAll(arguments[0])].find((e) => e.checkVisibility());
+                if (!n) return null;
+                n.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                const r = n.getBoundingClientRect();
+                return [n, r.x, r.y, r.width, r.height];""", css)
+            before, last[0] = last[0], found and found[1:]
+            return found and found[1:] == before and found[0]
+        return until(settled, f"{css} is visible")
+
+    def click(self, css, count=1, button=0):
+        """A real mouse click in the middle; button 2 is the right one."""
+        press = [{"type": "pointerDown", "button": button}, {"type": "pointerUp", "button": button}] * count
+        self._act({"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"}, "actions": [
+            {"type": "pointerMove", "x": 0, "y": 0, "origin": self.find(css)}, *press]})
+
+    def type(self, text):
+        """Types into whatever has the focus."""
+        self._act({"type": "key", "id": "keys", "actions": [
+            {"type": kind, "value": ch} for ch in text for kind in ("keyDown", "keyUp")]})
+
+    def press(self, spec):
+        """One key or shortcut as in a template: 'Escape', 'Ctrl+S'."""
+        keys = [KEYS.get(k, k.lower()) for k in spec.split("+")]
+        self._act({"type": "key", "id": "keys", "actions": [
+            *({"type": "keyDown", "value": k} for k in keys),
+            *({"type": "keyUp", "value": k} for k in reversed(keys))]})
+
+    def _act(self, source):
+        self.call("WebDriver:PerformActions", {"actions": [source]})
+        self.call("WebDriver:ReleaseActions", {})  # also ends a series of clicks: the next is no double click

@@ -16,17 +16,14 @@ import base64
 import copy
 import json
 import logging
-import shutil
-import socket
-import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "python"))
+sys.path[:0] = [str(ROOT / "python"), str(ROOT / "tests")]
 
+from marionette import FIREFOX, Marionette  # noqa: E402
 from uikit import App  # noqa: E402
 
 log = logging.getLogger("readme_screenshots")
@@ -69,101 +66,41 @@ def log_rows(offset, count, sort):
                       "text": f"log entry {i + 1}"} for i in range(offset, offset + count)]
 
 
-class Marionette:
-    """The few commands of Firefox's remote protocol this tool needs: messages are 'length:json'."""
-
-    def __init__(self, port):
-        deadline = time.monotonic() + 60
-        while True:
-            try:
-                self.sock = socket.create_connection(("127.0.0.1", port), timeout=60)
-                break
-            except OSError:
-                if time.monotonic() > deadline:
-                    raise RuntimeError("Firefox did not open its remote control port") from None
-                time.sleep(0.3)
-        self.file = self.sock.makefile("rb")
-        self.next_id = 0
-        self._read()  # greeting
-        self.call("WebDriver:NewSession", {"capabilities": {}})
-
-    def _read(self):
-        size = b""
-        while not size.endswith(b":"):
-            ch = self.file.read(1)
-            if not ch:
-                raise RuntimeError("Firefox closed the remote control connection")
-            size += ch
-        return json.loads(self.file.read(int(size[:-1])))
-
-    def call(self, command, params):
-        self.next_id += 1
-        body = json.dumps([0, self.next_id, command, params]).encode()
-        self.sock.sendall(str(len(body)).encode() + b":" + body)
-        _kind, _id, error, result = self._read()
-        if error:
-            raise RuntimeError(f"{command}: {error.get('error')}: {error.get('message')}")
-        return result
-
-    def close(self):
-        self.sock.close()
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, default=ROOT / "docs" / "images", help="target folder")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    firefox = shutil.which("firefox") or shutil.which("firefox-esr")
-    if not firefox:
+    if not FIREFOX:
         log.error("Firefox not found; install it (apt install firefox-esr) and run again")
         return 2
     args.out.mkdir(parents=True, exist_ok=True)
     failed = 0
-    with tempfile.TemporaryDirectory() as tmp:
-        port = free_port()
-        profile = Path(tmp) / "profile"
-        profile.mkdir()
-        # no proxy: only 127.0.0.1 is needed, and a proxy asking for a login would block the shot
-        (profile / "user.js").write_text(f'user_pref("marionette.port", {port});\n'
-                                         'user_pref("network.proxy.type", 0);\n')
-        ff = subprocess.Popen([firefox, "--headless", "--no-remote", "--marionette", "--profile", str(profile),
-                               "--window-size", f"{WIDTH},{HEIGHT}"],
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        try:
-            browser = Marionette(port)
-            # --window-size is ignored once Marionette takes over
-            browser.call("WebDriver:SetWindowRect", {"width": WIDTH, "height": HEIGHT})
-            for name, (template, state, mode) in SHOTS.items():
-                app = App(template, state=copy.deepcopy(state()), mode=mode, lang="en")
-                if template == CATALOG:
-                    app.rows("log")(log_rows)
-                try:
-                    app.start()
-                    browser.call("WebDriver:Navigate", {"url": f"{app.url}#token={app.token}"})
-                    time.sleep(SETTLE)
-                    png = browser.call("WebDriver:TakeScreenshot", {"full": False, "hash": False})["value"]
-                    target = args.out / f"{name}.png"
-                    target.write_bytes(base64.b64decode(png))
-                    log.info("%s written", target)
-                except Exception as e:  # one broken shot must not stop the others
-                    log.error("%s failed: %s", name, e)
-                    failed += 1
-                finally:
-                    app.close()
-            browser.close()
-        except RuntimeError as e:
-            log.error("%s", e)
-            return 1
-        finally:
-            ff.kill()
-            ff.wait()
+    try:
+        browser = Marionette(WIDTH, HEIGHT)
+    except RuntimeError as e:
+        log.error("%s", e)
+        return 1
+    try:
+        for name, (template, state, mode) in SHOTS.items():
+            app = App(template, state=copy.deepcopy(state()), mode=mode, lang="en")
+            if template == CATALOG:
+                app.rows("log")(log_rows)
+            try:
+                app.start()
+                browser.open(app)
+                time.sleep(SETTLE)
+                png = browser.call("WebDriver:TakeScreenshot", {"full": False, "hash": False})["value"]
+                target = args.out / f"{name}.png"
+                target.write_bytes(base64.b64decode(png))
+                log.info("%s written", target)
+            except Exception as e:  # one broken shot must not stop the others
+                log.error("%s failed: %s", name, e)
+                failed += 1
+            finally:
+                app.close()
+    finally:
+        browser.close()
     log.info("%d of %d shots taken", len(SHOTS) - failed, len(SHOTS))
     return 1 if failed else 0
 
