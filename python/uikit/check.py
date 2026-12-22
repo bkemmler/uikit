@@ -276,8 +276,8 @@ def check_template(doc: dict[str, Any], base_dir: Path, schema: dict[str, Any], 
                 errs.append(f"warning: {path}: {s} does not arrive in the web, the browser keeps it")
         if kind == "dialog" and any(k["key"] == "Escape" for k in el.get("keys", [])):
             errs.append(f"{path}: Escape closes the dialog and cannot be one of its keys")
-        if kind == "button" and "on_click" not in el and "csv" not in el:
-            errs.append(f"{path}: a button needs on_click or csv")
+        if kind == "button" and not el.keys() & {"on_click", "csv", "diagnostics"}:
+            errs.append(f"{path}: a button needs on_click, csv or diagnostics")
         if "navigates" in el:
             navigates.append((path, el["navigates"]))
         entries = [n for _k, n in walk([el.get("items"), el.get("context_menu")]) if isinstance(n, dict)]

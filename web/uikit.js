@@ -3,6 +3,7 @@
 // State-derived content is only ever written as text nodes or properties, never as HTML.
 /* global Tabulator, Chart */
 import * as core from './core.js';
+import * as diagnostics from './diagnostics.js';
 
 const PROTOCOL = 1;
 const FORMAT = 1; // highest template format version this renderer knows
@@ -34,7 +35,10 @@ const send = (msg) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify
 function connect() {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   fresh = true;
-  ws.onopen = () => send({ type: 'hello', protocol: PROTOCOL, renderer: 'web', token, lang: navigator.language.slice(0, 2) });
+  ws.onopen = () => {
+    diagnostics.socket();
+    send({ type: 'hello', protocol: PROTOCOL, renderer: 'web', token, lang: navigator.language.slice(0, 2) });
+  };
   ws.onmessage = (e) => {
     let msg;
     try {
@@ -42,14 +46,18 @@ function connect() {
     } catch {
       return send({ type: 'error', code: 'bad_message', message: 'not JSON' });
     }
+    const handled = diagnostics.message(msg, e.data.length);
     try {
       handle(msg);
     } catch (err) {
       console.error('uikit: failed to handle', msg.type, err);
+      diagnostics.error(err);
     }
+    handled();
   };
   ws.onclose = () => {
     if (ended) return;
+    diagnostics.lost();
     show(MSG.lost);
     setTimeout(async () => {
       // login option: without a valid login the server answers the page with a redirect
@@ -155,6 +163,8 @@ function build(init) {
     send({ type: 'error', code: 'template_invalid', message: `renderer knows template format ${FORMAT}` });
     return stop(`${MSG.error}: template format ${init.template?.uikit}`);
   }
+  const start = performance.now();
+  diagnostics.number(init.template.root);
   ctx?.cleanup.forEach((f) => f());
   ctx = { init, state: init.state, i18n: init.i18n ?? {}, watchers: [], tables: {}, navs: {}, cleanup: [], after: [], dialogs: [], charts: new Set(), prints: new Set() };
   applyTheme(init.theme, init.mode);
@@ -162,6 +172,7 @@ function build(init) {
   app.replaceChildren(render(init.template.root, null));
   ctx.after.splice(0).forEach((f) => f()); // tables and charts need their element in the document
   overlay.hidden = true;
+  diagnostics.built(start);
   if (fresh) {
     fresh = false;
     forward();
@@ -259,15 +270,26 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const viewOf = (el) => { const v = el.view && read(el.view); return isObject(v) ? v : {}; };
 const remember = (el, part) => !!el.view && change(el.view, { ...viewOf(el), ...part });
 
-function event(el, name, data) {
+// `it`: what the user clicked, if it is not the element itself.
+function event(el, name, data, it = el) {
+  diagnostics.used(it, el.type === 'table' && data && 'value' in data);
   if (el._index !== undefined) data = { ...data, index: el._index, indexes: el._indexes }; // inside repeat
   if (name) send({ type: 'event', name, source: el.id, data });
 }
 
-// A click on a button or menu entry `it`: save the table named by csv, send on_click.
+// A click on a button or menu entry `it`: save the table named by csv, send on_click, start or save the diagnostics.
 function click(el, it, data) {
   if (it.csv) saveCsv(it.csv);
-  event(el, it.on_click, data);
+  event(el, it.on_click, data, it);
+  if (it.diagnostics) diagnostics.toggle(tableSizes);
+}
+
+function tableSizes() {
+  const find = (el) => [...(el.type === 'table' ? [el] : []), ...(el.children ?? []).flatMap(find)];
+  return find(ctx.init.template.root).map((el) => {
+    const rows = typeof el.rows === 'string' && read(el.rows);
+    return { table: el._no, rows: Array.isArray(rows) ? rows.length : 0, columns: el.columns.length };
+  });
 }
 
 const shownColumns = (table) => table.columns.filter((c) => core.cond(c.visible, ctx.state));
@@ -633,7 +655,7 @@ const ELEMENTS = {
         if (e.key !== 'Enter') return;
         commit();
         if (!el.on_submit) scope.submit?.();
-        else if (validate(scope)) event(el, el.on_submit, takeSecrets(scope));
+        else if (validate(scope)) event(el, el.on_submit, takeSecrets(scope), { type: 'submit', _no: el._no });
       });
     }
     return wrap;
@@ -927,6 +949,7 @@ const ELEMENTS = {
       const sort = params.sort?.[0];
       const offset = ((params.page ?? 1) - 1) * size;
       pending = { offset, resolve };
+      diagnostics.requested();
       send({ type: 'rows_request', id: el.id, offset, count: size, sort: sort && { key: sort.field, dir: sort.dir } });
     });
     if (el.paged) {

@@ -73,9 +73,13 @@ class BrokenTemplates(unittest.TestCase):
     def test_missing_required(self):
         d = broken()
         d["root"]["children"].append({"type": "button", "text": "x"})
-        self.assertProblem(d, "a button needs on_click or csv")
+        self.assertProblem(d, "a button needs on_click, csv or diagnostics")
         d["root"]["children"][-1] = {"type": "button", "on_click": "x"}
         self.assertProblem(d, "missing property 'text'")
+        d["root"]["children"][-1] = {"type": "button", "text": "x", "diagnostics": True}
+        self.assertEqual(check(d), [])
+        d["root"]["children"][-1]["diagnostics"] = False
+        self.assertTrue(check(d))
 
     def test_filter_and_csv(self):
         table = {"type": "table", "rows": "{devices}", "columns": [{"key": "a", "title": "A"}]}

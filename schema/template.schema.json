@@ -341,7 +341,7 @@
     },
     "el_button": {
       "type": "object",
-      "description": "Needs on_click or csv.",
+      "description": "Needs on_click, csv or diagnostics.",
       "required": ["type", "text"],
       "additionalProperties": false,
       "properties": {
@@ -357,6 +357,7 @@
         "shortcut": { "$ref": "#/$defs/shortcut" },
         "tooltip": { "$ref": "#/$defs/tooltip" },
         "csv": { "$ref": "#/$defs/id", "description": "Id of a table: a click saves what the table shows (filtered rows, visible columns) as a CSV file. Not for paged tables." },
+        "diagnostics": { "const": true, "description": "A click starts recording how fast the window reacts and which errors uikit has, the next one stops and saves the file. It holds no values, texts or names of the application." },
         "on_click": { "$ref": "#/$defs/event" }
       }
     },
@@ -469,7 +470,7 @@
       }
     },
     "menu_item": {
-      "description": "Either a separator or an entry; an entry has on_click, csv or a submenu in items.",
+      "description": "Either a separator or an entry; an entry has on_click, csv, diagnostics or a submenu in items.",
       "anyOf": [
         {
           "type": "object",
@@ -488,6 +489,7 @@
             "checked": { "$ref": "#/$defs/condition", "description": "Shows a check mark, e.g. \"{settings.paused}\". Clicking sends on_click; the application changes the state." },
             "shortcut": { "$ref": "#/$defs/shortcut" },
             "csv": { "$ref": "#/$defs/id", "description": "Id of a table to save as a CSV file, like csv of a button." },
+            "diagnostics": { "const": true, "description": "Starts and stops the diagnostics recording, like diagnostics of a button." },
             "on_click": { "$ref": "#/$defs/event" },
             "items": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/menu_item" } }
           }

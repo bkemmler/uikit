@@ -51,7 +51,7 @@ after a visible change. The native display program is not pictured.
 | `go/uikit/` | Go library, same protocol; see "Go library". |
 | `go/catalog/` | The catalog application driven by the Go library; example of its use. |
 | `go.mod`, `assets.go` | Go module; embeds `web/`, `themes/` and `schema/` into Go programs. |
-| `web/` | Web renderer (`index.html`, `uikit.js`, `uikit.css`, `core.js`) and vendored libraries (`vendor/`). |
+| `web/` | Web renderer (`index.html`, `uikit.js`, `uikit.css`, `core.js`, `diagnostics.js`) and vendored libraries (`vendor/`). |
 | `catalog/app.py` | Catalog application: example for every part of the Python library. |
 | `designer/` | Designer, stage 1: text editor with schema help and live preview (`app.py`, `web/`). |
 | `native/` | Native display program `uikit-native` (Rust + egui), see "Native display program". |
@@ -234,6 +234,36 @@ def log_rows(offset, count, sort):
 ```
 
 For its file use `download`, in the native program `choose_file(mode="save")`.
+
+Diagnostics recording (2026-12-22):
+
+| Property | Where | Meaning | Native |
+|---|---|---|---|
+| `diagnostics` | button, menu entry, `context_menu` and tray entry | `true`: the first click starts a recording of how fast uikit is and which errors it has, the second one saves it as `uikit-diagnostics_<date>.json`. `on_click` may then be left out. Without the property the function does not exist in the window. | yes, asks where to save |
+
+```json
+{ "text": "Record diagnostics", "diagnostics": true }
+```
+
+While it runs, a bar at the bottom says so and offers "Stop and save" and "Discard". The file helps to
+improve uikit; it is plain JSON, so look into it before you pass it on.
+
+- In the file: times and durations, element types with a running number (position in the template),
+  kind, number and size of messages (whole KB), numbers of rows and columns, error codes, the kind of
+  a script error with its line in uikit's own files, uikit version, renderer, browser, operating
+  system, window size. The times of the last window build are always included.
+- **Never in the file:** values, texts, titles, ids, event names, keys, row keys, file names,
+  addresses, user names, tokens, error messages. The renderer writes only numbers and words from fixed
+  lists in `web/diagnostics.js` and `native/src/diagnostics.rs`; anything else becomes `other`.
+- An input appears only as "used", with its longest reaction time: no count and no single times.
+- What the file does tell: when something was clicked, how many rows the tables have and roughly how
+  much data arrived. If that is confidential in your application, leave the property out.
+- It ends after 10 minutes or 20,000 entries; what was recorded can still be saved. Reloading or
+  closing the window discards it, nothing is stored on the way. In the web a lost connection is noted
+  and the recording goes on; the native window closes then, and the recording is lost.
+- Only in the native program: `longest_frame_ms`; an open save dialog counts in it. Only in the web:
+  script errors, lost connections and the browser. While a
+  dialog of the application is open, the bar cannot be clicked; close the dialog first.
 
 Remembered view (2026-12-22):
 

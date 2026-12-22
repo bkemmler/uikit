@@ -46,7 +46,9 @@
               { "text": "@menu.lang", "items": [
                 { "text": "Deutsch", "on_click": "lang.de" },
                 { "text": "English", "on_click": "lang.en" }
-              ] }
+              ] },
+              { "separator": true },
+              { "text": "@menu.diagnostics", "diagnostics": true }
             ]
           }
         ]

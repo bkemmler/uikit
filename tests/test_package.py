@@ -2,6 +2,7 @@
 fresh venv outside the repo and check that the library finds its data there.
 Run: python3 -m unittest discover tests (skipped without uv; needs network for hatchling once)."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -12,6 +13,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 UV = shutil.which("uv")
+
+
+class Version(unittest.TestCase):
+    def test_all_parts_carry_the_same_version(self):
+        found = {name: re.search(r"""^(?:export const VERSION|version) = ["'](.+?)["']""",
+                                 (ROOT / name).read_text(encoding="utf-8"), re.M)[1]
+                 for name in ("pyproject.toml", "native/Cargo.toml", "web/diagnostics.js")}
+        self.assertEqual(len(set(found.values())), 1, found)
 
 
 @unittest.skipUnless(UV, "uv not installed")
@@ -37,6 +46,7 @@ class Package(unittest.TestCase):
     def test_wheel_carries_the_data(self):
         names = set(zipfile.ZipFile(self.wheel).namelist())
         for name in ("uikit/check.py", "uikit/py.typed", "uikit/_data/web/uikit.js", "uikit/_data/web/core.js",
+                     "uikit/_data/web/diagnostics.js",
                      "uikit/_data/schema/template.schema.json",
                      "uikit/_data/themes/default.theme.json"):
             self.assertIn(name, names)

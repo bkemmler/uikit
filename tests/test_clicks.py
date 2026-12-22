@@ -768,6 +768,104 @@ class ClickTest(unittest.TestCase):
         self.show([{"type": "text", "id": "x", "text": "{x}"}], {"x": "one"})
         self.restart({"x": "two"})
 
+    # ---- diagnostics recording (R14.17) ----
+
+    # every word that may be in the file, apart from "<browser> <number>"
+    DIAG_WORDS = set("""uikit renderer browser os window build tables inputs entries script connected init built shown elements
+        table rows columns input type longest_ms t kind element no drawn_ms answer_ms kb ms code error file line
+        web Linux 0.12.0 action message rows_request connection_lost text button entry submit select patch notify
+        TypeError other uikit bad_message""".split())
+
+    def diagnostics(self):
+        """The saved file as (text, content), which is removed again."""
+        file = self.ff.downloads / f"uikit-diagnostics_{time.strftime('%Y-%m-%d')}.json"
+        until(lambda: file.exists() and file.stat().st_size, f"{file.name}, got {list(self.ff.downloads.iterdir())}")
+        text = file.read_text(encoding="utf-8")
+        file.unlink()
+        return text, json.loads(text)
+
+    def words(self, value):
+        if isinstance(value, dict):
+            return set(value).union(*map(self.words, value.values()))
+        if isinstance(value, list):
+            return set().union(*map(self.words, value))
+        return {value} if isinstance(value, str) else set()
+
+    def test_diagnostics_contain_nothing_of_the_application(self):
+        # "geheim" and 987654321 stand for everything that belongs to the application
+        n = 987654321
+        self.show([
+            {"type": "menu", "items": [{"text": "geheim menu", "items": [{"text": "geheim entry", "on_click": "geheim_menu"}]}]},
+            {"type": "button", "id": "diag", "text": "geheim diag", "diagnostics": True},
+            {"type": "text", "id": "x", "text": "{geheim.x}"},
+            {"type": "input", "id": "geheim_in", "label": "geheim label", "value": "{geheim.in}", "live": True, "on_change": "geheim_change"},
+            {"type": "input", "id": "geheim_pin", "label": "geheim pin", "secret": True},
+            {"type": "button", "id": "geheim_go", "text": "geheim go", "on_click": "geheim_go"},
+            {"type": "table", "id": "geheim_t", "rows": "{geheim.rows}", "selected": "{geheim.sel}", "on_select": "geheim_select",
+             "on_edit": "geheim_edit", "context_menu": [{"text": "geheim context", "on_click": "geheim_context"}],
+             "columns": [{"key": "geheim_key", "title": "geheim title", "edit": "text"}, {"key": "id", "title": "geheim id"}]},
+        ], {"geheim": {"x": "geheim one", "in": "", "sel": None, "rows": [{"id": f"geheim{n}", "geheim_key": f"geheim {n}"}, {"id": n, "geheim_key": "b"}]}})
+        self.app.on("geheim_change")(lambda data: self.app.set("geheim.x", f"geheim {data['value']}"))
+        self.app.on("geheim_go")(lambda data: (self.app.set("geheim.x", f"geheim {n}"), self.app.notify("geheim notify")))
+        self.assertFalse(self.ff.js("return !!document.getElementById('diagnostics')"))
+        self.ff.click(uk("diag"))
+        self.assertTrue(self.ff.visible("#diagnostics"))
+        self.ff.click(uk("geheim_in", "wa-input"))
+        self.ff.type(f"geheim{n}")
+        until(lambda: self.ff.text(uk("x")) == f"geheim geheim{n}", "the answer is shown")
+        self.ff.click(uk("geheim_pin", "wa-input"))
+        self.ff.type("geheim pin")
+        self.ff.click(uk("geheim_go"))
+        until(lambda: self.ff.text(uk("x")) == f"geheim {n}", "the answer is shown")
+        self.ff.click(cell(0, "id", "geheim_t"))
+        self.ff.click(cell(0, "id", "geheim_t"), button=2)
+        self.ff.click(".tabulator-menu-item")
+        self.ff.click("wa-dropdown wa-button")
+        self.ff.click("wa-dropdown-item")
+        until(lambda: len([e for e in self.events if e[0] == "geheim_menu"]) == 1, "the menu entry was clicked")
+        # an error whose message holds data and looks like a place in uikit, twice
+        self.ff.js("""for (let i = 0; i < 2; i++) {
+            const error = new TypeError('geheim /uikit.js:987654321');
+            error.stack = `TypeError: ${error.message}\\n  at geheim (http://geheim/uikit.js:12:3)`;
+            dispatchEvent(new ErrorEvent('error', { error, message: error.message }));
+            dispatchEvent(new ErrorEvent('error', { error: { name: 'geheim', stack: 'http://geheim/geheim.js:987654321' } }));
+        }""")
+        self.ff.click("#diagnostics wa-button")
+        text, doc = self.diagnostics()
+        self.assertFalse(self.ff.js("return !!document.getElementById('diagnostics')"))
+        self.assertNotIn("geheim", text.lower())
+        self.assertNotIn(str(n), text)
+        self.assertRegex(doc.pop("browser"), r"^Firefox \d+$")
+        self.assertEqual(self.words(doc) - self.DIAG_WORDS, set())
+        # and it is of use
+        self.assertEqual(doc["tables"], [{"table": 7, "rows": 2, "columns": 2}])
+        self.assertEqual([(i["input"], sorted(i)) for i in doc["inputs"]], [(4, ["input", "longest_ms", "type"])])
+        self.assertGreater(doc["inputs"][0]["longest_ms"], 0)
+        kinds = [(e["kind"], e.get("element"), e.get("no")) for e in doc["entries"]]
+        self.assertEqual([k for k in kinds if k[0] == "action"], [
+            ("action", "button", 6), ("action", "table", 7), ("action", "entry", 2), ("action", "entry", 1)])
+        self.assertEqual(kinds[0][0], "action")  # nothing of the typing before it
+        self.assertGreater(doc["entries"][0]["answer_ms"], 0)
+        self.assertEqual([(e["error"], e["file"], e["line"]) for e in doc["entries"] if e["kind"] == "error"],
+                         [("TypeError", "uikit", 12), ("other", "other", 0)])
+        self.assertLessEqual(doc["build"]["script"], doc["build"]["init"])
+        self.assertLessEqual(doc["build"]["built"], doc["build"]["shown"])
+
+    def test_diagnostics_survive_a_lost_connection_and_can_be_discarded(self):
+        self.show([{"type": "text", "id": "x", "text": "{x}"},
+                   {"type": "button", "id": "diag", "text": "Diagnostics", "diagnostics": True}], {"x": "one"})
+        self.ff.click(uk("diag"))
+        self.restart({"x": "two"}, meanwhile=lambda: self.assertTrue(self.ff.visible("#diagnostics")))
+        self.ff.click(uk("diag"))  # the second click saves
+        kinds = [e["kind"] for e in self.diagnostics()[1]["entries"]]
+        self.assertIn("connection_lost", kinds)
+        self.assertIn("message", kinds)  # the new init
+        self.ff.click(uk("diag"))
+        self.ff.click("#diagnostics wa-button:last-child")
+        self.assertFalse(self.ff.js("return !!document.getElementById('diagnostics')"))
+        time.sleep(0.3)
+        self.assertEqual(list(self.ff.downloads.glob("uikit-diagnostics*")), [])
+
     # ---- messages of a browser extension (R14.9) ----
 
     BRIDGE = [{"type": "text", "id": "x", "text": "{x}"}, {"type": "button", "id": "go", "text": "Go", "on_click": "go"}]

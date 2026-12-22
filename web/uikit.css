@@ -11,6 +11,19 @@ body {
 [hidden] { display: none !important; }
 #app { height: 100%; }
 
+/* the bar of the diagnostics recording, above the overlay: it can be saved without a connection */
+@media screen {
+  body:has(> #diagnostics) { display: flex; flex-direction: column; }
+  body:has(> #diagnostics) > #app { flex: 1 1 0; min-height: 0; }
+}
+#diagnostics {
+  position: relative; z-index: 1001; flex: none;
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--uk-m);
+  padding: var(--uk-s) var(--uk-m);
+  border-top: 1px solid var(--uk-border);
+  background: var(--uk-surface);
+}
+
 #overlay {
   position: fixed; inset: 0; z-index: 1000;
   display: flex; align-items: center; justify-content: center;
@@ -189,7 +202,7 @@ wa-dialog:not(.uk-high) wa-tab-panel[active], wa-dialog:not(.uk-high) wa-tab-pan
   .uk-column.uk-gap-m > * + *, .uk-pane + .uk-pane { margin-top: var(--uk-m); }
   .uk-column.uk-gap-l > * + * { margin-top: var(--uk-l); }
 
-  .uk-menu, .uk-toolbar, .uk-statusbar, #toasts, #overlay, wa-button, .uk-suggest, .uk-table,
+  .uk-menu, .uk-toolbar, .uk-statusbar, #toasts, #overlay, #diagnostics, wa-button, .uk-suggest, .uk-table,
   wa-tab:not([active]), wa-split-panel::part(divider) { display: none !important; }
 
   /* an open dialog alone; of several the one that has the keyboard */

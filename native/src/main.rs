@@ -9,6 +9,7 @@
 //! Threads: the main thread owns the window and the state. The socket thread sends what the
 //! window queued and hands incoming messages over a channel, then wakes the window with
 //! `request_repaint`.
+mod diagnostics;
 mod rules;
 
 use eframe::egui;
@@ -358,6 +359,11 @@ fn context_items(items: &[J], i18n: &J, state: &J) -> Vec<J> {
                 if let Some(table) = it.get("csv") {
                     entry["csv"] = table.clone();
                 }
+                for key in ["diagnostics", "_no"] {
+                    if let Some(v) = it.get(key) {
+                        entry[key] = v.clone();
+                    }
+                }
                 entry
             }
         })
@@ -408,7 +414,7 @@ type TrayHandle = ();
 #[cfg(target_os = "linux")]
 impl Tray {
     fn click(&self, item: &J, source: &J) {
-        if item["on_click"].is_string() || item["csv"].is_string() {
+        if item["on_click"].is_string() || item["csv"].is_string() || item["diagnostics"] == true {
             let _ = self.clicks.send((item.clone(), source.clone()));
             self.ctx.request_repaint();
         }
@@ -609,6 +615,7 @@ fn visuals(theme: &J, dark: bool) -> egui::Visuals {
 /// Rows of a paged table: fetched from the application in pages while the user scrolls.
 struct Paged {
     tx: Sender<String>,
+    diag: Rc<diagnostics::Recorder>,
     id: String,
     // shortcut: pages that were scrolled past stay in memory; drop far-away pages when a
     // table with millions of rows is scrolled through completely.
@@ -619,8 +626,8 @@ struct Paged {
 }
 
 impl Paged {
-    fn new(tx: Sender<String>, id: &str) -> Self {
-        Paged { tx, id: id.to_string(), pages: HashMap::new(), asked: HashSet::new(), total: 0, sort: J::Null }
+    fn new(tx: Sender<String>, diag: Rc<diagnostics::Recorder>, id: &str) -> Self {
+        Paged { tx, diag, id: id.to_string(), pages: HashMap::new(), asked: HashSet::new(), total: 0, sort: J::Null }
     }
 
     fn request(&mut self, offset: usize) {
@@ -629,6 +636,7 @@ impl Paged {
             if !self.sort.is_null() {
                 msg["sort"] = self.sort.clone();
             }
+            self.diag.requested();
             let _ = self.tx.send(msg.to_string());
         }
     }
@@ -746,6 +754,8 @@ struct Rt {
     held: Vec<String>,
     quit: bool,
     code: Rc<std::cell::Cell<i32>>,
+    /// R14.17
+    diag: Rc<diagnostics::Recorder>,
 }
 
 impl Rt {
@@ -791,6 +801,7 @@ impl Rt {
             held: Vec::new(),
             quit: false,
             code,
+            diag: Rc::new(diagnostics::Recorder::new()),
         }
     }
 
@@ -814,7 +825,8 @@ impl Rt {
         rules::apply_patch(&mut self.state, &[json!({"path": path, "value": value})]);
         if !self.held.is_empty() {
             // once more after the held messages: they are older than this value and must not undo it
-            self.held.push(json!({"type": "patch", "ops": [{"path": path, "value": value}]}).to_string());
+            // "own": the diagnostics leave it out
+            self.held.push(json!({"type": "patch", "own": true, "ops": [{"path": path, "value": value}]}).to_string());
         }
         self.send(json!({"type": "change", "path": path, "value": value}));
         true
@@ -836,6 +848,10 @@ impl Rt {
     /// Event `key` of an element; inside a repeat entry with `data.index` (R3.49) and
     /// `data.indexes`, all levels outer first (R3.52).
     fn fire(&self, el: &J, key: &str, data: Option<J>) {
+        if key != "on_focus" {
+            let what = if key == "on_submit" { "submit" } else { el["type"].as_str().unwrap_or("") };
+            self.diag.used(what, &el["_no"], key == "on_edit");
+        }
         self.event(&el[key], &el["id"], indexed(el, data));
     }
 
@@ -911,12 +927,47 @@ impl Rt {
         }
     }
 
-    /// A click on a button or menu entry `item`: saves the table named by `csv`, sends `on_click`.
+    /// A click on a button or menu entry `item`: saves the table named by `csv`, sends `on_click`,
+    /// starts or saves the diagnostics.
     fn act(&mut self, item: &J, source: &J, data: Option<J>, nodes: &[Node]) {
+        self.diag.used(item["type"].as_str().unwrap_or("entry"), &item["_no"], false);
         if let Some(id) = item["csv"].as_str() {
             self.save_csv(id, nodes);
         }
         self.event(&item["on_click"], source, data);
+        if item["diagnostics"] == true {
+            self.toggle_diagnostics(nodes);
+        }
+    }
+
+    /// The first click starts the recording, the second one saves it (R14.17).
+    fn toggle_diagnostics(&mut self, nodes: &[Node]) {
+        match self.diagnostics(nodes) {
+            None => self.diag.start(),
+            Some(text) => {
+                // cancelled or not written: the recording is still there
+                if self.save_file("uikit-diagnostics", "json", text) {
+                    self.diag.stop();
+                }
+            }
+        }
+    }
+
+    /// The diagnostics file with the sizes of the tables; None: nothing is recorded.
+    fn diagnostics(&self, nodes: &[Node]) -> Option<String> {
+        let tables: Vec<(u64, usize, usize)> = nodes[..self.base]
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| node.el["type"] == "table")
+            .map(|(n, node)| {
+                let rows = match self.paged.get(&n) {
+                    Some(p) => p.total,
+                    None => rules::binding(&node.el, "rows").and_then(|p| rules::get(&self.state, &p)?.as_array().map(Vec::len)).unwrap_or(0),
+                };
+                (node.el["_no"].as_u64().unwrap_or(0), rows, node.el["columns"].as_array().map_or(0, Vec::len))
+            })
+            .collect();
+        self.diag.file(&tables)
     }
 
     /// The CSV file of a table (R14.13), from the state, so it also works for a table in a hidden tab.
@@ -928,17 +979,26 @@ impl Rt {
         Some(rules::csv(&self.listed(n, el, true), &columns, &titles))
     }
 
-    // shortcut: the dialog blocks the window until it closes, as for `choose_file`.
     fn save_csv(&mut self, id: &str, nodes: &[Node]) {
-        let Some(text) = self.csv(id, nodes) else {
-            return eprintln!("uikit-native:csv: no table '{id}'");
-        };
-        let name = format!("{id}_{}.csv", jiff::ZonedDateTime::now().date());
-        let Some(path) = rfd::FileDialog::new().add_filter("CSV", &["csv"]).set_file_name(name).save_file() else { return };
-        if let Err(e) = std::fs::write(&path, text) {
-            eprintln!("uikit-native:csv not saved: {e}");
+        match self.csv(id, nodes) {
+            Some(text) => {
+                self.save_file(id, "csv", text);
+            }
+            None => eprintln!("uikit-native:csv: no table '{id}'"),
+        }
+    }
+
+    /// Asks where to save `text` as <name>_<today>.<ext>; false: cancelled or not written.
+    // shortcut: the dialog blocks the window until it closes, as for `choose_file`.
+    fn save_file(&mut self, name: &str, ext: &str, text: String) -> bool {
+        let name = format!("{name}_{}.{ext}", jiff::ZonedDateTime::now().date());
+        let Some(path) = rfd::FileDialog::new().add_filter(ext.to_uppercase(), &[ext]).set_file_name(name).save_file() else { return false };
+        let written = std::fs::write(&path, text);
+        if let Err(e) = &written {
+            eprintln!("uikit-native:{ext} not saved: {e}");
             self.toast = Some((format!("{}: {e}", path.display()), "error".to_string(), None));
         }
+        written.is_ok()
     }
 
     /// The columns of a table that are visible now.
@@ -1249,6 +1309,7 @@ impl Rt {
 
     /// Builds the element tree for an init message and replaces the one shown so far.
     fn build(&mut self, init: &J) -> Result<(), (&'static str, String)> {
+        self.diag.mark("init", Instant::now());
         if init["protocol"] != 1 {
             return Err(("protocol_mismatch", format!("this program speaks protocol 1, the application {}", init["protocol"])));
         }
@@ -1261,13 +1322,15 @@ impl Rt {
             return Err(("web_only", format!("the native renderer cannot show: {}", missing.join(", "))));
         }
         let mut nodes = Vec::new();
-        flatten(&template["root"], 0, &mut nodes);
+        let mut root = template["root"].clone();
+        self.diag.elements.set(diagnostics::number(&mut root));
+        flatten(&root, 0, &mut nodes);
         self.paged.clear();
         self.ratios.clear();
         self.arranged.clear();
         for (n, node) in nodes.iter().enumerate() {
             if node.el["type"] == "table" && node.el["paged"] == true {
-                self.paged.insert(n, Paged::new(self.tx.clone(), node.el["id"].as_str().unwrap_or("")));
+                self.paged.insert(n, Paged::new(self.tx.clone(), self.diag.clone(), node.el["id"].as_str().unwrap_or("")));
             }
         }
         self.nodes = Rc::new(nodes);
@@ -1298,10 +1361,13 @@ impl Rt {
         // once for each remembered sort, so the application sorts its rows
         for (n, node) in self.nodes.iter().enumerate().filter(|(_, node)| node.el["view"].is_string()) {
             if let Some((key, desc)) = self.sorted(n) {
-                self.fire(&node.el, "on_sort", Some(json!({"key": key, "dir": if desc { "desc" } else { "asc" }})));
+                // not `fire`: the user did nothing
+                let data = json!({"key": key, "dir": if desc { "desc" } else { "asc" }});
+                self.event(&node.el["on_sort"], &node.el["id"], indexed(&node.el, Some(data)));
             }
         }
         self.regrow();
+        self.diag.mark("built", Instant::now());
         Ok(())
     }
 
@@ -1364,7 +1430,8 @@ impl Rt {
         let Ok(msg) = serde_json::from_str::<J>(text) else {
             return self.send(json!({"type": "error", "code": "bad_message", "message": "not JSON"}));
         };
-        match msg["type"].as_str().unwrap_or("") {
+        let arrived = self.diag.arrived(&msg, text.len());
+        matchmsg["type"].as_str().unwrap_or("") {
             "init" => {
                 if let Err((code, message)) = self.build(&msg) {
                     eprintln!("uikit-native:{code}: {message}");
@@ -1430,6 +1497,7 @@ impl Rt {
             }
             other => self.send(json!({"type": "error", "code": "unknown_type", "message": format!("unknown message type '{other}'")})),
         }
+        self.diag.handled(arrived);
     }
 
     /// Draws element `n` and its children, if it is visible.
@@ -1628,7 +1696,7 @@ impl Rt {
                     self.flush(nodes);
                     self.take_secrets(nodes, n);
                     if self.changed(el, "open", &J::Bool(false)) {
-                        self.event(&el["on_close"], &el["id"], None);
+                        self.fire(el, "on_close", None);
                     }
                 }
             }
@@ -2378,6 +2446,7 @@ impl Rt {
                 if c["edit"] == "checkbox" {
                     self.fire(el, "on_edit", Some(json!({"row_key": k, "key": c["key"], "value": value})));
                 } else {
+                    self.diag.used("table", &el["_no"], false);
                     self.event(&c["on_click"], &el["id"], indexed(el, Some(json!({"row_key": k, "key": c["key"]}))));
                 }
             }
@@ -2572,7 +2641,7 @@ impl eframe::App for Rt {
         if close && root["on_close"].is_string() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.flush(&nodes);
-            self.event(&root["on_close"], &root["id"], Some(json!({"geometry": geometry(ctx)})));
+            self.fire(root, "on_close", Some(json!({"geometry": geometry(ctx)})));
         }
         if self.focused == Some(true) && focused == Some(false) {
             self.event(&root["on_blur"], &root["id"], None);
@@ -2609,6 +2678,7 @@ impl eframe::App for Rt {
 impl Rt {
     /// Everything inside the window: bars, toast, body and dialogs.
     fn page(&mut self, ui: &mut egui::Ui) {
+        let (start, size) = (Instant::now(), ui.max_rect().size());
         let nodes = self.nodes.clone();
         // R14.3: Enter, Escape and Tab belong to the open cell, before shortcuts and dialogs see them
         if let Some(e) = &mut self.editing {
@@ -2633,8 +2703,28 @@ impl Rt {
         for k in scope["keys"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
             if self.on(k, "enabled") && pressed(ui.ctx(), &k["key"]) {
                 self.flush(&nodes);
+                self.diag.used(scope["type"].as_str().unwrap_or(""), &scope["_no"], false);
                 self.event(&k["on_key"], &scope["id"], k.get("data").cloned());
             }
+        }
+        // lowest of all bars; an open dialog blocks it like the rest of the window
+        if let Some(full) = self.diag.running() {
+            let (on, over, save, drop) = if self.lang == "de" {
+                ("Diagnose läuft, Inhalte werden nicht aufgezeichnet", "Diagnose beendet: Höchstdauer oder Höchstmenge erreicht", "Beenden und speichern", "Verwerfen")
+            } else {
+                ("Diagnostics running, contents are not recorded", "Diagnostics ended: maximum time or amount reached", "Stop and save", "Discard")
+            };
+            egui::Panel::bottom("diagnostics").show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(if full { over } else { on });
+                    if ui.button(save).clicked() {
+                        self.toggle_diagnostics(&nodes);
+                    }
+                    if ui.button(drop).clicked() {
+                        self.diag.stop();
+                    }
+                });
+            });
         }
         // menu, toolbar and status bar stay in place while the content scrolls, as outside `.uk-body` in the web
         for (n, node) in nodes.iter().enumerate() {
@@ -2690,6 +2780,9 @@ impl Rt {
         // the open cell was scrolled away or its table is hidden
         if self.editing.as_ref().is_some_and(|e| !e.drawn) {
             self.commit_cell(&nodes);
+        }
+        if self.diag.drawn(start, [size.x, size.y]) {
+            ui.ctx().request_repaint();
         }
     }
 }
@@ -2771,6 +2864,7 @@ fn main() {
         println!("{USAGE}");
         return;
     }
+    let start = Instant::now();
     let url = std::env::var("UIKIT_URL").unwrap_or_else(|_| die(1, "UIKIT_URL is not set. This program is started by a uikit application (see --help)."));
     let host = host_of(&url).unwrap_or_else(|| die(1, &format!("UIKIT_URL must start with http:// or ws://, got '{url}'")));
     let fonts = fonts(); // before connecting: without a font there is nothing to show
@@ -2778,6 +2872,7 @@ fn main() {
     let _ = stream.set_nodelay(true); // small messages leave at once; without it they only leave later
     let (mut ws, _) = tungstenite::client(format!("ws://{host}/ws").as_str(), stream)
         .unwrap_or_else(|e| die(1, &format!("WebSocket handshake with {host} failed: {e}")));
+    let connected = Instant::now();
 
     let mut hello = json!({"type": "hello", "protocol": 1, "renderer": "native",
         "token": std::env::var("UIKIT_TOKEN").unwrap_or_default()});
@@ -2802,6 +2897,8 @@ fn main() {
     let (tx_in, rx_in) = channel();
     let code = Rc::new(std::cell::Cell::new(0));
     let mut rt = Rt::new(tx_out, rx_in, code.clone());
+    rt.diag.origin.set(start);
+    rt.diag.mark("connected", connected);
     if let Err((code, message)) = rt.build(&first) {
         let _ = ws.send(Message::from(json!({"type": "error", "code": code, "message": message}).to_string()));
         let _ = ws.close(None);
@@ -2966,7 +3063,7 @@ mod tests {
     #[test]
     fn paged_rows_are_asked_for_once_and_only_asked_pages_are_taken() {
         let (tx, rx) = channel();
-        let mut paged = Paged::new(tx, "log");
+        let mut paged = Paged::new(tx, Rc::new(diagnostics::Recorder::new()), "log");
         paged.request(0);
         paged.request(0);
         assert_eq!(rx.try_iter().count(), 1);
@@ -3362,6 +3459,109 @@ mod tests {
         assert_eq!(h.state().state["sel"], 2);
         assert_eq!(h.state().csv("devices", &nodes).unwrap(), "\u{feff}Name;No\r\nattic;13\r\noffice;10\r\nprinter;12\r\nzebra;11\r\n");
         assert!(h.state().csv("nothing", &nodes).is_none());
+    }
+
+    /// Every word of a JSON value, keys too.
+    fn words(value: &J, out: &mut HashSet<String>) {
+        match value {
+            J::String(s) => {
+                out.insert(s.clone());
+            }
+            J::Array(a) => a.iter().for_each(|v| words(v, out)),
+            J::Object(o) => {
+                for (k, v) in o {
+                    out.insert(k.clone());
+                    words(v, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// R14.17: "geheim" and 987654321 stand for everything that belongs to the application.
+    #[test]
+    fn diagnostics_contain_nothing_of_the_application() {
+        let (mut h, sent) = shown(
+            json!([
+                {"type": "button", "id": "geheim_diag", "text": "geheim diag", "diagnostics": true},
+                {"type": "text", "text": "{geheim.x}"},
+                {"type": "input", "id": "geheim_in", "value": "{geheim.in}", "on_change": "geheim_change"},
+                {"type": "button", "id": "geheim_go", "text": "geheim go", "on_click": "geheim_go"},
+                {"type": "table", "id": "geheim_t", "rows": "{geheim.rows}", "on_select": "geheim_select", "columns": [
+                    {"key": "geheim_key", "title": "geheim title"}, {"key": "id", "title": "geheim id"}]}]),
+            json!({"geheim": {"x": "geheim one", "in": "", "rows": [{"id": 987654321, "geheim_key": "geheim cell"}, {"id": "geheim", "geheim_key": "b"}]}}),
+        );
+        let file = |h: &Harness<'static, Rt>| h.state().diagnostics(&h.state().nodes);
+        let bar = |h: &Harness<'static, Rt>| h.query_by_label("Stop and save").is_some();
+        assert!(file(&h).is_none() && !bar(&h));
+        click_on(&mut h, "geheim diag");
+        assert!(bar(&h));
+
+        h.get_by_role(egui::Role::TextInput).click();
+        h.run();
+        type_in(&mut h, "geheim987654321");
+        click_on(&mut h, "geheim go"); // takes over the typed text first
+        for msg in [
+            json!({"type": "patch", "ops": [{"path": "geheim.x", "value": "geheim 987654321"}]}),
+            json!({"type": "geheim", "geheim": "geheim"}),
+            json!({"type": "error", "code": "geheim", "message": "geheim"}),
+        ] {
+            h.state_mut().on_message(&msg.to_string());
+            h.run();
+        }
+        click_on(&mut h, "geheim cell");
+        assert!(told(&sent).contains(&json!(["change", "geheim.in", "geheim987654321"])));
+
+        let text = file(&h).unwrap();
+        assert!(!text.contains("geheim") && !text.contains("987654321"), "{text}");
+        let doc: J = serde_json::from_str(&text).unwrap();
+        let mut found = HashSet::new();
+        words(&doc, &mut found);
+        let known = "uikit renderer os window build longest_frame_ms tables inputs entries init built shown elements table rows \
+            columns input type longest_ms t kind element no drawn_ms answer_ms kb ms code native Linux Windows macOS \
+            action message button patch error other";
+        for word in found {
+            assert!(word == env!("CARGO_PKG_VERSION") || known.split_whitespace().any(|w| w == word), "{word} in {text}");
+        }
+        // and it is of use
+        assert_eq!(doc["build"]["elements"], 6);
+        assert_eq!(doc["window"], json!([900, 600]));
+        assert_eq!(doc["tables"], json!([{"table": 5, "rows": 2, "columns": 2}]));
+        assert_eq!((&doc["inputs"][0]["input"], &doc["inputs"][0]["type"]), (&json!(3), &json!("input")));
+        let entries = doc["entries"].as_array().unwrap();
+        let short: Vec<J> = entries.iter().map(|e| json!([e["kind"], e["element"], e["no"], e["type"]])).collect();
+        assert_eq!(short, [
+            json!(["action", "button", 4, null]),
+            json!(["message", null, null, "patch"]),
+            json!(["message", null, null, "other"]),
+            json!(["message", null, null, "error"]),
+            json!(["action", "table", 5, null]),
+        ]);
+        assert!(entries.iter().all(|e| e["drawn_ms"].is_number()), "{text}");
+        assert!(entries[0]["answer_ms"].is_number());
+
+        click_on(&mut h, "Discard");
+        assert!(file(&h).is_none() && !bar(&h));
+    }
+
+    /// R14.17: what belongs to typing is not listed, only the longest reaction.
+    #[test]
+    fn diagnostics_do_not_tell_how_somebody_types() {
+        let diag = diagnostics::Recorder::new();
+        let patch = json!({"type": "patch", "ops": []});
+        diag.start();
+        for _ in 0..5 {
+            diag.used("input", &json!(3), true);
+            diag.handled(diag.arrived(&patch, 100));
+            diag.drawn(Instant::now(), [1.0, 1.0]);
+        }
+        let doc: J = serde_json::from_str(&diag.file(&[]).unwrap()).unwrap();
+        assert_eq!(doc["entries"], json!([]));
+        assert_eq!(doc["inputs"].as_array().unwrap().len(), 1);
+        diag.used("button", &json!(4), false);
+        diag.handled(diag.arrived(&patch, 100));
+        let doc: J = serde_json::from_str(&diag.file(&[]).unwrap()).unwrap();
+        assert_eq!(doc["entries"].as_array().unwrap().len(), 2);
     }
 
     #[test]
