@@ -2775,6 +2775,7 @@ fn main() {
     let host = host_of(&url).unwrap_or_else(|| die(1, &format!("UIKIT_URL must start with http:// or ws://, got '{url}'")));
     let fonts = fonts(); // before connecting: without a font there is nothing to show
     let stream = TcpStream::connect(host).unwrap_or_else(|e| die(1, &format!("cannot connect to {host}: {e}")));
+    let _ = stream.set_nodelay(true); // small messages leave at once; without it they only leave later
     let (mut ws, _) = tungstenite::client(format!("ws://{host}/ws").as_str(), stream)
         .unwrap_or_else(|e| die(1, &format!("WebSocket handshake with {host} failed: {e}")));
 

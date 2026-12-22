@@ -971,6 +971,7 @@ class App:
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            disable_nagle_algorithm = True  # else a body waits up to 40 ms behind its header, for each of ~150 files
 
             def log_message(self, fmt, *args):
                 log.debug("http %s", fmt % args)

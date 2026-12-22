@@ -229,6 +229,20 @@ class AppTest(unittest.TestCase):
         for path in ("/../python/uikit/app.py", "/../catalog/state.json", "/%2e%2e/README.md", "/nope.js", "/vendor"):
             self.assertEqual(self.http(path).status, 404, path)
 
+    def test_answers_leave_without_delay(self):
+        """R14.16: TCP_NODELAY on accepted connections; without it a window takes over twice as long to build."""
+        seen = []
+        handler = self.app._server.RequestHandlerClass
+        plain = handler.do_GET
+
+        def do_GET(h):
+            seen.append(h.connection.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY))
+            plain(h)
+
+        handler.do_GET = do_GET  # the class belongs to this app alone
+        self.assertEqual(self.http("/core.js").status, 200)
+        self.assertTrue(seen[0])
+
     def test_websocket_from_another_site_is_refused(self):
         self.assertEqual(self.client(origin="http://evil.example").status, 403)
         self.assertEqual(self.client(origin=f"http://127.0.0.1:{self.app.port}").status, 101)
