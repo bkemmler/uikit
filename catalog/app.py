@@ -127,6 +127,12 @@ def main():
                          reverse=data.get("dir") == "desc")
         app.set("devices", devices)
 
+    @app.on("device.edit")
+    def device_edit(data):  # a cell writes nothing itself: check key and value here, whatever is not stored keeps its old value
+        key, value = data.get("key"), data.get("value")
+        if isinstance(value, {"watch": bool, "note": str}.get(key, ())):
+            app.set("devices", [{**d, key: value} if d["id"] == data.get("row_key") else d for d in app.get("devices")])
+
     @app.on("stat.devices")
     def stat_devices(data):  # a click marks the tile, a second click clears it
         app.set("ui.stat_active", not app.get("ui.stat_active"))

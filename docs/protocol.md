@@ -123,6 +123,8 @@ A named event from the template (`on_click`, `on_submit`, `on_select`, ...).
 | `on_change` | `{ "value": … }` |
 | `on_select`, `on_activate` (table) | `{ "row_key": … }` |
 | `on_click` of a table's `context_menu` entry | `{ "row_key": … }`, the row that was right-clicked (`null` if none) |
+| `on_click` of a table column | `{ "row_key": …, "key": … }`, `key` is the column's |
+| `on_edit` (table) | `{ "row_key": …, "key": …, "value": … }`: `value` is a boolean (`edit: "checkbox"`) or a string (`edit: "text"`). There is no `change` for a cell; the application checks `key` and `value` and sends the rows as a `patch` (paged table: a reset, then new `rows`), or leaves them |
 | `on_select`, `on_activate` (tree) | `{ "node_id": … }` |
 | `on_sort` | `{ "key": "name", "dir": "asc" }`, `dir` is `asc`, `desc` or `none` |
 | `on_key` (`keys` of window or dialog) | the entry's `data` unchanged, or none |

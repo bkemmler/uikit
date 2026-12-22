@@ -187,6 +187,13 @@ class BrokenTemplates(unittest.TestCase):
         d["root"]["children"].append({"type": "table", "id": "t", "paged": True, "tree": True, "columns": [{"key": "a", "title": "A"}]})
         self.assertProblem(d, "a tree table cannot be paged")
 
+    def test_editable_cells(self):
+        d = broken()
+        d["root"]["children"].append({"type": "table", "rows": "{devices}", "columns": [
+            {"key": "a", "title": "A"}, {"key": "b", "title": "B", "edit": "text", "on_click": "x"}]})
+        self.assertProblem(d, "columns[1]: edit needs on_edit at the table")
+        self.assertProblem(d, "columns[1]: edit and on_click do not go together")
+
     def test_table_needs_rows(self):
         d = broken()
         d["root"]["children"].append({"type": "table", "columns": [{"key": "a", "title": "A"}]})

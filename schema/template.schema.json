@@ -394,7 +394,7 @@
     },
     "el_table": {
       "type": "object",
-      "description": "Text cells (web: optionally coloured badges), single row selection. With paged: true the renderer fetches rows on demand (protocol: rows_request/rows) and the element needs an id; rows is then not used.",
+      "description": "Text cells, coloured badges, buttons or editable cells per column; single row selection. With paged: true the renderer fetches rows on demand (protocol: rows_request/rows) and the element needs an id; rows is then not used.",
       "required": ["type", "columns"],
       "additionalProperties": false,
       "properties": {
@@ -421,18 +421,21 @@
               "width": { "type": "integer", "minimum": 20 },
               "align": { "enum": ["start", "center", "end"] },
               "sortable": { "type": "boolean" },
-              "visible": { "$ref": "#/$defs/condition", "description": "Shows or hides the column. Web renderer only, the native program always shows it." },
+              "visible": { "$ref": "#/$defs/condition", "description": "Shows or hides the column." },
               "badges": {
                 "type": "object",
-                "description": "Cell value -> colour. The cell is shown as a badge; a list cell gives one badge per entry, values without an entry are neutral. Web renderer only, the native program shows plain text.",
+                "description": "Cell value -> colour. The cell is shown as a badge; a list cell gives one badge per entry, values without an entry are neutral.",
                 "additionalProperties": { "enum": ["neutral", "primary", "success", "warning", "danger"] }
-              }
+              },
+              "edit": { "enum": ["checkbox", "text"], "description": "The cells of this column can be changed; the table needs on_edit. Not with badges or on_click." },
+              "on_click": { "$ref": "#/$defs/event", "description": "The cell is a button; data {row_key, key}. Does not select the row." }
             }
           }
         },
         "on_select": { "$ref": "#/$defs/event" },
         "on_activate": { "$ref": "#/$defs/event", "description": "Double click or Enter on a row." },
         "on_sort": { "$ref": "#/$defs/event", "description": "Sorting is done by the application." },
+        "on_edit": { "$ref": "#/$defs/event", "description": "A cell of a column with edit was changed; data {row_key, key, value}. The cell writes nothing, the application changes the row or leaves it." },
         "context_menu": {
           "type": "array",
           "minItems": 1,

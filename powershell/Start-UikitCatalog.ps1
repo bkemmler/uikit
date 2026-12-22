@@ -20,7 +20,8 @@ pwsh -NoProfile -File powershell/Start-UikitCatalog.ps1
 .EXAMPLE
 pwsh -NoProfile -File powershell/Start-UikitCatalog.ps1 -Native
 .NOTES
-Version 0.1.0
+Version 0.2.0
+0.2.0 - editable cells in the devices table (device.edit)
 0.1.0 - first version
 #>
 [CmdletBinding()]
@@ -100,6 +101,14 @@ try {
             $key = if ($data['dir'] -in 'asc', 'desc') { $data['key'] } else { 'id' }
             $sorted = @($app.Get('devices') | Sort-Object -Property { $_[$key] } -Descending:($data['dir'] -eq 'desc'))
             $app.Set('devices', $sorted)
+        })
+    $app.On('device.edit', {   # a cell writes nothing itself: check key and value here, whatever is not stored keeps its old value
+            param($data, $app)
+            $key, $value = $data['key'], $data['value']
+            if (-not (($key -ceq 'watch' -and $value -is [bool]) -or ($key -ceq 'note' -and $value -is [string]))) { return }
+            $devices = $app.Get('devices')
+            foreach ($device in $devices) { if ($device['id'] -eq $data['row_key']) { $device[$key] = $value } }
+            $app.Set('devices', $devices)
         })
     # 100,000 rows that exist only as a formula: the renderer never gets more than it shows
     $app.Rows('log', {

@@ -244,10 +244,12 @@ function h(tag, cls, props) {
 // While a mouse button is down nothing may move: a message that appears or goes when a field
 // loses the focus would pull the button away from under the pointer, and the click would be lost.
 let held = null; // functions waiting for the release
-document.addEventListener('pointerdown', () => { held ??= []; }, true);
-for (const type of ['pointerup', 'pointercancel']) {
-  document.addEventListener(type, () => {
-    const waiting = held ?? [];
+document.addEventListener('pointerdown', (e) => { if (e.button === 0) held ??= []; }, true);
+for (const type of ['pointerup', 'pointercancel', 'pointermove']) {
+  document.addEventListener(type, (e) => {
+    // a move without a button: the release was not reported (scrollbar)
+    if (!held || (type === 'pointermove' && e.buttons)) return;
+    const waiting = held;
     held = null;
     setTimeout(() => waiting.forEach((f) => f())); // after the click
   }, true);
@@ -642,7 +644,113 @@ const ELEMENTS = {
     let pending = null; // open rows_request: { offset, resolve }
     let lastSort = JSON.stringify({ key: null, dir: 'none' });
 
-    const paint = () => ready && tab.getRows('visible').forEach((r) => r.reformat());
+    const list = () => tab.getRows(el.tree ? 'display' : 'active'); // display: with the open child rows
+    const rowOf = (k) => list().find((r) => keyOf(r) === k);
+
+    // Whatever rebuilds cells waits while a cell is open for editing or the mouse button is down,
+    // otherwise the text being typed or the click would be lost.
+    let editing = null; // the open cell: { row_key, key }
+    const waiting = new Set();
+    const flush = async () => {
+      if (editing || !ready) return;
+      const run = [...waiting];
+      waiting.clear();
+      const cell = node.contains(document.activeElement) && document.activeElement.closest('.uk-live');
+      const row = cell && list().find((r) => r.getElement() === cell.closest('.tabulator-row'));
+      const k = row && keyOf(row);
+      await Promise.all(run.map((f) => f()));
+      // the checkbox or button that had the focus has been replaced: give it to the new one
+      if (!row || !ready || document.activeElement !== document.body) return;
+      const again = rowOf(k)?.getCell(cell.getAttribute('tabulator-field')).getElement().querySelector('input, button');
+      (again ?? node).focus({ preventScroll: true });
+    };
+    const hold = (f) => { waiting.add(f); onRelease(flush); };
+    const reload = () => (el.paged ? tab.setData() : tab.replaceData(rows()));
+    const restore = () => tab.getRows('visible').forEach((r) => r.reformat());
+
+    // Cells never write: they send an event, the application changes the row or leaves it.
+    const known = (k, all) => all.some((r) => r[key] === k || (el.tree && known(k, r.children ?? [])));
+    const edited = (k, c, value) => {
+      if (el.rows && !known(k, read(el.rows) ?? [])) return false; // the row is gone meanwhile
+      event(el, el.on_edit, { row_key: k, key: c.key, value });
+      return true;
+    };
+    const editable = () => el.columns.filter((c) => c.edit === 'text' && (c.visible === undefined || core.cond(c.visible, ctx.state)));
+    const openCell = (row, c) => {
+      const me = { row_key: keyOf(row), key: c.key };
+      if (editing?.row_key === me.row_key && editing.key === me.key) return;
+      editing = me;
+      const box = row.getCell(c.key).getElement();
+      const before = String(row.getData()[c.key] ?? '');
+      const input = h('input', 'uk-cell-input', { value: before });
+      input.setAttribute('aria-label', T(c.title));
+      const finish = (commit, next) => {
+        if (editing !== me) return;
+        editing = null;
+        const text = input.value;
+        const sent = commit && text !== before && edited(me.row_key, c, text);
+        box.textContent = sent ? text : before; // until restore or the application's new rows
+        if (next && (sent || text === before)) openCell(row, next);
+        hold(restore);
+      };
+      input.addEventListener('blur', () => finish(true));
+      input.addEventListener('contextmenu', (e) => e.stopPropagation()); // the browser's own, with "paste"
+      input.addEventListener('keydown', (e) => {
+        // neither the dialog around the table nor Tabulator's own keys (they scroll and take the focus) get these
+        if (['Enter', 'Escape', 'Tab', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) e.stopPropagation();
+        if (e.isComposing || !['Enter', 'Escape', 'Tab'].includes(e.key)) return;
+        if (e.key === 'Tab') {
+          const cols = editable();
+          const next = !e.shiftKey && cols[cols.indexOf(c) + 1];
+          if (next) e.preventDefault();
+          return next && finish(true, next); // otherwise the focus moves on, that commits
+        }
+        e.preventDefault();
+        finish(e.key === 'Enter');
+        node.focus({ preventScroll: true });
+      });
+      me.scrolled = () => input.isConnected || finish(true); // its row was scrolled away
+      box.replaceChildren(input);
+      input.focus();
+      input.select();
+    };
+    const cellFormat = (c) => {
+      if (c.edit === 'checkbox') {
+        return (cell) => {
+          const box = h('input', '', { type: 'checkbox', checked: !!cell.getValue() });
+          box.setAttribute('aria-label', T(c.title));
+          box.addEventListener('change', () => {
+            const value = box.checked;
+            box.checked = !value; // the application's new rows show it
+            edited(keyOf(cell.getRow()), c, value);
+          });
+          return box;
+        };
+      }
+      const show = c.badges && badgeCell(c.badges);
+      if (!c.on_click) return show;
+      return (cell) => {
+        if ((cell.getValue() ?? '') === '') return ''; // an empty cell is no button
+        const btn = h('button', 'uk-cell-button', { type: 'button' });
+        btn.append(show ? show(cell) : String(cell.getValue() ?? ''));
+        btn.setAttribute('aria-label', `${T(c.title)}: ${btn.textContent}`);
+        btn.addEventListener('click', () => event(el, c.on_click, { row_key: keyOf(cell.getRow()), key: c.key }));
+        return btn;
+      };
+    };
+
+    const mark = (row) => {
+      const on = selected !== null && keyOf(row) === selected;
+      row.getElement().classList.toggle('uk-selected', on);
+      row.getElement().setAttribute('aria-selected', String(on));
+    };
+    let marked = null; // the last selected row; 'visible' does not have it once it is scrolled away
+    const paint = () => {
+      if (!ready) return;
+      if (marked?.getElement()) mark(marked);
+      marked = rowOf(selected);
+      tab.getRows('visible').forEach(mark);
+    };
     const select = (k) => {
       if (k === selected) return;
       selected = k;
@@ -655,13 +763,13 @@ const ELEMENTS = {
         selected = read(el.selected) ?? null;
         paint();
         // a row of a paged table that is not loaded yet cannot be reached: the promise fails
-        if (ready && selected !== null) tab.scrollToRow(selected, 'nearest', false).catch(() => {});
+        if (ready && selected !== null && !editing) tab.scrollToRow(selected, 'nearest', false).catch(() => {});
       });
     }
-    if (el.rows) watch([core.bindingPath(el.rows)], () => ready && tab.replaceData(rows()));
+    if (el.rows) watch([core.bindingPath(el.rows)], () => hold(reload));
     const conditional = el.columns.filter((c) => c.visible !== undefined);
-    const showColumns = () => ready && conditional.forEach((c) => (core.cond(c.visible, ctx.state) ? tab.showColumn(c.key) : tab.hideColumn(c.key)));
-    if (conditional.length) watch(conditional.flatMap((c) => core.condDeps(c.visible)), showColumns);
+    const showColumns = () => conditional.forEach((c) => (core.cond(c.visible, ctx.state) ? tab.showColumn(c.key) : tab.hideColumn(c.key)));
+    if (conditional.length) watch(conditional.flatMap((c) => core.condDeps(c.visible)), () => hold(showColumns));
     // Tabulator calls label/disabled when the menu opens, so texts and conditions are current.
     const menu = (items, k) => items.filter((it) => it.visible === undefined || core.cond(it.visible, ctx.state)).map((it) => (it.separator ? { separator: true } : {
       label: () => document.createTextNode(T(it.text)), // a node, so the text is never parsed as HTML
@@ -686,7 +794,7 @@ const ELEMENTS = {
       ctx.tables[el.id] = (msg) => {
         if (msg.reset) {
           pending = null;
-          if (ready) tab.setData(); // drop everything, ask again from the top
+          hold(reload); // drop everything, ask again from the top
         } else if (pending?.offset === msg.offset) {
           const { resolve } = pending;
           pending = null;
@@ -717,13 +825,11 @@ const ELEMENTS = {
           headerHozAlign: align[c.align],
           headerSort: !!c.sortable,
           sorter: () => 0, // the application sorts; this only keeps the arrow in the header
-          ...(c.badges ? { formatter: badgeCell(c.badges) } : {}),
+          ...(c.badges || c.on_click || c.edit === 'checkbox' ? { formatter: cellFormat(c) } : {}),
+          ...(c.on_click || c.edit ? { cssClass: c.edit === 'text' ? 'uk-live uk-edit' : 'uk-live' } : {}),
+          ...(c.edit === 'text' ? { cellClick: (_e, cell) => { select(keyOf(cell.getRow())); openCell(cell.getRow(), c); } } : {}),
         })),
-        rowFormatter: (row) => {
-          const on = selected !== null && keyOf(row) === selected;
-          row.getElement().classList.toggle('uk-selected', on);
-          row.getElement().setAttribute('aria-selected', String(on));
-        },
+        rowFormatter: mark,
         ...(el.context_menu
           ? { rowContextMenu: (_e, row) => { select(keyOf(row)); return menu(el.context_menu, keyOf(row)); } }
           : {}),
@@ -741,8 +847,10 @@ const ELEMENTS = {
         showColumns();
         if (el.rows) tab.replaceData(rows());
       });
-      tab.on('rowClick', (_e, row) => select(keyOf(row)));
-      tab.on('rowDblClick', (_e, row) => event(el, el.on_activate, { row_key: keyOf(row) }));
+      // cells with a function of their own neither select nor count as a double click
+      tab.on('rowClick', (e, row) => e.target.closest('.uk-live') || select(keyOf(row)));
+      tab.on('rowDblClick', (e, row) => e.target.closest('.uk-live') || event(el, el.on_activate, { row_key: keyOf(row) }));
+      tab.on('scrollVertical', () => editing?.scrolled());
       tab.on('dataSorting', (sorters) => {
         const s = sorters[0];
         const sort = s ? { key: s.field, dir: s.dir } : { key: null, dir: 'none' };
@@ -751,10 +859,11 @@ const ELEMENTS = {
         event(el, el.on_sort, sort);
       });
       // A table in a hidden tab has no size when it is built.
-      const resized = new ResizeObserver(() => ready && node.offsetWidth && tab.redraw());
+      const redraw = () => { if (node.offsetWidth) tab.redraw(); };
+      const resized = new ResizeObserver(() => hold(redraw));
       resized.observe(node);
       let done = false;
-      const off = () => { if (!done) { done = true; resized.disconnect(); tab.destroy(); } };
+      const off = () => { if (!done) { done = true; ready = false; editing = null; resized.disconnect(); tab.destroy(); } };
       ctx.cleanup.push(off);
       drops?.push(off);
     });
@@ -764,8 +873,8 @@ const ELEMENTS = {
       const page = Math.max(1, Math.floor(node.clientHeight / ctx.init.theme.row_height) - 2); // minus header
       const step = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page }[key];
       if (!step || !ready) return false;
-      const list = tab.getRows(el.tree ? 'display' : 'active'); // display: with the open child rows
-      const next = list[Math.max(0, Math.min(list.length - 1, list.findIndex((r) => keyOf(r) === selected) + step))];
+      const all = list();
+      const next = all[Math.max(0, Math.min(all.length - 1, all.findIndex((r) => keyOf(r) === selected) + step))];
       if (next) {
         select(keyOf(next));
         tab.scrollToRow(next, 'nearest', false).catch(() => {});
@@ -774,7 +883,13 @@ const ELEMENTS = {
     };
     if (el.id) ctx.navs[el.id] = move;
     node.addEventListener('keydown', (e) => {
-      if (!ready) return;
+      if (!ready || e.target.closest('.uk-live')) return; // the key belongs to the cell
+      if (e.key === 'F2') {
+        const row = rowOf(selected);
+        const c = editable()[0];
+        if (row && c) tab.scrollToRow(row, 'nearest', false).then(() => openCell(row, c)).catch(() => {});
+        return;
+      }
       if (e.key === 'Enter' && selected !== null) return event(el, el.on_activate, { row_key: selected });
       if (move(e.key)) e.preventDefault();
     });

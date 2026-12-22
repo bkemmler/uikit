@@ -250,6 +250,7 @@
                         "on_select": "device.selected",
                         "on_activate": "device.open",
                         "on_sort": "device.sort",
+                        "on_edit": "device.edit",
                         "context_menu": [
                           { "text": "@ctx.open", "on_click": "device.open" },
                           { "separator": true },
@@ -258,8 +259,10 @@
                         "columns": [
                           { "key": "name", "title": "@col.name", "sortable": true },
                           { "key": "ip", "title": "@col.ip", "width": 140, "sortable": true },
-                          { "key": "state", "title": "@col.state", "width": 100, "align": "center", "badges": { "online": "success", "offline": "danger" } },
-                          { "key": "ms", "title": "@col.ms", "width": 80, "align": "end", "sortable": true, "visible": "{ui.show_ms}" }
+                          { "key": "state", "title": "@col.state", "width": 100, "align": "center", "badges": { "online": "success", "offline": "danger" }, "on_click": "device.state" },
+                          { "key": "ms", "title": "@col.ms", "width": 80, "align": "end", "sortable": true, "visible": "{ui.show_ms}" },
+                          { "key": "watch", "title": "@col.watch", "width": 100, "align": "center", "edit": "checkbox" },
+                          { "key": "note", "title": "@col.note", "edit": "text" }
                         ]
                       }
                     ]

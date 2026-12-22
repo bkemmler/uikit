@@ -24,10 +24,10 @@
     { "value": "branch", "label": "Branch office" }
   ],
   "devices": [
-    { "id": 1, "name": "router", "ip": "192.168.1.1", "state": "online", "ms": 1 },
-    { "id": 2, "name": "nas01", "ip": "192.168.1.10", "state": "online", "ms": 3 },
-    { "id": 3, "name": "printer", "ip": "192.168.1.40", "state": "offline", "ms": null },
-    { "id": 4, "name": "laptop", "ip": "192.168.1.57", "state": "online", "ms": 12 }
+    { "id": 1, "name": "router", "ip": "192.168.1.1", "state": "online", "ms": 1, "watch": true, "note": "basement" },
+    { "id": 2, "name": "nas01", "ip": "192.168.1.10", "state": "online", "ms": 3, "watch": true, "note": "" },
+    { "id": 3, "name": "printer", "ip": "192.168.1.40", "state": "offline", "ms": null, "watch": false, "note": "needs toner" },
+    { "id": 4, "name": "laptop", "ip": "192.168.1.57", "state": "online", "ms": 12, "watch": false, "note": "" }
   ],
   "tree": [
     { "id": "home", "label": "home", "children": [

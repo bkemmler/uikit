@@ -39,6 +39,11 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual([d["ms"] for d in by_ms], [None, 12, 3, 1])
         by_id = self.event("device.sort", key="ms", dir="none")["ops"][0]["value"]
         self.assertEqual([d["id"] for d in by_id], [1, 2, 3, 4])
+        for wrong in ({"key": "watch", "value": "yes"}, {"key": "name", "value": "x"}, {}):  # no answer: the next one is from "note"
+            self.client.send({"type": "event", "name": "device.edit", "data": {"row_key": 2, **wrong}})
+        edited = self.event("device.edit", row_key=2, key="note", value="attic")["ops"][0]["value"]
+        self.assertEqual([(d["id"], d["note"]) for d in edited if d["note"] == "attic"], [(2, "attic")])
+        self.assertEqual((edited[1]["name"], edited[1]["watch"]), ("nas01", True))
         self.assertEqual(self.event("node.selected", node_id="tmp")["ops"][0]["value"], 'node.selected {"node_id": "tmp"}')
 
     def test_paged_log_in_both_directions(self):

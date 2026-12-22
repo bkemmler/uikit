@@ -241,6 +241,12 @@ def check_template(doc: dict[str, Any], base_dir: Path, schema: dict[str, Any], 
                 errs.append(f"{path}: a table needs rows or paged: true")
             if el.get("paged") and el.get("tree"):
                 errs.append(f"{path}: a tree table cannot be paged")
+            for i, col in enumerate(el["columns"]):
+                if "edit" in col and "on_edit" not in el:
+                    errs.append(f"{path}.columns[{i}]: edit needs on_edit at the table")
+                for key in ("badges", "on_click"):
+                    if "edit" in col and key in col:
+                        errs.append(f"{path}.columns[{i}]: edit and {key} do not go together")
         if kind == "input" and el.get("secret"):
             if "id" not in el:
                 errs.append(f"{path}: a secret input needs an id")

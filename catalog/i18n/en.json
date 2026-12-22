@@ -67,6 +67,8 @@
   "col.ip": "Address",
   "col.state": "State",
   "col.ms": "ms",
+  "col.watch": "Watch",
+  "col.note": "Note",
   "col.nr": "No.",
   "col.time": "Time",
   "col.text": "Message",

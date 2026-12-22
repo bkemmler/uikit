@@ -152,6 +152,214 @@ class ClickTest(unittest.TestCase):
             return arguments[0]""", 200 in asked), "the third page is asked for")
         self.assertEqual(asked[:3], [0, 100, 200])
 
+    def test_selection_mark_follows_a_scrolled_table(self):
+        self.show([self.TABLE], {"rows": [{"id": i, "name": f"row {i}", "n": i} for i in range(300)], "sel": None})
+        self.ff.click(cell(0, "name"))
+        self.expect(("select", {"row_key": 0}))
+        scroll = "document.querySelector('.tabulator-tableholder').scrollTop = arguments[0]"
+        for top in (900, 5000):
+            self.ff.js(scroll, top)
+            self.app.set("sel", 100 if top == 900 else 200)
+            until(lambda: self.ff.text(uk("t", ".uk-selected [tabulator-field=n]")) == str(self.app.get("sel")), "marked")
+        self.ff.js(scroll, 0)
+        until(lambda: self.ff.text(cell(0, "name")) == "row 0", "back at the top")
+        self.assertEqual(self.ff.texts(uk("t", ".uk-selected")), [])
+
+    # ---- table cells with a function ----
+
+    CELLS = {"type": "table", "id": "t", "grow": 1, "rows": "{rows}", "selected": "{sel}", "on_select": "select",
+             "on_activate": "open", "on_edit": "edit", "columns": [
+                 {"key": "done", "title": "Done", "edit": "checkbox"},
+                 {"key": "prio", "title": "Prio", "badges": {"high": "danger"}, "on_click": "prio"},
+                 {"key": "name", "title": "Name", "edit": "text"},
+                 {"key": "note", "title": "Note", "edit": "text"},
+                 {"key": "id", "title": "No."}]}
+
+    def show_cells(self, accept=True):
+        """The application takes over every edit, unless accept is False."""
+        def edit(data):
+            self.events.append(("edit", data))
+            if accept:
+                self.app.set("rows", [{**r, data["key"]: data["value"]} if r["id"] == data["row_key"] else r
+                                      for r in self.app.get("rows")])
+        self.show([self.CELLS], {"sel": None, "rows": [
+            {"id": i, "done": False, "prio": "high", "name": f"task {i}", "note": f"note {i}"} for i in (1, 2, 3)]},
+            lambda app: app.on("edit")(edit))
+
+    def cell_is(self, row, field, text):
+        until(lambda: self.ff.text(cell(row, field)) == text, f"cell {row}/{field} shows {text!r}, "
+              f"got {self.ff.text(cell(row, field))!r}")
+
+    def edit_event(self, row_key, key, value):
+        return "edit", {"row_key": row_key, "key": key, "value": value}
+
+    def test_checkbox_cell(self):
+        self.show_cells()
+        box = cell(1, "done") + " input"
+        def checked():
+            return self.ff.js("return document.querySelector(arguments[0]).checked", box)
+        self.ff.click(box)
+        self.expect(self.edit_event(2, "done", True))  # neither select nor open
+        until(checked, "the box shows the new row")
+        self.ff.type(" ")  # the new box has kept the focus
+        self.expect(self.edit_event(2, "done", False))
+        until(lambda: not checked(), "the box shows the new row")
+        self.ff.click(box, count=2)
+        self.assertEqual({name for name, _ in until(lambda: self.events[:], "an event")}, {"edit"})
+
+    def test_checkbox_cell_refused(self):
+        self.show_cells(accept=False)
+        self.ff.click(cell(0, "done") + " input")
+        self.expect(self.edit_event(1, "done", True))
+        self.assertFalse(self.ff.js("return document.querySelector(arguments[0]).checked", cell(0, "done") + " input"))
+
+    def test_button_cell(self):
+        self.show_cells()
+        self.ff.click(cell(2, "prio") + " button")
+        self.expect(("prio", {"row_key": 3, "key": "prio"}))
+        self.assertEqual(self.ff.js("return document.querySelector(arguments[0]).getAttribute('aria-label')",
+                                    cell(2, "prio") + " button"), "Prio: high")
+        self.ff.press("Enter")
+        self.expect(("prio", {"row_key": 3, "key": "prio"}))
+        self.assertIsNone(self.app.get("sel"))
+
+    def test_text_cell_enter_escape_and_unchanged(self):
+        self.show_cells()
+        self.ff.click(cell(1, "name"))
+        self.expect(("select", {"row_key": 2}))
+        self.ff.type("ew")  # the old text is selected
+        self.ff.press("Home")  # moves the cursor, not the table
+        self.ff.type("n")
+        self.ff.press("Enter")
+        self.expect(self.edit_event(2, "name", "new"))
+        self.cell_is(1, "name", "new")
+        self.ff.press("F2")  # the table has the focus again
+        self.ff.find(cell(1, "name") + " input")
+        self.ff.type("other")
+        self.ff.press("Escape")
+        self.cell_is(1, "name", "new")
+        self.ff.click(cell(1, "name"), count=2)  # no on_activate
+        self.ff.press("Enter")
+        self.ff.press("Enter")  # on the row, now that the field is closed
+        self.expect(("open", {"row_key": 2}))
+
+    def test_text_cell_refused_shows_the_old_text(self):
+        self.show_cells(accept=False)
+        self.ff.click(cell(0, "name"))
+        self.ff.type("x")
+        self.ff.press("Enter")
+        self.expect(("select", {"row_key": 1}), self.edit_event(1, "name", "x"))
+        self.cell_is(0, "name", "task 1")
+
+    def test_text_cell_tab_and_leaving(self):
+        self.show_cells()
+        self.ff.click(cell(0, "name"))
+        self.ff.type("a")
+        self.ff.press("Tab")
+        self.ff.find(cell(0, "note") + " input")
+        self.assertEqual(self.ff.text(cell(0, "name")), "a")
+        self.ff.type("b")
+        self.ff.click(cell(2, "name"))  # one click: leaves the field and opens the next one
+        self.ff.find(cell(2, "name") + " input")
+        self.expect(("select", {"row_key": 1}), self.edit_event(1, "name", "a"),
+                    self.edit_event(1, "note", "b"), ("select", {"row_key": 3}))
+        self.ff.press("Tab")
+        self.ff.find(cell(2, "note") + " input")
+        self.ff.type("c")
+        self.ff.press("Tab")  # last column: only leaves
+        self.expect(self.edit_event(3, "note", "c"))
+        self.cell_is(2, "note", "c")
+        self.cell_is(0, "name", "a")
+        self.cell_is(0, "note", "b")
+        self.assertFalse(self.ff.visible(uk("t", ".uk-cell-input")))
+
+    def test_new_rows_wait_while_a_cell_is_open(self):
+        self.show_cells()
+        self.ff.click(cell(0, "name"))
+        self.expect(("select", {"row_key": 1}))
+        self.ff.type("mine")
+        self.app.set("rows.1.name", "theirs")
+        self.app.set("sel", 2)
+        until(lambda: "2" in "".join(self.ff.texts(uk("t", ".uk-selected"))), "the patches have arrived")
+        self.ff.type("s")
+        self.ff.press("Enter")
+        self.expect(self.edit_event(1, "name", "mines"))
+        self.cell_is(0, "name", "mines")
+        self.cell_is(1, "name", "theirs")
+
+    def test_edit_of_a_deleted_row_is_dropped(self):
+        self.show_cells()
+        self.ff.click(cell(0, "name"))
+        self.expect(("select", {"row_key": 1}))
+        self.ff.type("mine")
+        self.app.set("rows", self.app.get("rows")[1:])
+        self.app.set("sel", 2)
+        until(lambda: "2" in "".join(self.ff.texts(uk("t", ".uk-selected"))), "the patches have arrived")
+        self.ff.press("Enter")
+        self.cell_is(0, "name", "task 2")
+        self.ff.click(cell(0, "prio") + " button")
+        self.expect(("prio", {"row_key": 2, "key": "prio"}))  # and no edit before it
+
+    def test_scrolling_away_commits(self):
+        self.show_cells()
+        self.app.set("rows", [{"id": i, "done": False, "prio": "", "name": f"task {i}", "note": ""} for i in range(300)])
+        until(lambda: self.ff.text(cell(5, "name")) == "task 5", "the rows are there")
+        self.ff.click(cell(0, "name"))
+        self.ff.type("far")
+        # repeated: after typing, Firefox may still scroll back once to show the cursor
+        until(lambda: self.ff.js("""
+            document.querySelector('.tabulator-tableholder').scrollTop = 6000;
+            return !document.querySelector('.uk-cell-input')"""), "the field is closed")
+        self.expect(("select", {"row_key": 0}), self.edit_event(0, "name", "far"))
+        self.assertEqual(self.app.get("rows.0.name"), "far")
+
+    def test_cells_of_a_paged_table(self):
+        names = {}
+
+        def setup(app):
+            @app.rows("t")
+            def rows(offset, count, sort):
+                return 300, [{"id": i, "done": False, "prio": "high" if i else "", "name": names.get(i, f"task {i}"), "note": ""}
+                             for i in range(offset, min(offset + count, 300))]
+
+            @app.on("edit")
+            def edit(data):
+                self.events.append(("edit", data))
+                names[data["row_key"]] = data["value"]
+                app.refresh_rows("t")
+
+        table = {k: v for k, v in self.CELLS.items() if k != "rows"}
+        self.show([{**table, "paged": True}], {"sel": None}, setup)
+        self.cell_is(1, "name", "task 1")
+        self.assertEqual(len(self.ff.texts(cell(0, "prio") + " button")), 0)  # an empty cell is no button
+        self.ff.click(cell(1, "name"))
+        self.ff.type("new")
+        self.ff.press("Enter")
+        self.expect(("select", {"row_key": 1}), self.edit_event(1, "name", "new"))
+        self.cell_is(1, "name", "new")
+
+    def test_cell_events_inside_repeat_and_dialog(self):
+        table = {**self.CELLS, "rows": "{.rows}"}
+        for key in ("selected", "grow"):
+            del table[key]
+        self.show([{"type": "dialog", "id": "dlg", "title": "D", "open": "{dlg}", "on_close": "closed", "height": 400,
+                    "children": [{**self.CELLS, "id": "d"}]},
+            {"type": "repeat", "items": "{lists}", "children": [{"type": "column", "children": [table]}]}],
+            {"dlg": False, "sel": None, "rows": [{"id": 1, "name": "in dialog"}],
+             "lists": [{"rows": []}, {"rows": [{"id": 7, "name": "x"}]}]})
+        self.ff.js("document.querySelectorAll('[data-uk=t]')[1].id = 'second'")
+        self.ff.click('#second .tabulator-cell[tabulator-field="done"] input')
+        self.expect(("edit", {"row_key": 7, "key": "done", "value": True, "index": 1, "indexes": [1]}))
+        self.app.set("dlg", True)
+        self.ff.click(cell(0, "name", "d"))
+        self.ff.type("y")
+        self.ff.press("Escape")  # closes the field only
+        self.expect(("select", {"row_key": 1}))
+        until(lambda: self.ff.text(cell(0, "name", "d")) == "in dialog", "the old text")
+        self.assertTrue(self.app.get("dlg"))
+        self.ff.press("Escape")
+        self.expect(("closed", {}))
+
     # ---- dialog ----
 
     def test_dialog_escape_and_its_own_shortcuts(self):

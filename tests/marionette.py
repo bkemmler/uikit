@@ -11,7 +11,7 @@ from pathlib import Path
 FIREFOX = shutil.which("firefox") or shutil.which("firefox-esr")
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"  # the key under which WebDriver hands out elements
 KEYS = {"Enter": "\ue007", "Tab": "\ue004", "Escape": "\ue00c", "Ctrl": "\ue009", "F2": "\ue032",
-        "ArrowUp": "\ue013", "ArrowDown": "\ue015", "PageDown": "\ue00f"}
+        "Home": "\ue011", "ArrowUp": "\ue013", "ArrowDown": "\ue015", "PageDown": "\ue00f"}
 WAIT = 10  # seconds until something expected must have happened
 
 

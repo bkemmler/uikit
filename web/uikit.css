@@ -135,6 +135,14 @@ wa-dialog.uk-high > .uk-column { flex: 1 0 auto; }
 .uk-table .tabulator-row:hover { background: var(--uk-surface-alt); }
 .uk-table .tabulator-row.uk-selected,
 .uk-table .tabulator-row.uk-selected:hover { background: var(--uk-selection); color: var(--uk-on-selection); }
+.uk-table .tabulator-cell.uk-edit { cursor: text; }
+.uk-table .tabulator-cell.uk-edit:hover { box-shadow: inset 0 0 0 1px var(--uk-border); }
+.uk-cell-input { width: 100%; height: 100%; padding: 0; border: 0; box-sizing: border-box; background: var(--uk-surface); color: var(--uk-text); font: inherit; outline: 2px solid var(--uk-focus); }
+.uk-table .tabulator-cell input[type="checkbox"] { accent-color: var(--uk-primary); cursor: pointer; }
+.uk-cell-button { min-width: 1.5rem; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+.uk-cell-button:has(.uk-badge) { text-decoration: none; }
+.uk-table .tabulator-cell input[type="checkbox"]:focus-visible,
+.uk-cell-button:focus-visible { outline: 2px solid var(--uk-focus); }
 .uk-badges { display: inline-flex; gap: var(--uk-s); }
 .uk-badge {
   --c: var(--uk-muted);

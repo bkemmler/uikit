@@ -67,6 +67,8 @@
   "col.ip": "Adresse",
   "col.state": "Zustand",
   "col.ms": "ms",
+  "col.watch": "Beobachten",
+  "col.note": "Notiz",
   "col.nr": "Nr.",
   "col.time": "Zeit",
   "col.text": "Meldung",
