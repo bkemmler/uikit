@@ -2123,13 +2123,14 @@ impl Rt {
         // a page key moves one row less than fit, as in the web
         self.pages.insert(n, ((body / row_height) as i64 - 1).max(1));
         let context = context_items(el["context_menu"].as_array().map(Vec::as_slice).unwrap_or(&[]), &self.i18n, &self.state);
+        let filtering = !self.words(el).is_empty();
         let mut paged = self.paged.get_mut(&n);
         let mut editing = self.editing.as_mut().filter(|e| e.table == n);
         let total = paged.as_ref().map_or(rows.len(), |p| p.total);
         let (mut sort_click, mut select, mut activate, mut picked) = (None, None, None, None);
         // R14.3: row and column of a text cell to open, and of a checkbox or button used, with the new value
         let (mut opened, mut used) = (None::<(usize, usize)>, None::<(usize, usize, J)>);
-        let (tree, filtering, mut toggle) = (el["tree"] == true, !self.words(el).is_empty(), None::<String>);
+        let (tree, mut toggle) = (el["tree"] == true, None::<String>);
         let mut builder = TableBuilder::new(ui)
             .id_salt(("table", n))
             .striped(true)
