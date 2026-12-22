@@ -59,6 +59,23 @@ class Client:
         self.send({"type": "hello", "protocol": 1, "renderer": "web", "token": token, **extra})
         return self.recv()
 
+    def catalog_job(self, cancel=False):
+        """Start the check run of a catalog, once more while it runs (refused) and, if wanted,
+        cancel it at the first device; returns (phases, state below job at the end)."""
+        job, phases, sent = {}, [], False
+        for _ in range(2):
+            self.send({"type": "event", "name": "job.start", "data": {}})
+        while job.get("running", True):
+            for op in self.recv()["ops"]:
+                key = op["path"].removeprefix("job.")
+                job[key] = op["value"]
+                if key == "phase":
+                    phases.append(op["value"])
+            if cancel and job.get("percent") and not sent:
+                sent = True
+                self.send({"type": "event", "name": "job.cancel", "data": {}})
+        return phases, job
+
     def close(self):
         self.file.close()  # the file holds the socket open too
         self.sock.close()

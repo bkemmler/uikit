@@ -33,7 +33,13 @@
             "selected": "{run.last}",
             "columns": [ { "key": "line", "title": "Log (last 200 lines)" } ]
           },
-          { "type": "text", "text": "{run.result}" }
+          { "type": "text", "text": "Cancelling after the current item …", "visible": { "path": "run.phase", "eq": "cancelling" } },
+          { "type": "text", "text": "Done. Report: {run.result}", "visible": { "path": "run.phase", "eq": "done" } },
+          { "type": "text", "text": "Cancelled. Report so far: {run.result}. What is left is in the pending file.",
+            "visible": { "path": "run.phase", "eq": "cancelled" } },
+          { "type": "text", "text": "Failed: see the log. {run.result}", "visible": { "path": "run.phase", "eq": "failed" } },
+          { "type": "text", "text": "Exit code: {run.exit_code}", "visible": "{run.exit_code}" },
+          { "type": "text", "text": "Stopped hard after cancel; the pending file may be missing.", "visible": { "path": "run.phase", "eq": "stopped" } }
         ]
       },
       {

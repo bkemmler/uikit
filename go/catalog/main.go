@@ -17,6 +17,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/bkemmler/uikit/go/uikit"
@@ -155,17 +156,7 @@ func register(app *uikit.App, initialForm any) {
 		e.Focus("name")
 	})
 	app.On("form.delete", func(uikit.Event) { app.Notify("warning", "@msg.deleted") })
-	app.On("job.step", func(uikit.Event) { // none -> 0 -> 25 ... 100 -> none: shows the indeterminate state too
-		pct, running := app.Get("job.pct").(float64)
-		switch {
-		case !running:
-			app.Set("job.pct", 0)
-		case pct >= 100:
-			app.Set("job.pct", nil)
-		default:
-			app.Set("job.pct", pct+25)
-		}
-	})
+	registerJob(app, list)
 
 	registerContacts(app, list)
 
@@ -191,6 +182,48 @@ func register(app *uikit.App, initialForm any) {
 			message += " " + string(data)
 		}
 		app.Set("status.message", message)
+	})
+}
+
+// registerJob imitates the long runs of the Python and PowerShell libraries (start_run, StartRun), which
+// the Go library does not have: only what the catalog template shows, no log and no waiting at the end.
+func registerJob(app *uikit.App, list func(string) []any) {
+	var running atomic.Bool
+	var cancelled atomic.Bool
+	check := func() { // only pretends to ask the devices
+		devices, online, phase := list("devices"), 0, "done"
+		time.Sleep(time.Second) // no progress yet: the bar shows "duration unknown"
+		for i, d := range devices {
+			if cancelled.Load() {
+				phase = "cancelled"
+				break
+			}
+			d := d.(object)
+			app.Update(object{"job.percent": 100 * (i + 1) / len(devices), "job.status": d["name"]})
+			if d["state"] == "online" {
+				online++
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		end := object{"job.running": false, "job.phase": phase, "job.result": fmt.Sprintf("%d/%d", online, len(devices))}
+		if app.Get("job.percent") == nil { // without a number the bar would go on moving
+			end["job.percent"] = 0
+		}
+		running.Store(false)
+		app.Update(end)
+	}
+	app.On("job.start", func(uikit.Event) {
+		if !running.CompareAndSwap(false, true) {
+			return
+		}
+		cancelled.Store(false)
+		app.Update(object{"job.running": true, "job.phase": "running", "job.percent": nil, "job.status": "", "job.result": ""})
+		go check()
+	})
+	app.On("job.cancel", func(uikit.Event) {
+		if running.Load() && !cancelled.Swap(true) {
+			app.Set("job.phase", "cancelling")
+		}
 	})
 }
 

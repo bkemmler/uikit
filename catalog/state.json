@@ -2,7 +2,7 @@
   "version": "0.1.0",
   "logo": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAAe0lEQVR42q3UWQrAIAwEUI/tQXuGfnuDtiBIsDHLTEBRE3iIS9o9ntlav6i2INaSEGV9vcaaQ4G1ZqwlF5S1rXHrHwItNYpYp0TaMnI5y04nLHfPUStykCEreLu+FX9yjpX6B5aV/ZxHC6gYuoWVMcWCa+tuMQW/DJLWCzTEmjC8KnGsAAAAAElFTkSuQmCC",
   "ui": { "tab": 0, "device": 2, "log_row": null, "receipt": null, "node": "docs", "about_open": false, "edit_open": false, "show_ms": true, "show_web": true, "stat_active": false, "stat_variant": "success", "find": "", "dark": false },
-  "job": { "pct": null },
+  "job": { "running": false, "phase": "", "percent": 0, "status": "", "log": [], "last": null, "result": "" },
   "form": {
     "name": "nas01",
     "port": 443,

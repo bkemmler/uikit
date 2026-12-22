@@ -33,10 +33,10 @@ WIDTH, HEIGHT = 1200, 1100  # tall enough for a few devices above the catalog's 
 SETTLE = 2.5  # seconds after the load event for rows, charts and progress bars
 
 
-def catalog_state(pct=None, **ui):
+def catalog_state(job=None, **ui):
     state = json.loads((ROOT / "catalog" / "state.json").read_text(encoding="utf-8"))
     state["ui"].update(ui)
-    state["job"]["pct"] = pct
+    state["job"].update(job or {})
     return state
 
 
@@ -44,7 +44,7 @@ def demo_state():
     lines = [f"2026-12-21 09:14:{n:02d} [INFO] Item {n:03d}: WouldDelete" for n in range(12, 24)]
     return {
         "form": {"site_url": "https://contoso.example.org/sites/demo", "debug": True, "output": "/home/user/reports"},
-        "run": {"running": True, "percent": 46, "status": "Item 023 (23/50)", "result": "",
+        "run": {"running": True, "phase": "running", "percent": 46, "status": "Item 023 (23/50)", "result": "", "exit_code": None,
                 "log": [{"nr": i + 1, "line": line} for i, line in enumerate(lines)], "last": len(lines)},
         "ui": {"confirm": False},
     }
@@ -53,7 +53,7 @@ def demo_state():
 # name: template, state, light/dark
 SHOTS = {
     "catalog-inputs": (CATALOG, lambda: catalog_state(tab=0), "light"),
-    "catalog-tables": (CATALOG, lambda: catalog_state(pct=62, tab=1, stat_active=True), "light"),
+    "catalog-tables": (CATALOG, lambda: catalog_state({"running": True, "phase": "running", "percent": 62.5, "status": "switch-branch-02"}, tab=1, stat_active=True), "light"),
     "catalog-charts-dark": (CATALOG, lambda: catalog_state(tab=2), "dark"),
     "catalog-dialog": (CATALOG, lambda: catalog_state(tab=0, about_open=True), "light"),
     "powershell-script-gui": (DEMO, demo_state, "light"),

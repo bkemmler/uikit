@@ -15,6 +15,7 @@ connect over WebSocket and speak the protocol in docs/protocol.md.
 from __future__ import annotations  # X | None and dict[...] in hints on Python 3.9
 
 import base64
+import collections
 import copy
 import hashlib
 import hmac
@@ -40,6 +41,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from . import auth, check
 
 log = logging.getLogger("uikit")
+run_log = logging.getLogger("uikit.run")  # the full log of long runs
 StrPath = Union[str, "os.PathLike[str]"]
 F = TypeVar("F", bound=Callable[..., Any])  # a decorator returns the handler unchanged
 
@@ -55,6 +57,8 @@ RESERVED_PATHS = ("/", "/ws", "/login")
 NATIVE_NAME = "uikit-native.exe" if os.name == "nt" else "uikit-native"
 RESERVED_EVENTS = ("uikit.connect", "uikit.disconnect")  # only the library sends them
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+RUN_LINES = 200  # log lines of a long run kept in the state
+RUN_GRACE = 10  # seconds a cancelled run gets before the application ends without it
 
 
 def _is_me(path):
@@ -233,6 +237,59 @@ class _Connection:
                 raise ProtocolError("bad_message", "binary frames are not supported")
 
 
+class Run:
+    """One long run, given to the function that App.start_run started. Its methods only take
+    notes; the library sends them to the renderers a few times per second."""
+
+    def __init__(self, area: str) -> None:
+        self._area = area
+        self._cancel = threading.Event()
+        self._lock = threading.Lock()
+        self._lines: collections.deque[dict[str, Any]] = collections.deque(maxlen=RUN_LINES)
+        self._nr = 0
+        self._news: dict[str, Any] = {}
+        self._phase, self._result = "failed", ""
+        self._thread: threading.Thread | None = None
+
+    @property
+    def cancelled(self) -> bool:
+        """True once the user cancelled or the application ends: finish and return soon."""
+        return self._cancel.is_set()
+
+    def progress(self, percent: float | None, status: str | None = None) -> None:
+        """Set the progress bar (0 to 100, None: duration unknown) and, if given, the text."""
+        value = None if percent is None else round(min(100.0, max(0.0, float(percent))), 1)
+        with self._lock:
+            self._news["percent"] = value
+            if status is not None:
+                self._news["status"] = str(status)
+
+    def log(self, text: object) -> None:
+        """Add a line to the log in the window (the last 200 are kept) and to the logger
+        uikit.run. Everybody who sees the window sees it."""
+        run_log.info("%s: %s", self._area, text)
+        with self._lock:
+            self._nr += 1
+            self._lines.append({"nr": self._nr, "line": str(text)})
+            self._news["last"] = self._nr
+
+    def _take(self) -> dict[str, Any]:
+        """What changed since the last call, as state paths."""
+        with self._lock:
+            news, self._news = self._news, {}
+            if "last" in news:
+                news["log"] = list(self._lines)
+        return {f"{self._area}.{key}": value for key, value in news.items()}
+
+    def _work(self, func: Callable[[Run], object]) -> None:
+        try:
+            result = func(self)
+            self._result = "" if result is None else str(result)
+            self._phase = "cancelled" if self.cancelled else "done"
+        except BaseException:  # sys.exit() too; the details may be secret, so only to the log
+            run_log.exception("%s: the run failed", self._area)
+
+
 class App:
     """One application window: template + state + event handlers.
 
@@ -300,6 +357,7 @@ class App:
         self._mine, self._langs = {}, {}  # per user: {"me": state}, language
         self._handlers, self._rows, self._routes, self._downloads = {}, {}, {}, {}
         self._conns = set()
+        self._runs: dict[str, Run] = {}  # by area, only while they run
         self._lock = threading.RLock()
         self._server = None
         self.load(doc)
@@ -543,6 +601,70 @@ class App:
             for conn in self._targets():
                 if conn.renderer == "native":
                     self._send(conn, msg)
+
+    # ---- long runs ------------------------------------------------------------------
+
+    def start_run(self, area: str, func: Callable[[Run], object]) -> bool:
+        """Run func(run) in the background and show it in the state below area: running, phase
+        (running, cancelling, done, cancelled, failed), percent, status, log (the last 200
+        lines, {"nr", "line"}), last (nr of the newest) and result (what func returned, as
+        text). Returns False and does nothing if a run in this area is still going. An
+        exception ends in phase failed; its details are only in the application log. All users
+        see the run."""
+        if not area or _is_me(area):
+            raise ValueError("area must be a shared state path, not me.*")
+        with self._lock:
+            if area in self._runs:
+                return False
+            run = Run(area)
+            self.update({f"{area}.{key}": value for key, value in {
+                "running": True, "phase": "running", "percent": None, "status": "", "log": [], "last": None,
+                "result": ""}.items()})
+            run._thread = threading.Thread(target=run._work, args=(func,), daemon=True, name=f"uikit-run-{area}")
+            run._thread.start()
+            self._runs[area] = run
+        threading.Thread(target=self._watch, args=(run,), daemon=True, name="uikit-run-watch").start()
+        return True
+
+    def _watch(self, run):
+        """Send what the run noted, in batches: a fast loop must not flood the renderers."""
+        while run._thread.is_alive():
+            run._thread.join(0.1)
+            news = run._take()
+            if news:
+                self.update(news)
+        with self._lock:
+            del self._runs[run._area]
+            self.update(run._take())
+            # without a number the bar would go on moving after the end
+            percent = 100 if run._phase == "done" else self.get(f"{run._area}.percent") or 0
+            self.update({f"{run._area}.{key}": value for key, value in {
+                "running": False, "phase": run._phase, "percent": percent, "result": run._result}.items()})
+
+    def cancel_run(self, area: str) -> bool:
+        """Ask the run in this area to stop: run.cancelled becomes True, the phase cancelling
+        until its function returns. Returns False if nothing runs there."""
+        with self._lock:
+            run = self._runs.get(area)
+            if run and not run.cancelled:
+                run._cancel.set()
+                self.set(f"{area}.phase", "cancelling")
+            return run is not None
+
+    def _end_runs(self):
+        """Cancel all runs and wait for them, at most RUN_GRACE seconds."""
+        deadline = time.monotonic() + RUN_GRACE
+        while True:
+            with self._lock:  # a run may end the application itself: do not wait for that one
+                areas = [a for a, run in self._runs.items() if run._thread is not threading.current_thread()]
+            if not areas:
+                return
+            if time.monotonic() > deadline:
+                log.warning("ending without waiting longer for: %s", ", ".join(areas))
+                return
+            for area in areas:
+                self.cancel_run(area)
+            time.sleep(0.05)
 
     # ---- handlers -------------------------------------------------------------------
 
@@ -983,7 +1105,9 @@ class App:
             self.close()
 
     def close(self) -> None:
-        """End the session: tell the renderers and stop listening."""
+        """End the session: cancel long runs (waits up to 10 s for them), tell the renderers
+        and stop listening."""
+        self._end_runs()
         self._broadcast({"type": "close"})
         if self._server:
             self._server.shutdown()

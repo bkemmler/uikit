@@ -15,7 +15,7 @@ SAMPLE = '''
 from __future__ import annotations
 from pathlib import Path
 from typing import Any
-from uikit import App, find_native
+from uikit import App, Run, find_native
 from uikit import auth, check
 
 app = App("my.ui.json", state={"count": 0}, renderer="web", users=lambda name, pw: False)
@@ -42,6 +42,14 @@ def health(request: Any) -> tuple[int, str]:
     return 200, "ok"
 
 
+def work(run: Run) -> str:
+    run.progress(50, "half")
+    run.log("line")
+    return "early" if run.cancelled else "done"
+
+
+started: bool = app.start_run("run", work)
+cancelled: bool = app.cancel_run("run")
 exe: str | None = find_native()
 url: str = app.start()
 problems: list[str] = check.check_file(Path("my.ui.json"), "native")

@@ -235,8 +235,14 @@
                         "gap": "m",
                         "children": [
                           { "type": "input", "id": "find", "label": "@tables.find", "value": "{ui.find}", "placeholder": "@tables.find_hint", "live": true, "navigates": "devices" },
-                          { "type": "progress", "value": "{job.pct}", "label": "@tables.job", "grow": 1 },
-                          { "type": "button", "text": "@btn.step", "on_click": "job.step" },
+                          { "type": "progress", "value": "{job.percent}", "label": "@tables.job", "grow": 1 },
+                          { "type": "text", "text": "@job.cancelling", "visible": { "path": "job.phase", "eq": "cancelling" } },
+                          { "type": "text", "text": "@job.done", "visible": { "path": "job.phase", "eq": "done" } },
+                          { "type": "text", "text": "@job.cancelled", "visible": { "path": "job.phase", "eq": "cancelled" } },
+                          { "type": "text", "text": "@job.failed", "visible": { "path": "job.phase", "eq": "failed" } },
+                          { "type": "text", "text": "@job.stopped", "visible": { "path": "job.phase", "eq": "stopped" } },
+                          { "type": "button", "text": "@btn.start", "on_click": "job.start", "enabled": "{!job.running}" },
+                          { "type": "button", "text": "@btn.cancel_run", "on_click": "job.cancel", "enabled": { "path": "job.phase", "eq": "running" } },
                           { "type": "button", "id": "export", "text": "@btn.export", "csv": "devices" }
                         ]
                       },

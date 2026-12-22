@@ -363,7 +363,8 @@ app.run()                            # blocks; opens the browser
 | `route(path, methods=("GET",), public=False)` | Decorator for an own HTTP path (exact match), e.g. a health check or an API for scripts. `handler(request)` gets `method`, `path`, `query` (dict of lists), `headers`, `body` (bytes), `user` (login name or `None`) and returns `(status, body)` or `(status, body, headers)`; a dict or list body becomes JSON, `str` text. Framework paths are refused (`ValueError`). `public=True`: no access check at all. Otherwise the login cookie (login option) or the access token as `Authorization: Bearer <token>` is required. |
 | `window(visible=None, focus=None, position=None, size=None, on_top=None, maximized=None)` | Native only: controls the window, only the given arguments change. `position` is `(x, y)` or `"pointer"` (at the mouse, X11 only); `size` is `(width, height)`; `maximized=True` maximizes, `False` restores (call it from a `uikit.connect` handler to start maximized); the window is kept on the screen. On Wayland `position`, `"pointer"` and `focus` have no effect (logged once). Inside a handler only the caller's window, otherwise all. Web renderers get nothing. `uikit.connect` may carry `geometry` `{x, y, width, height}` (the native program does not send it yet). |
 | `set_lang(lang)`, `set_mode(mode)`, `load(doc=None)` | Switch language or light/dark, or re-read template, theme and texts; renderers rebuild. `doc` shows a template given as dict instead of the file (used by the designer). With users, `set_lang` inside a handler switches only the caller's language. |
-| `start()`, `url`, `run(open_browser=True)`, `close()` | `start` serves in the background, `run` blocks until `close()` or Ctrl+C. |
+| `start_run(area, func)`, `cancel_run(area)` | Run `func(run)` in the background with progress, log and result in the window, or ask it to stop. See "Long runs". |
+| `start()`, `url`, `run(open_browser=True)`, `close()` | `start` serves in the background, `run` blocks until `close()` or Ctrl+C. The end of the application cancels long runs and waits up to 10 s for them. |
 
 Behaviour worth knowing:
 
@@ -376,6 +377,97 @@ Behaviour worth knowing:
   written to the log. The renderer removes it from the address bar after reading it.
 - Requests with a foreign `Origin` header are refused (403). Behind a reverse proxy the proxy
   must pass the original `Host` header through, and it does TLS and login.
+
+### Long runs
+
+A copy job, a scan or a report takes minutes. The library runs it in the background and keeps an
+area of the state up to date with progress, log and result; the window stays responsive. Python and
+PowerShell library; the Go library has nothing for this (use a goroutine and `Set`).
+
+**Python** runs a function in a thread:
+
+```python
+app = App("backup.ui.json", state={"run": {"running": False, "phase": "", "percent": 0,
+                                           "status": "", "log": [], "last": None, "result": ""}})
+
+def backup(run):
+    for n, folder in enumerate(folders):
+        if run.cancelled:                                  # nothing else stops the function
+            break
+        run.progress(100 * n / len(folders), folder.name)  # None instead of a number: unknown
+        run.log(f"copying {folder}")
+        copy(folder)
+    return "/backup/2026-12-22"                            # becomes run.result, as text
+
+@app.on("run.start")
+def start(data):
+    app.start_run("run", backup)          # False if one is still running in this area
+
+@app.on("run.cancel")
+def cancel(data):
+    app.cancel_run("run")
+```
+
+**PowerShell** runs a script in its own process. The script stays as it is: its `Write-Progress`,
+its `Write-Host` and error lines and its exit code are picked up.
+
+```powershell
+$app.On('run.start', { param($data, $app)
+    $params = @{ Source = '/data'; CancelFile = '/data/backup.cancel' }
+    $null = $app.StartRun('run', './Copy-Backup.ps1', $params, '/data/backup.cancel')
+})
+$app.On('run.cancel', { param($data, $app) $null = $app.CancelRun('run') })
+```
+
+To end cleanly on Cancel the script needs one line in its loop:
+`if (Test-Path -LiteralPath $CancelFile) { break }`. Without a cancel file (leave out the last
+argument) Cancel stops the script hard.
+
+**Template**, to copy. It works with both libraries:
+
+```json
+{ "type": "column", "gap": "m", "grow": 1, "children": [
+  { "type": "row", "gap": "s", "children": [
+    { "type": "button", "text": "Start", "variant": "primary", "on_click": "run.start", "enabled": "{!run.running}" },
+    { "type": "button", "text": "Cancel", "on_click": "run.cancel", "enabled": { "path": "run.phase", "eq": "running" } }
+  ] },
+  { "type": "progress", "value": "{run.percent}", "label": "{run.status}" },
+  { "type": "table", "id": "log", "grow": 1, "rows": "{run.log}", "row_key": "nr", "selected": "{run.last}",
+    "columns": [ { "key": "line", "title": "Log (last 200 lines)" } ] },
+  { "type": "text", "text": "Cancelling …", "visible": { "path": "run.phase", "eq": "cancelling" } },
+  { "type": "text", "text": "Done: {run.result}", "visible": { "path": "run.phase", "eq": "done" } },
+  { "type": "text", "text": "Cancelled.", "visible": { "path": "run.phase", "eq": "cancelled" } },
+  { "type": "text", "text": "Failed, see the log.", "visible": { "path": "run.phase", "eq": "failed" } },
+  { "type": "text", "text": "Stopped hard.", "visible": { "path": "run.phase", "eq": "stopped" } }
+] }
+```
+
+| Field below the area | Content |
+|---|---|
+| `running` | `true` until the run has ended, also while it is being cancelled. |
+| `phase` | Fixed code, not a text to show: `running`, `cancelling`, `done`, `cancelled`, `failed`, `stopped` (PowerShell only: ended hard). |
+| `percent`, `status` | Progress, 0 to 100 or `null` (duration unknown), and its text. After the end `percent` is a number: 100 when done, otherwise the last value or 0. |
+| `log`, `last` | The last 200 lines as `{"nr", "line"}` and the number of the newest, which keeps it in view. |
+| `result` | Python: what the function returned. PowerShell: the last output of the script, or the error that ended it. |
+| `exit_code` | PowerShell only: exit code of the script, `null` if there is none. |
+
+- The start state must contain the area. The library overwrites it at every start.
+- One run per area; a second start is refused. For parallel runs use two areas. No queue.
+- Everybody who has the window open sees the run, its log and its result. Log no secrets.
+- **A Python function that never looks at `run.cancelled` cannot be stopped.** The phase stays
+  `cancelling` until it returns. If it calls a program with `subprocess`, end that program yourself.
+- PowerShell: a script that has not ended 10 s after Cancel is stopped hard (`finally` blocks get
+  2 s, then the process and its children are killed). The library removes the cancel file.
+- An exception in Python shows only as `failed`; the details go to the application's log. In
+  PowerShell the error lines of the script appear in the window as `ERROR: …`.
+- The full log: Python logger `uikit.run`; a PowerShell script writes its own file.
+- Closing the browser window does not touch the run. Ending the application cancels it and waits
+  at most 10 s (PowerShell: up to about 2 s more for the hard stop).
+- PowerShell and Ctrl+C: start runs from a handler. A run started before `Run()` leaves `pwsh`
+  hanging after Ctrl+C. With redirected input or your own loop around `Step()`, Ctrl+C kills the
+  script at once, without its cleanup.
+- PowerShell: `StartRun` blocks for about half a second while the process starts. The script cannot
+  ask (`Read-Host`), and `Write-Warning` and `Write-Verbose` lines are not shown.
 
 ### Global hotkey
 
@@ -622,7 +714,8 @@ pwsh -NoProfile -File powershell/Start-UikitCatalog.ps1
 | `Rows(id, { param($offset, $count, $sort) })` | Row provider of a paged table; returns `@{ total; rows }`, at most 1000 rows per request. |
 | `RefreshRows(id)`, `Notify(text[, level[, timeout]])` | As in the Python library. |
 | `SetLang(lang)`, `SetMode(mode)`, `Load()`, `Load(doc)` | Switch language or light/dark, or re-read template, theme and texts. |
-| `Start()`, `Url`, `Step(timeoutMs)`, `Run()`, `Run($false)`, `Close()` | `Run` blocks until `Close()` or until the native window ends; `Run($false)` prints the address instead of opening the browser. |
+| `StartRun(area, script, params[, cancelFile])`, `CancelRun(area)` | Run a script in its own process with progress, log and result in the window, or stop it. See "Long runs". |
+| `Start()`, `Url`, `Step(timeoutMs)`, `Run()`, `Run($false)`, `Close()` | `Run` blocks until `Close()` or until the native window ends; `Run($false)` prints the address instead of opening the browser. `Close` cancels long runs first. |
 
 `Find-UikitNative` returns the path of the native display program or `$null`. Full help:
 `Get-Help New-UikitApp -Full`.
@@ -630,7 +723,8 @@ pwsh -NoProfile -File powershell/Start-UikitCatalog.ps1
 Everything under "Behaviour worth knowing" above also holds here. Differences and limits:
 
 - One thread: handlers run inside `Run()` (or your own loop around `Start()` and `Step()`), so
-  a slow handler holds up every renderer. There is no background server as in Python.
+  a slow handler holds up every renderer. There is no background server as in Python. Put long
+  work into a script and start it with `StartRun`.
 - Several windows (see "Several windows" above): call `Start()` on both apps, then
   `while ($running) { $main.Step(50); $editor.Step(50) }` instead of `Run()`, and `Close()` both
   at the end. With `OpenNative()` your loop also watches the returned process (`HasExited`).
@@ -670,21 +764,23 @@ pwsh -NoProfile -File powershell/examples/Start-DemoReportUi.ps1
 
 How it works, to copy for your own script:
 
-- The script runs in `Start-Job`; the runner keeps its own loop of `Step(200)` and a look at the
-  job, so the form stays responsive.
-- Log lines come from the job's Information stream (`Write-Host` inside `Write-Log`), the
-  progress bar from its last `Write-Progress` record. Errors go to the log as `ERROR:` lines.
-- The script always runs with `-Modus Automatic` (no `Read-Host` in a job). Without debug mode
-  the form asks once before it starts.
+- The runner builds the parameters from the form and calls `StartRun`; progress, log, result and
+  the hard stop come from the library (see "Long runs" above, also for the limits).
+- Log lines are what the script writes with `Write-Host` (inside its `Write-Log`), the progress bar
+  is its `Write-Progress`.
+- The script always runs with `-Modus Automatic`, because it cannot ask. Without debug mode the
+  form asks once before it starts.
 - Cancel creates `DemoReport.cancel` in the output folder; the script checks for it before each
-  item and stops cleanly (pending file written). If the job still runs 10 seconds later, the
-  runner calls `Stop-Job`.
+  item and stops cleanly (pending file written).
+- Ctrl+C in the console during a run cancels the script in the same way before the GUI ends.
 - The result line shows Done, Cancelled, Failed (with exit code) or Stopped and the report path.
+
+A smaller script to look at is `Test-DemoDevice.ps1`, which the PowerShell catalog runs on its
+Tables tab.
 
 Needs PowerShell 7 on the machine that runs it. Where only Windows PowerShell 5.1 is available,
 `Show-Command .\Get-DemoReport.ps1` gives a plain parameter form without progress or log.
-Tested on Linux only (`tests/Test-DemoReportUi.ps1`); Windows and the hard `Stop-Job` after
-10 seconds are untested.
+Tested on Linux only (`tests/Test-DemoReportUi.ps1`); Windows and macOS are untested.
 
 ## Go library
 

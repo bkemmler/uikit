@@ -17,7 +17,6 @@ Flächen und Überlagerungen kommen nie (R1.2).
 | Nr. | Thema | Beschreibung | Nächster Schritt | Wartet auf |
 |---|---|---|---|---|
 | OP5 | Startmaske aus einem PowerShell-Skript | Formular aus dem `param()`-Block erzeugen: `[switch]` wird Schalter, `ValidateSet` Auswahlliste, `Mandatory` Pflichtfeld | Grill-Runde, dann Generator. Meine Empfehlung als erster Punkt | ein zweites echtes Skript (Abschnitt 13) |
-| OP7 | Hilfe für lange Läufe | Fortschritt, Protokoll, Abbrechen und Endstand als fertiger Baustein in Python und PowerShell | aus `Start-DemoReportUi.ps1` herausziehen | Entscheidung |
 
 ## 3 Wünsche aus den Projekten
 
@@ -64,7 +63,6 @@ Flächen und Überlagerungen kommen nie (R1.2).
 | OP33 | Pilot-Umstellungen der Projekte | R10.3, R10.5, R10.6 |
 | OP34 | `geometry` beim Verbinden | R5.17 |
 | OP35 | Fenster mit `on_close` und `hidden` | R3.47 |
-| OP36 | Notbremse nach 10 s beim Abbrechen eines Skripts | R13.5 |
-| OP38 | Drucken aus Chrome oder Edge | R14.5 |
+| OP38 | Drucken, Tabellenfilter und „Als CSV speichern“ in Chrome oder Edge | R14.5, R14.12, R14.13 |
 | OP39 | Zwei native Fenster gleichzeitig, Tray nur im Hauptfenster | R14.6 |
 | OP40 | Brücke mit der echten Dashboard-Erweiterung | R14.9 |

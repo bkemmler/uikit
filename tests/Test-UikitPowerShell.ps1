@@ -10,7 +10,8 @@ Exit code 0: all checks passed; 1: at least one failed.
 .EXAMPLE
 pwsh -NoProfile -File tests/Test-UikitPowerShell.ps1
 .NOTES
-Version 0.2.0
+Version 0.3.0
+0.3.0 - long runs: end, failure, cancel, hard stop, Close during a run
 0.2.0 - inputs inside repeat, one and two levels
 0.1.0 - first version
 #>
@@ -286,8 +287,96 @@ try {
         Assert-Equal (Receive-Message $c)['code'] 'bad_message' "no entry or not an input: '$path' is refused"
     }
     Assert-Equal ((ConvertTo-Json -InputObject $script:app.State -Depth 20).Contains('bad')) $false 'refused changes did not touch the state'
+    $script:app.Close()
+
+    # ---- long runs --------------------------------------------------------------------
+    $folder = Join-Path $tmp "uikit_ps_runs_$PID"
+    $null = New-Item -ItemType Directory -Path $folder -Force
+    $scripts = @{
+        good = 'param([int]$Count) foreach ($i in 1..$Count) { Write-Host "line $i" }
+            Write-Progress -Activity a -Status half -PercentComplete 50; Start-Sleep -Milliseconds 600
+            Write-Error soft -ErrorAction Continue; "first"; "report.csv"; exit 0'
+        code = 'Write-Progress -Activity a -Status "how long?"; "partial.csv"; exit 3'
+        throws = 'throw "no connection"'
+        polite = 'param($File) Write-Host ready; while (-not (Test-Path -LiteralPath $File)) { Start-Sleep -Milliseconds 50 }; "part.csv"'
+        deaf = 'Write-Host ready; try { Start-Sleep -Seconds 120 } finally { Set-Content -LiteralPath "$PSCommandPath.pending" -Value left }'
+        stuck = 'Write-Host ready; try { Start-Sleep -Seconds 120 } finally { [System.Threading.Thread]::Sleep(120000) }'
+        dies = 'Stop-Process -Id $PID -Force'
+    }
+    foreach ($name in $scripts.Keys) { Set-Content -LiteralPath (Join-Path $folder "$name.ps1") -Value $scripts[$name] }
+    $path = { param($name) Join-Path $folder "$name.ps1" }
+    $cancel = Join-Path $folder 'stop.cancel'
+    $doc = @{ uikit = 1; root = @{ type = 'window'; title = 'Runs'; children = @(@{ type = 'text'; text = '{run.phase}' }) } }
+    $script:app = New-UikitApp -Template (Join-Path $tmp 'not-there.ui.json') -Document $doc -State @{ run = @{ folder = 'own' } } -LogPath $logFile
+    $null = $script:app.Start()
+
+    function Wait-State {
+        # Step the application until the state value is there; returns the seconds it took.
+        param([string]$Path, $Value)
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        while ($script:app.Get($Path) -cne $Value) {
+            if ($watch.Elapsed.TotalSeconds -gt 30) { throw "timeout: $Path is '$($script:app.Get($Path))', not '$Value'" }
+            $script:app.Step(50)
+        }
+        $watch.Elapsed.TotalSeconds
+    }
+
+    $c = (Connect-Renderer).Client
+    # all at once: runs in different areas do not disturb each other, and the hard stop takes 10 s
+    Assert-Equal $script:app.StartRun('run', (& $path 'good'), @{ Count = 250 }) $true 'a run starts'
+    Assert-Equal (Receive-Message $c)['ops'][0]['path'] 'run.running' 'the renderer sees the start'
+    Assert-Equal $script:app.StartRun('run', (& $path 'good'), @{ Count = 1 }) $false 'a second start in the same area is refused'
+    foreach ($name in 'code', 'throws', 'dies') { $null = $script:app.StartRun("jobs.$name", (& $path $name), @{}) }
+    $null = $script:app.StartRun('jobs.deaf', (& $path 'deaf'), @{}, $cancel)
+    $null = $script:app.StartRun('jobs.nofile', (& $path 'deaf'), $null)
+    $null = $script:app.StartRun('jobs.stuck', (& $path 'stuck'), $null)
+    foreach ($name in 'deaf', 'nofile', 'stuck') { $null = Wait-State "jobs.$name.last" 1 }
+    $null = $script:app.CancelRun('jobs.stuck')
+    Assert-Equal $script:app.CancelRun('jobs.deaf') $true 'a run can be cancelled'
+    Assert-Equal @($script:app.Get('jobs.deaf.phase'), (Test-Path -LiteralPath $cancel)) @('cancelling', $true) 'cancelling creates the cancel file'
+    $deaf = [System.Diagnostics.Stopwatch]::StartNew()
+    $null = $script:app.CancelRun('jobs.nofile')
+    Assert-Equal ((Wait-State 'jobs.nofile.phase' 'stopped') -lt 5) $true 'without a cancel file a run is stopped at once'
+    Assert-Equal (Test-Path -LiteralPath "$(& $path 'deaf').pending") $true 'its finally block still ran'
+    $null = Wait-State 'jobs.stuck.phase' 'stopped'
+    Assert-Equal ($deaf.Elapsed.TotalSeconds -lt 8) $true 'a script stuck in its finally block is killed'
+
+    $null = Wait-State 'run.running' $false
+    $run = $script:app.Get('run')
+    Assert-Equal @($run['phase'], $run['percent'], $run['status'], $run['result'], $run['exit_code'], $run['folder']) @('done', 100, 'half', 'report.csv', 0, 'own') 'end of a good run'
+    Assert-Equal @($run['log'].Count, $run['last'], $run['log'][199]['nr'], $run['log'][198]['line']) @(200, 251, 251, 'line 250') 'the last 200 log lines, newest last'
+    Assert-Equal $run['log'][199]['line'].StartsWith('ERROR: ') $true 'errors of the script are in the log'
+    $null = Wait-State 'jobs.code.running' $false
+    $run = $script:app.Get('jobs.code')
+    Assert-Equal @($run['phase'], $run['percent'], $run['status'], $run['result'], $run['exit_code']) @('failed', 0, 'how long?', 'partial.csv', 3) 'exit code not 0: failed'
+    $null = Wait-State 'jobs.throws.running' $false
+    $run = $script:app.Get('jobs.throws')
+    Assert-Equal @($run['phase'], $run['result'], $run['exit_code'], $run['log'][0]['line']) @('failed', 'no connection', $null, 'ERROR: no connection') 'a script that throws: failed with its message'
+    $null = Wait-State 'jobs.dies.running' $false
+    Assert-Equal $script:app.Get('jobs.dies.phase') 'failed' 'a script whose process is killed: failed'
+
+    $null = Wait-State 'jobs.deaf.phase' 'stopped'
+    Assert-Equal ($deaf.Elapsed.TotalSeconds -ge 10 -and $deaf.Elapsed.TotalSeconds -lt 15) $true "a script that ignores the cancel file is stopped after 10 s (took $($deaf.Elapsed.TotalSeconds))"
+    Assert-Equal (Test-Path -LiteralPath $cancel) $false 'the cancel file is gone after the run'
+    Assert-Equal $script:app.CancelRun('jobs.deaf') $false 'nothing to cancel after the end'
+
+    Set-Content -LiteralPath $cancel -Value ''   # left over: must not cancel the new run
+    $null = $script:app.StartRun('run', (& $path 'polite'), @{ File = $cancel }, $cancel)
+    $null = Wait-State 'run.last' 1
+    Assert-Equal @($script:app.Get('run.phase'), (Test-Path -LiteralPath $cancel)) @('running', $false) 'a cancel file left over is removed before the start'
+    $null = $script:app.CancelRun('run')
+    $null = Wait-State 'run.running' $false
+    Assert-Equal @($script:app.Get('run.phase'), $script:app.Get('run.result')) @('cancelled', 'part.csv') 'a script that sees the cancel file ends as cancelled'
+
+    $null = $script:app.StartRun('run', (& $path 'polite'), @{ File = $cancel }, $cancel)
+    $null = Wait-State 'run.last' 1
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $script:app.Close()
+    Assert-Equal @($script:app.Get('run.phase'), ($watch.Elapsed.TotalSeconds -lt 5)) @('cancelled', $true) 'Close cancels a run and waits for it'
+    Assert-Equal $script:app.Runs.Count 0 'no run is left'
 } finally {
     if ($script:app) { $script:app.Close() }
+    if ((Test-Path variable:folder) -and (Test-Path -LiteralPath $folder)) { Remove-Item -LiteralPath $folder -Recurse -Force }
 }
 
 Write-Host "$($script:checks) checks, $($script:failed) failed"

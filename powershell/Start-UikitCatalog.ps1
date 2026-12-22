@@ -20,7 +20,8 @@ pwsh -NoProfile -File powershell/Start-UikitCatalog.ps1
 .EXAMPLE
 pwsh -NoProfile -File powershell/Start-UikitCatalog.ps1 -Native
 .NOTES
-Version 0.2.0
+Version 0.3.0
+0.3.0 - check run with Start and Cancel (job.start, job.cancel) instead of job.step
 0.2.0 - editable cells in the devices table (device.edit)
 0.1.0 - first version
 #>
@@ -65,6 +66,7 @@ function Remove-WebOnlyTab {
 }
 
 $statePath = Join-Path $catalog 'state.json'
+$cancelFile = Join-Path ([System.IO.Path]::GetTempPath()) "uikit-catalog-$PID.cancel"
 $document = $null
 $renderer = 'web'
 if ($Native) {
@@ -110,6 +112,13 @@ try {
             foreach ($device in $devices) { if ($device['id'] -eq $data['row_key']) { $device[$key] = $value } }
             $app.Set('devices', $devices)
         })
+    # a long run: the script knows nothing of uikit and runs in its own process
+    $app.On('job.start', {
+            param($data, $app)
+            $params = @{ StatePath = $statePath; CancelFile = $cancelFile }
+            $null = $app.StartRun('job', (Join-Path $PSScriptRoot 'examples' 'Test-DemoDevice.ps1'), $params, $cancelFile)
+        })
+    $app.On('job.cancel', { param($data, $app) $null = $app.CancelRun('job') })
     # 100,000 rows that exist only as a formula: the renderer never gets more than it shows
     $app.Rows('log', {
             param($offset, $count, $sort)

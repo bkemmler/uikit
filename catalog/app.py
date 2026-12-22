@@ -17,6 +17,7 @@ import logging
 import random
 import sys
 import threading
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -155,10 +156,25 @@ def main():
         app.update({"form": copy.deepcopy(initial_form), "err": {"name": "", "kind": ""}})
         app.focus("name")
 
-    @app.on("job.step")
-    def job_step(data):  # none -> 0 -> 25 ... 100 -> none: shows the indeterminate state too
-        pct = app.get("job.pct")
-        app.set("job.pct", 0 if pct is None else None if pct >= 100 else pct + 25)
+    def check_devices(run):  # runs in the background; only pretends to ask the devices
+        devices, online = app.get("devices"), 0
+        time.sleep(1)  # no progress yet: the bar shows "duration unknown"
+        for n, d in enumerate(devices, 1):
+            if run.cancelled:  # nothing else stops the run
+                break
+            run.progress(100 * n / len(devices), d["name"])
+            run.log(f"{d['name']}: {d['state']}")
+            online += d["state"] == "online"
+            time.sleep(0.1)
+        return f"{online}/{len(devices)}"
+
+    @app.on("job.start")
+    def job_start(data):
+        app.start_run("job", check_devices)
+
+    @app.on("job.cancel")
+    def job_cancel(data):
+        app.cancel_run("job")
 
     @app.route("/healthz", public=True)
     def healthz(request):  # own HTTP path, e.g. for a monitoring system

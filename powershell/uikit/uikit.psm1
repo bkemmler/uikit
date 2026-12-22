@@ -9,7 +9,8 @@
 #     $app.On('count.up', { param($data, $app) $app.Set('count', $app.Get('count') + 1) })
 #     $app.Run()
 #
-# Version 0.2.0
+# Version 0.3.0
+# 0.3.0 - long runs: StartRun and CancelRun run an unchanged script in its own process
 # 0.2.0 - inputs inside repeat reach the application, also in nested lists
 # 0.1.0 - first version: template check, state, events, paged rows, web files, native start
 
@@ -21,6 +22,8 @@ $script:Protocol = 1
 $script:MaxMessage = 1MB   # renderer messages are small; anything bigger is refused
 $script:MaxRows = 1000
 $script:SendTimeoutMs = 5000
+$script:RunLines = 200          # log lines of a long run kept in the state
+$script:RunGraceSeconds = 10    # a cancelled run gets this long before it is stopped hard
 $script:Mime = @{ '.html' = 'text/html'; '.js' = 'text/javascript'; '.css' = 'text/css'; '.json' = 'application/json'
     '.svg' = 'image/svg+xml'; '.png' = 'image/png'; '.woff2' = 'font/woff2'; '.md' = 'text/markdown' }
 
@@ -250,6 +253,7 @@ class UikitApp {
     hidden [System.Net.HttpListener]$Listener
     hidden [object]$ContextTask
     hidden [bool]$Stopped
+    hidden [System.Collections.Generic.Dictionary[string, hashtable]]$Runs = [System.Collections.Generic.Dictionary[string, hashtable]]::new()
 
     hidden [void] Log([string]$level, [string]$text) {
         Write-Log -Level $level -Message $text -Path $this.LogPath
@@ -430,6 +434,143 @@ class UikitApp {
     # Tell renderers that the rows of a paged table changed; they request them again.
     [void] RefreshRows([string]$tableId) {
         $this.Broadcast(@{ type = 'rows'; id = $tableId; reset = $true; offset = 0; total = 0; rows = @() }, $null)
+    }
+
+    # ---- long runs --------------------------------------------------------------------
+
+    [bool] StartRun([string]$area, [string]$scriptPath, [System.Collections.IDictionary]$params) {
+        return $this.StartRun($area, $scriptPath, $params, '')
+    }
+
+    # Run a script in its own process and show it in the state below $area: running, phase
+    # (running, cancelling, done, cancelled, failed, stopped), percent and status (Write-Progress),
+    # log (last 200 lines of Write-Host and errors, @{ nr; line }), last (nr of the newest),
+    # result (last output of the script or the error that ended it) and exit_code. $cancelFile: a
+    # file the script looks for in its loop; CancelRun creates it. Returns $false and does nothing
+    # if a run in this area is still going. Call it from a handler: before Run() nothing
+    # catches Ctrl+C, which would then kill the script and leave pwsh hanging.
+    [bool] StartRun([string]$area, [string]$scriptPath, [System.Collections.IDictionary]$params, [string]$cancelFile) {
+        if (-not $area) { throw 'area must not be empty' }
+        if ($this.Runs.ContainsKey($area)) { return $false }
+        $file = (Resolve-Path -LiteralPath $scriptPath).ProviderPath
+        if ($cancelFile) {
+            $cancelFile = [System.IO.Path]::GetFullPath($cancelFile, (Get-Location -PSProvider FileSystem).ProviderPath)
+            if (Test-Path -LiteralPath $cancelFile) { Remove-Item -LiteralPath $cancelFile }   # left over from an earlier run
+        }
+        if ($null -eq $params) { $params = @{} }
+        # Not Start-Job: a job whose process dies stays 'Running' and keeps pwsh from ending.
+        $process = [System.Management.Automation.Runspaces.PowerShellProcessInstance]::new()
+        $space = [runspacefactory]::CreateOutOfProcessRunspace([System.Management.Automation.Runspaces.TypeTable]::LoadDefaultTypeFiles(), $process)
+        $space.Open()
+        $shell = [powershell]::Create()
+        $shell.Runspace = $space
+        $null = $shell.AddScript({
+                param($folder, $path, $params)
+                Set-Location -LiteralPath $folder
+                $out = & $path @params
+                # $? is false after 'exit <not 0>'; $LASTEXITCODE alone may come from a program the script called
+                $code = if ($?) { 0 } else { [int]$LASTEXITCODE }
+                [pscustomobject]@{ Result = "$(@($out) | Select-Object -Last 1)"; ExitCode = $code }
+            }.ToString()).AddArgument((Get-Location -PSProvider FileSystem).ProviderPath).AddArgument($file).AddArgument($params)
+        $nothing = [System.Management.Automation.PSDataCollection[psobject]]::new()
+        $nothing.Complete()
+        $output = [System.Management.Automation.PSDataCollection[psobject]]::new()
+        $this.Runs[$area] = @{ Process = $process; Space = $space; Shell = $shell; Output = $output; Handle = $shell.BeginInvoke($nothing, $output)
+            CancelFile = $cancelFile; StopAt = $null; KillAt = $null; Info = 0; Errors = 0; Progress = 0
+            Nr = 0; Log = [System.Collections.Generic.List[object]]::new() }
+        $this.Update([ordered]@{ "$area.running" = $true; "$area.phase" = 'running'; "$area.percent" = $null; "$area.status" = ''
+                "$area.log" = @(); "$area.last" = $null; "$area.result" = ''; "$area.exit_code" = $null })
+        $this.Log('INFO', "run ${area}: started $file")
+        return $true
+    }
+
+    # Stop the run in this area: create its cancel file and stop it hard if it has not ended
+    # 10 s later; without a cancel file at once. Returns $false if nothing runs there.
+    [bool] CancelRun([string]$area) {
+        if (-not $this.Runs.ContainsKey($area)) { return $false }
+        $run = $this.Runs[$area]
+        if ($null -ne $run.StopAt) { return $true }
+        $run.StopAt = [DateTime]::UtcNow
+        if ($run.CancelFile) {
+            try {
+                $null = New-Item -ItemType File -Path $run.CancelFile -Force
+                $run.StopAt = $run.StopAt.AddSeconds($script:RunGraceSeconds)
+            } catch { $this.Log('ERROR', "run ${area}: cannot create $($run.CancelFile), stopping it hard: $($_.Exception.Message)") }
+        }
+        $this.Set("$area.phase", 'cancelling')
+        $this.Log('INFO', "run ${area}: cancel requested")
+        return $true
+    }
+
+    # Copy new log lines and progress of all runs into the state; end those that are over.
+    hidden [void] PollRuns() {
+        foreach ($area in @($this.Runs.Keys)) {
+            $run = $this.Runs[$area]
+            # before reading, so that nothing written last is lost
+            $dead = $run.Process.Process.HasExited -and -not $run.Handle.IsCompleted
+            $ended = $dead -or $run.Handle.IsCompleted
+            if (-not $ended -and $null -ne $run.KillAt -and [DateTime]::UtcNow -ge $run.KillAt) {
+                $run.Process.Process.Kill($true)
+            } elseif (-not $ended -and $null -eq $run.KillAt -and $null -ne $run.StopAt -and [DateTime]::UtcNow -ge $run.StopAt) {
+                $this.Log('WARN', "run ${area}: stopping it hard")
+                $null = $run.Shell.BeginStop($null, $null)   # its finally blocks still run
+                $run.KillAt = [DateTime]::UtcNow.AddSeconds(2)
+            }
+            $streams = $run.Shell.Streams
+            $news = [ordered]@{}
+            $lines = [System.Collections.Generic.List[string]]::new()
+            for (; $run.Info -lt $streams.Information.Count; $run.Info++) { $lines.Add("$($streams.Information[$run.Info].MessageData)") }
+            for (; $run.Errors -lt $streams.Error.Count; $run.Errors++) { $lines.Add("ERROR: $($streams.Error[$run.Errors])") }
+            $reason = ''
+            $end = $run.Shell.InvocationStateInfo
+            if ($dead) { $reason = 'the process of the script has ended unexpectedly' }
+            elseif ($ended -and "$($end.State)" -eq 'Failed' -and $null -ne $end.Reason) { $reason = $end.Reason.Message }
+            if ($reason) { $lines.Add("ERROR: $reason") }
+            if ($lines.Count -gt 0) {
+                foreach ($line in $lines) { $run.Nr++; $run.Log.Add(@{ nr = $run.Nr; line = $line }) }
+                if ($run.Log.Count -gt $script:RunLines) { $run.Log.RemoveRange(0, $run.Log.Count - $script:RunLines) }
+                $news["$area.log"] = $run.Log.ToArray()
+                $news["$area.last"] = $run.Nr   # selecting the newest line scrolls it into view
+            }
+            $count = $streams.Progress.Count
+            if ($count -gt $run.Progress) {
+                $run.Progress = $count
+                $record = $streams.Progress[$count - 1]
+                if ($record.RecordType -ne 'Completed') {
+                    $news["$area.percent"] = $null
+                    if ($record.PercentComplete -ge 0) { $news["$area.percent"] = $record.PercentComplete }
+                    $news["$area.status"] = $record.StatusDescription
+                }
+            }
+            if ($ended) {
+                $outcome = $null
+                if ($run.Output.Count -gt 0) { $outcome = $run.Output[$run.Output.Count - 1] }
+                $phase = 'done'
+                if ("$($end.State)" -eq 'Stopped' -or ($dead -and $null -ne $run.StopAt)) { $phase = 'stopped' }
+                elseif ($null -eq $outcome -or $outcome.ExitCode -ne 0) { $phase = 'failed' }
+                elseif ($null -ne $run.StopAt) { $phase = 'cancelled' }
+                $news["$area.running"] = $false
+                $news["$area.phase"] = $phase
+                $news["$area.result"] = $reason
+                if ($null -ne $outcome) {
+                    $news["$area.result"] = $outcome.Result
+                    $news["$area.exit_code"] = $outcome.ExitCode
+                }
+                # without a number the bar would go on moving after the end
+                $percent = $this.Get("$area.percent")
+                if ($news.Contains("$area.percent")) { $percent = $news["$area.percent"] }
+                if ($phase -eq 'done') { $percent = 100 } elseif ($null -eq $percent) { $percent = 0 }
+                $news["$area.percent"] = $percent
+                $null = $this.Runs.Remove($area)
+                $run.Space.CloseAsync()   # ends the process; needed for a dead one too, or pwsh would not end
+                if ($null -ne $run.StopAt -and $run.CancelFile -and (Test-Path -LiteralPath $run.CancelFile)) {
+                    # left there it would cancel the next run from the console
+                    Remove-Item -LiteralPath $run.CancelFile -ErrorAction SilentlyContinue
+                }
+                $this.Log('INFO', "run ${area}: $phase, exit code $($news["$area.exit_code"])")
+            }
+            if ($news.Count -gt 0) { $this.Update($news) }
+        }
     }
 
     # ---- handlers ---------------------------------------------------------------------
@@ -713,8 +854,10 @@ class UikitApp {
         return $this.Url
     }
 
-    # Handle what arrived: wait at most $timeoutMs for the first request or message.
+    # Handle what arrived: wait at most $timeoutMs for the first request or message. Also picks
+    # up what long runs wrote since the last call.
     [void] Step([int]$timeoutMs) {
+        $this.PollRuns()
         if ($null -eq $this.Listener) { return }
         $tasks = [System.Collections.Generic.List[System.Threading.Tasks.Task]]::new()
         $tasks.Add($this.ContextTask)
@@ -758,6 +901,7 @@ class UikitApp {
     # Ctrl+C or, with the native renderer, until its window is closed.
     [void] Run([bool]$openBrowser) {
         $null = $this.Start()
+        $keys = $false
         try {
             $full = $this.Url
             if ($this.Token) { $full += "#token=$($this.Token)" }
@@ -772,6 +916,18 @@ class UikitApp {
                 if (-not $opened) { Write-Host "Open in the browser: $full" }
             }
             while (-not $this.Stopped) {
+                # The terminal sends Ctrl+C to the process of a run too, which would die without
+                # cleaning up. So read it as a key while a run is going, and cancel properly.
+                # shortcut: not with redirected input or an own loop around Step(), there the script
+                # still dies at once; read the key in Step() if someone needs that.
+                if (-not [Console]::IsInputRedirected -and $keys -ne ($this.Runs.Count -gt 0)) {
+                    $keys = -not $keys
+                    [Console]::TreatControlCAsInput = $keys
+                }
+                while ($keys -and [Console]::KeyAvailable) {
+                    $key = [Console]::ReadKey($true)
+                    if ($key.Key -eq 'C' -and $key.Modifiers -eq 'Control') { $this.Stopped = $true }
+                }
                 $this.Step(200)
                 if ($null -ne $window -and $window.HasExited) {
                     $level = 'INFO'
@@ -782,12 +938,19 @@ class UikitApp {
             }
         } finally {
             $this.Close()
+            if ($keys) { [Console]::TreatControlCAsInput = $false }
         }
     }
 
-    # End the session: tell the renderers and stop listening.
+    # End the session: cancel long runs (they are stopped hard after 10 s), tell the renderers
+    # and stop listening.
     [void] Close() {
         $this.Stopped = $true
+        foreach ($area in @($this.Runs.Keys)) { $null = $this.CancelRun($area) }
+        while ($this.Runs.Count -gt 0) {
+            $this.PollRuns()
+            Start-Sleep -Milliseconds 50
+        }
         $this.Broadcast(@{ type = 'close' }, $null)
         foreach ($conn in $this.Conns.ToArray()) { $this.Drop($conn) }
         if ($null -ne $this.Listener) {
@@ -817,6 +980,11 @@ function New-UikitApp {
       Rows(tableId, { param($offset, $count, $sort) ... })  provider for a paged table; returns
                                                     @{ total = <count of all rows>; rows = @(...) }
       RefreshRows(tableId)            paged rows changed; renderers request them again
+      StartRun(area, scriptPath, params [, cancelFile])  run an unchanged script in its own process
+                                      and show progress, log and result in the state below area;
+                                      $false if one is still running there
+      CancelRun(area)                 create the cancel file, stop hard after 10 s (without a
+                                      cancel file at once)
       SetLang(lang), SetMode(mode)    switch language or light/dark/system for all renderers
       Load([document])                read template, theme and language files again
       Run([openBrowser])              start, open browser or native window, block until Close() or Ctrl+C

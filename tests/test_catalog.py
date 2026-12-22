@@ -56,6 +56,14 @@ class CatalogTest(unittest.TestCase):
         self.client.send({"type": "rows_request", "id": "log", "offset": 0, "count": 2, "sort": {"key": "nr", "dir": "desc"}})
         self.assertEqual([r["nr"] for r in self.client.recv()["rows"]], [100_000, 99_999])
 
+    def test_check_run_done_and_cancelled(self):
+        phases, job = self.client.catalog_job()
+        self.assertEqual((phases, job["percent"], job["result"]), (["running", "done"], 100, "30/40"))
+        self.assertEqual((len(job["log"]), job["last"], job["log"][1]["line"]), (40, 40, "nas01: online"))
+        phases, job = self.client.catalog_job(cancel=True)
+        self.assertEqual(phases, ["running", "cancelling", "cancelled"])
+        self.assertLess(job["percent"], 100)
+
     def test_quit_ends_session_and_process(self):
         self.assertEqual(self.event("app.quit")["type"], "close")
         self.assertEqual(self.proc.wait(timeout=10), 0)
