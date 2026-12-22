@@ -2678,7 +2678,7 @@ impl eframe::App for Rt {
 impl Rt {
     /// Everything inside the window: bars, toast, body and dialogs.
     fn page(&mut self, ui: &mut egui::Ui) {
-        let (start, size) = (Instant::now(), ui.max_rect().size());
+        let (start, size) = (Instant::now(), ui.ctx().content_rect().size());
         let nodes = self.nodes.clone();
         // R14.3: Enter, Escape and Tab belong to the open cell, before shortcuts and dialogs see them
         if let Some(e) = &mut self.editing {
@@ -3485,7 +3485,7 @@ mod tests {
             json!([
                 {"type": "button", "id": "geheim_diag", "text": "geheim diag", "diagnostics": true},
                 {"type": "text", "text": "{geheim.x}"},
-                {"type": "input", "id": "geheim_in", "value": "{geheim.in}", "on_change": "geheim_change"},
+                {"type": "input", "id": "geheim_in", "label": "geheim label", "value": "{geheim.in}", "on_change": "geheim_change"},
                 {"type": "button", "id": "geheim_go", "text": "geheim go", "on_click": "geheim_go"},
                 {"type": "table", "id": "geheim_t", "rows": "{geheim.rows}", "on_select": "geheim_select", "columns": [
                     {"key": "geheim_key", "title": "geheim title"}, {"key": "id", "title": "geheim id"}]}]),
