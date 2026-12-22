@@ -233,7 +233,7 @@ func TestWriteProtection(t *testing.T) {
 		allowed, good, bad    []string
 	}{
 		{"progress", `{"type": "column", "children": [{"type": "progress", "value": "{p}"}, {"type": "input", "value": "{q}"},
-			{"type": "table", "selected": "{s}"}]}`, `{}`, []string{"q", "s"}, []string{"q", "s"}, []string{"p", "", "q.x"}},
+			{"type": "table", "selected": "{s}", "view": "{v.t}"}]}`, `{}`, []string{"q", "s", "v.t"}, []string{"q", "s", "v.t"}, []string{"p", "", "q.x", "v"}},
 		{"repeat", `[{"type": "repeat", "items": "{rows}", "children": [{"type": "input", "value": "{.name}"},
 			{"type": "input", "value": "{.}"}, {"type": "input", "value": "{q}"}]}]`, `{"rows": [{"name": "a"}, {"name": "b"}]}`,
 			[]string{"q", "rows.*", "rows.*.name"}, []string{"rows.1.name", "rows.0", "q"},

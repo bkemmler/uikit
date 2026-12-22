@@ -49,6 +49,7 @@ def main():
     parser.add_argument("--users", type=Path, help="user file: switch the login option on (tools/uikit_user.py)")
     parser.add_argument("--host", default="127.0.0.1", help="address to listen on (default: this computer only)")
     parser.add_argument("--tls", nargs=2, metavar=("CERT", "KEY"), help="certificate and key file: serve https")
+    parser.add_argument("--view", type=Path, default=HERE / "view.json", help="file that remembers column widths, sorting and splitter (default: catalog/view.json)")
     parser.add_argument("--verbose", action="store_true", help="debug log")
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -62,6 +63,7 @@ def main():
     except (ValueError, OSError) as e:  # broken template, user file or certificate: one line, no traceback
         sys.exit(f"catalog: {e}")
     maximized = [False]  # Alt+3 toggles it
+    app.keep("me.view", args.view)  # column widths, sorting and splitter position survive a restart
 
     @app.on("about.open")
     def about_open(data):
@@ -127,6 +129,11 @@ def main():
         devices = sorted(app.get("devices"), key=lambda d: (d.get(key) is None, d.get(key) or 0 if key in ("id", "ms") else str(d.get(key))),
                          reverse=data.get("dir") == "desc")
         app.set("devices", devices)
+
+    @app.on("view.reset")
+    def view_reset(data):  # the window sends no on_sort for this: put the rows back as well
+        app.set("me.view", {})
+        app.set("devices", sorted(app.get("devices"), key=lambda d: d["id"]))
 
     @app.on("device.edit")
     def device_edit(data):  # a cell writes nothing itself: check key and value here, whatever is not stored keeps its old value

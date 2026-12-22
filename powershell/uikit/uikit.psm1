@@ -9,7 +9,8 @@
 #     $app.On('count.up', { param($data, $app) $app.Set('count', $app.Get('count') + 1) })
 #     $app.Run()
 #
-# Version 0.3.0
+# Version 0.4.0
+# 0.4.0 - the renderer may write view (column widths, sorting, divider position)
 # 0.3.0 - long runs: StartRun and CancelRun run an unchanged script in its own process
 # 0.2.0 - inputs inside repeat reach the application, also in nested lists
 # 0.1.0 - first version: template check, state, events, paged rows, web files, native start
@@ -169,7 +170,7 @@ function Get-UikitElement {
 }
 
 function Get-UikitWritablePath {
-    # State paths the renderer may change: bindings in the properties value, selected, open
+    # State paths the renderer may change: bindings in the properties value, selected, open, view
     # (not in display-only elements such as progress).
     param($Node, [string]$Key)
     if ($Node -is [System.Collections.IDictionary]) {
@@ -185,7 +186,7 @@ function Get-UikitWritablePath {
         }
         foreach ($entry in $Node.GetEnumerator()) { Get-UikitWritablePath -Node $entry.Value -Key $entry.Key }
     } elseif ($Node -is [string]) {
-        if ($Key -cin 'value', 'selected', 'open' -and $Node.Length -gt 2 -and $Node.StartsWith('{')) {
+        if ($Key -cin 'value', 'selected', 'open', 'view' -and $Node.Length -gt 2 -and $Node.StartsWith('{')) {
             $Node.Substring(1, $Node.Length - 2)
         }
     } elseif ($Node -is [System.Collections.IList]) {

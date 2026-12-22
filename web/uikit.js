@@ -253,6 +253,12 @@ function change(binding, value) {
   return true;
 }
 
+// view (R14.15): what the user arranged in a table or split. It may come from an old file, so
+// everything read from it is checked where it is used; what does not fit is as in the template.
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const viewOf = (el) => { const v = el.view && read(el.view); return isObject(v) ? v : {}; };
+const remember = (el, part) => !!el.view && change(el.view, { ...viewOf(el), ...part });
+
 function event(el, name, data) {
   if (el._index !== undefined) data = { ...data, index: el._index, indexes: el._indexes }; // inside repeat
   if (name) send({ type: 'event', name, source: el.id, data });
@@ -452,7 +458,25 @@ const ELEMENTS = {
   },
 
   split(el, scope) {
-    const split = h('wa-split-panel', '', { position: (el.ratio ?? 0.5) * 100, orientation: el.orientation ?? 'horizontal' });
+    const split = h('wa-split-panel', '', { orientation: el.orientation ?? 'horizontal' });
+    const place = () => {
+      const { ratio } = viewOf(el);
+      split.position = (typeof ratio === 'number' && ratio >= 0.1 && ratio <= 0.9 ? ratio : el.ratio ?? 0.5) * 100;
+    };
+    if (el.view) {
+      watch([core.bindingPath(el.view)], place);
+      const save = () => {
+        const { position } = split;
+        if (!(position > 0 && position < 100)) return; // collapsed: only in this window, Enter opens it again
+        const ratio = Math.round(Math.max(10, Math.min(90, position)) * 10) / 1000;
+        if (position !== start && remember(el, { ratio })) place();
+      };
+      let start; // only what the user moved is kept, not a size the component calculates itself
+      const onDivider = (e) => e.composedPath().includes(split.divider);
+      split.addEventListener('pointerdown', (e) => { if (onDivider(e)) { start = split.position; onRelease(save); } });
+      split.addEventListener('keydown', (e) => { if (onDivider(e)) start = split.position; }, true);
+      split.addEventListener('keyup', (e) => onDivider(e) && save());
+    } else place();
     el.children.forEach((child, i) => {
       const pane = h('div', 'uk-pane', { slot: i ? 'end' : 'start' });
       pane.append(render(child, scope));
@@ -727,7 +751,8 @@ const ELEMENTS = {
     let selected = null;
     let pending = null; // open rows_request: { offset, resolve }
     let total = 0; // rows of a paged table, loaded or not
-    let lastSort = JSON.stringify({ key: null, dir: 'none' });
+    const NO_SORT = { key: null, dir: 'none' };
+    let lastSort = JSON.stringify(NO_SORT);
 
     const list = () => tab.getRows(el.tree ? 'display' : 'active'); // display: with the open child rows
     const rowOf = (k) => list().find((r) => keyOf(r) === k);
@@ -858,6 +883,32 @@ const ELEMENTS = {
       hold(showColumns);
       if (filtering()) hold(reload); // only visible columns are searched
     });
+    const widths = () => Object.fromEntries(el.columns.map((c) => [c.key, viewOf(el).widths?.[c.key]])
+      .filter(([, w]) => typeof w === 'number' && w >= 20 && w <= 4000));
+    const widthOf = (c) => widths()[c.key] ?? c.width;
+    const sortOf = () => {
+      const s = viewOf(el).sort;
+      const fits = el.columns.some((c) => c.sortable && c.key === s?.key) && ['asc', 'desc'].includes(s.dir);
+      return fits ? { key: s.key, dir: s.dir } : NO_SORT;
+    };
+    // Changed here, in another window or by the application. on_sort is not sent again.
+    const showView = () => {
+      el.columns.forEach((c) => {
+        const col = tab.getColumn(c.key);
+        const def = col.getDefinition(); // the layout only leaves columns with a width there alone
+        const width = widthOf(c);
+        if (def.width === width) return;
+        def.width = width;
+        if (width) col.setWidth(width);
+      });
+      if (node.offsetWidth) tab.redraw();
+      const sort = sortOf();
+      if (JSON.stringify(sort) === lastSort) return;
+      lastSort = JSON.stringify(sort);
+      if (sort.key === null) tab.clearSort();
+      else tab.setSort(sort.key, sort.dir);
+    };
+    if (el.view) watch([core.bindingPath(el.view)], () => hold(showView));
     // Tabulator calls label/disabled when the menu opens, so texts and conditions are current.
     const menu = (items, k) => items.filter((it) => it.visible === undefined || core.cond(it.visible, ctx.state)).map((it) => (it.separator ? { separator: true } : {
       label: () => document.createTextNode(T(it.text)), // a node, so the text is never parsed as HTML
@@ -952,7 +1003,7 @@ const ELEMENTS = {
           field: c.key,
           title: c.key,
           titleFormatter: () => document.createTextNode(T(c.title)), // a node, so the title is never parsed as HTML
-          width: c.width,
+          width: widthOf(c),
           hozAlign: align[c.align],
           headerHozAlign: align[c.align],
           headerSort: !!c.sortable,
@@ -962,6 +1013,8 @@ const ELEMENTS = {
           ...(c.edit === 'text' ? { cellClick: (_e, cell) => { select(keyOf(cell.getRow())); openCell(cell.getRow(), c); } } : {}),
         })),
         rowFormatter: mark,
+        // dataSorting then sends on_sort once, so the application sorts its rows
+        ...(sortOf().key === null ? {} : { initialSort: [{ column: sortOf().key, dir: sortOf().dir }] }),
         ...(el.context_menu
           ? { rowContextMenu: (_e, row) => { select(keyOf(row)); return menu(el.context_menu, keyOf(row)); } }
           : {}),
@@ -986,11 +1039,13 @@ const ELEMENTS = {
       tab.on('scrollVertical', () => editing?.scrolled());
       tab.on('dataSorting', (sorters) => {
         const s = sorters[0];
-        const sort = s ? { key: s.field, dir: s.dir } : { key: null, dir: 'none' };
+        const sort = s ? { key: s.field, dir: s.dir } : NO_SORT;
         if (JSON.stringify(sort) === lastSort) return;
         lastSort = JSON.stringify(sort);
+        remember(el, { sort: s ? sort : undefined });
         event(el, el.on_sort, sort);
       });
+      tab.on('columnResized', (col) => remember(el, { widths: { ...widths(), [col.getField()]: Math.round(col.getWidth()) } }));
       // A table in a hidden tab has no size when it is built.
       const redraw = () => { if (node.offsetWidth) tab.redraw(); };
       const resized = new ResizeObserver(() => hold(redraw));

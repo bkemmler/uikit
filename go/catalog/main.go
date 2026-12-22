@@ -118,6 +118,11 @@ func register(app *uikit.App, initialForm any) {
 		})
 		app.Set("devices", devices)
 	})
+	app.On("view.reset", func(uikit.Event) { // the window sends no on_sort for this: put the rows back as well
+		devices := list("devices")
+		slices.SortStableFunc(devices, func(a, b any) int { return compare(a.(object)["id"], b.(object)["id"]) })
+		app.Update(object{"me.view": object{}, "devices": devices})
+	})
 	app.On("device.edit", func(e uikit.Event) { // a cell writes nothing itself: check key and value here, whatever is not stored keeps its old value
 		value := e.Data["value"]
 		_, isBool := value.(bool)

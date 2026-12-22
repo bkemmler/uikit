@@ -255,6 +255,15 @@ class BrokenTemplates(unittest.TestCase):
         # R3.52: nested repeat is fine; R3.56: table and tabs are fine
         self.assertFalse(any(f": {k} is not allowed" in e for k in ("repeat", "table", "tabs", "tab") for e in errs), errs)
         self.assertFalse(any("only work inside" in e for e in errs), errs)
+        for viewed in ({"type": "table", "id": "t", "rows": "{.r}", "columns": [{"key": "a", "title": "A"}]},
+                       {"type": "split", "children": [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]}):
+            d = broken()
+            d["root"]["children"].append({"type": "repeat", "items": "{contacts}", "children": [
+                {"type": "column", "children": [{**viewed, "view": "{me.view.t}"}]}]})
+            self.assertProblem(d, "view is not allowed inside repeat")
+            d = broken()  # outside: fine, also if the state file has nothing there yet
+            d["root"]["children"].append({**viewed, **({"rows": "{devices}"} if "rows" in viewed else {}), "id": "seen", "view": "{me.other.t}"})
+            self.assertFalse(any("view" in e for e in check(d, state=STATE)))
         d = broken()
         d["root"]["children"].append({"type": "repeat", "items": "{contacts_total}", "children": [{"type": "text", "text": "{.}"}]})
         self.assertProblem(d, "is not a list in the state file", state=STATE)

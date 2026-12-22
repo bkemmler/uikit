@@ -1,7 +1,9 @@
 """Starts the catalog application as a user would and talks to it.
 Run: python3 -m unittest discover tests"""
+import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -12,7 +14,10 @@ ROOT = Path(__file__).resolve().parent.parent
 
 class CatalogTest(unittest.TestCase):
     def setUp(self):
-        self.proc = subprocess.Popen([sys.executable, str(ROOT / "catalog" / "app.py"), "--no-browser"],
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.view = Path(tmp.name) / "view.json"
+        self.proc = subprocess.Popen([sys.executable, str(ROOT / "catalog" / "app.py"), "--no-browser", "--view", str(self.view)],
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         address = self.proc.stdout.readline().strip().rsplit(" ", 1)[-1]  # "Open in the browser: <url>#token=<t>"
         url, self.token = address.split("#token=")
@@ -64,9 +69,14 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(phases, ["running", "cancelling", "cancelled"])
         self.assertLess(job["percent"], 100)
 
-    def test_quit_ends_session_and_process(self):
+    def test_view_is_reset_and_kept_at_the_end(self):
+        self.event("device.sort", key="name", dir="desc")
+        self.assertEqual(self.event("view.reset")["ops"], [{"path": "me.view", "value": {}}])
+        self.assertEqual([d["id"] for d in self.client.recv()["ops"][0]["value"]], list(range(1, 41)))
+        self.client.send({"type": "change", "path": "me.view.tables", "value": {"ratio": 0.6}})
         self.assertEqual(self.event("app.quit")["type"], "close")
         self.assertEqual(self.proc.wait(timeout=10), 0)
+        self.assertEqual(json.loads(self.view.read_text()), {"tables": {"ratio": 0.6}})
 
 
 if __name__ == "__main__":

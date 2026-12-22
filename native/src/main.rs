@@ -720,6 +720,9 @@ struct Rt {
     sizes: HashMap<usize, egui::Vec2>,
     /// Ratio of each split the user dragged, until the next `init` (R3.4).
     ratios: HashMap<usize, f32>,
+    /// Column widths each table with a `view` was laid out for, and whether the mouse button was
+    /// released in the last frame: only then a different width is the user's (R14.15).
+    arranged: HashMap<usize, (Vec<Option<f32>>, bool)>,
     /// Each image element's source and its picture, decoded once per new source (R3.40).
     images: HashMap<usize, (String, Option<egui::TextureHandle>)>,
     /// Scope whose shortcuts work in this frame: an open dialog, else the window (0) (R3.32).
@@ -771,6 +774,7 @@ impl Rt {
             last_sel: HashMap::new(),
             sizes: HashMap::new(),
             ratios: HashMap::new(),
+            arranged: HashMap::new(),
             images: HashMap::new(),
             keys: 0,
             pages: HashMap::new(),
@@ -840,6 +844,70 @@ impl Rt {
         match rules::binding(el, key) {
             Some(path) => self.change(&path, value.clone()),
             None => true,
+        }
+    }
+
+    // view (R14.15): what the user arranged in a table or split. It may come from an old file, so
+    // everything read from it is checked here; what does not fit is as in the template.
+
+    fn view(&self, el: &J) -> Option<&J> {
+        rules::get(&self.state, &rules::binding(el, "view")?)
+    }
+
+    fn view_width(&self, el: &J, key: &str) -> Option<f64> {
+        self.view(el)?["widths"][key].as_f64().filter(|w| (20.0..=4000.0).contains(w))
+    }
+
+    fn view_ratio(&self, el: &J) -> Option<f32> {
+        self.view(el)?["ratio"].as_f64().filter(|r| (0.1..=0.9).contains(r)).map(|r| r as f32)
+    }
+
+    fn view_sort(&self, el: &J) -> Option<(String, bool)> {
+        let sort = &self.view(el)?["sort"];
+        let key = sort["key"].as_str()?;
+        let known = el["columns"].as_array()?.iter().any(|c| c["sortable"] == true && c["key"] == key);
+        (known && (sort["dir"] == "asc" || sort["dir"] == "desc")).then(|| (key.to_string(), sort["dir"] == "desc"))
+    }
+
+    /// Keeps one part of the view; nothing without `view`.
+    fn remember(&mut self, el: &J, part: &str, value: J) {
+        let Some(path) = rules::binding(el, "view") else { return };
+        let mut view = self.view(el).filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
+        view[part] = value;
+        self.change(&path, view);
+    }
+
+    fn sorted(&self, n: usize) -> Option<(String, bool)> {
+        match self.paged.get(&n) {
+            Some(p) => p.sort["key"].as_str().map(|k| (k.to_string(), p.sort["dir"] == "desc")),
+            None => self.sort.get(&n).cloned(),
+        }
+    }
+
+    fn set_sort(&mut self, n: usize, sort: Option<(String, bool)>) {
+        match (self.paged.get_mut(&n), sort) {
+            (Some(p), sort) => {
+                p.sort = sort.map_or(J::Null, |(k, desc)| json!({"key": k, "dir": if desc { "desc" } else { "asc" }}));
+                p.clear();
+            }
+            (None, Some(sort)) => {
+                self.sort.insert(n, sort);
+            }
+            (None, None) => {
+                self.sort.remove(&n);
+            }
+        }
+    }
+
+    /// Sorts the tables as their view says, after another window or the application changed it.
+    fn follow_sorts(&mut self) {
+        for (n, node) in self.nodes.clone().iter().enumerate() {
+            if node.el["type"] == "table" && node.el["view"].is_string() {
+                let sort = self.view_sort(&node.el);
+                if sort != self.sorted(n) {
+                    self.set_sort(n, sort);
+                }
+            }
         }
     }
 
@@ -1196,11 +1264,10 @@ impl Rt {
         flatten(&template["root"], 0, &mut nodes);
         self.paged.clear();
         self.ratios.clear();
+        self.arranged.clear();
         for (n, node) in nodes.iter().enumerate() {
             if node.el["type"] == "table" && node.el["paged"] == true {
-                let mut paged = Paged::new(self.tx.clone(), node.el["id"].as_str().unwrap_or(""));
-                paged.request(0);
-                self.paged.insert(n, paged);
+                self.paged.insert(n, Paged::new(self.tx.clone(), node.el["id"].as_str().unwrap_or("")));
             }
         }
         self.nodes = Rc::new(nodes);
@@ -1209,8 +1276,8 @@ impl Rt {
         self.state = init["state"].clone();
         self.i18n = init["i18n"].clone();
         self.lang = init["lang"].as_str().unwrap_or("en").to_string();
-        // shortcut: a new init (language, light/dark) forgets typed text and local table
-        // settings, upgrade if users lose input on a language switch.
+        // shortcut: a new init (language, light/dark) forgets typed text and table settings
+        // without a `view`, upgrade if users lose input on a language switch.
         for map in [&mut self.text, &mut self.shown, &mut self.errors] {
             map.clear();
         }
@@ -1224,6 +1291,16 @@ impl Rt {
         self.last_sel.clear();
         self.base = self.nodes.len();
         self.lens = Vec::new();
+        self.follow_sorts();
+        for paged in self.paged.values_mut() {
+            paged.request(0); // a sorted one has asked already
+        }
+        // once for each remembered sort, so the application sorts its rows
+        for (n, node) in self.nodes.iter().enumerate().filter(|(_, node)| node.el["view"].is_string()) {
+            if let Some((key, desc)) = self.sorted(n) {
+                self.fire(&node.el, "on_sort", Some(json!({"key": key, "dir": if desc { "desc" } else { "asc" }})));
+            }
+        }
         self.regrow();
         Ok(())
     }
@@ -1299,6 +1376,7 @@ impl Rt {
             "patch" => {
                 rules::apply_patch(&mut self.state, msg["ops"].as_array().map(Vec::as_slice).unwrap_or(&[]));
                 self.regrow();
+                self.follow_sorts();
             }
             "rows" => {
                 if let Some(paged) = self.paged.values_mut().find(|p| msg["id"] == p.id.as_str()) {
@@ -1770,7 +1848,7 @@ impl Rt {
     fn split(&mut self, ui: &mut egui::Ui, n: usize, nodes: &[Node]) {
         let el = &nodes[n].el;
         let vertical = el["orientation"] == "vertical";
-        let ratio = self.ratios.get(&n).copied().unwrap_or_else(|| el["ratio"].as_f64().unwrap_or(0.5).clamp(0.1, 0.9) as f32);
+        let ratio = self.ratios.get(&n).copied().or_else(|| self.view_ratio(el)).unwrap_or_else(|| el["ratio"].as_f64().unwrap_or(0.5).clamp(0.1, 0.9) as f32);
         let width = ui.available_width();
         // a split that does not grow is 200 px high, as `min-height` in web/uikit.css; one in a split
         // pane fills it, as `.uk-pane > *` does (TaxMe G18)
@@ -1792,6 +1870,11 @@ impl Rt {
                     if let Some(p) = response.interact_pointer_pos().filter(|_| response.dragged()) {
                         let pointer = if vertical { p.y - start.y } else { p.x - start.x };
                         self.ratios.insert(n, drag_ratio(pointer, length));
+                    }
+                    if response.drag_stopped() && el["view"].is_string() {
+                        if let Some(ratio) = self.ratios.remove(&n) {
+                            self.remember(el, "ratio", json!((f64::from(ratio) * 1000.0).round() / 1000.0));
+                        }
                     }
                     // border colour, stronger while the pointer is on it
                     let v = ui.visuals();
@@ -2096,10 +2179,22 @@ impl Rt {
         let titles: Vec<String> = columns.iter().map(|c| self.txt(&c["title"])).collect();
         let key = row_key(el);
         let selected = self.selected(n, el);
-        let sort = match self.paged.get(&n) {
-            Some(p) => p.sort["key"].as_str().map(|k| (k.to_string(), p.sort["dir"] == "desc")),
-            None => self.sort.get(&n).cloned(),
-        };
+        let sort = self.sorted(n);
+        let widths: Vec<Option<f32>> = columns
+            .iter()
+            .map(|c| self.view_width(el, c["key"].as_str().unwrap_or("")).or_else(|| c["width"].as_f64()).map(|w| w as f32))
+            .collect();
+        let (mut fresh, mut released) = (false, false);
+        if el["view"].is_string() {
+            let now = ui.input(|i| i.pointer.any_released());
+            if now {
+                ui.ctx().request_repaint(); // the dragged width is laid out in the next frame
+            }
+            let before = self.arranged.insert(n, (widths.clone(), now));
+            fresh = before.as_ref().is_none_or(|(w, _)| *w != widths);
+            released = !fresh && before.is_some_and(|(_, released)| released);
+        }
+        let mut measured = Vec::new();
         let rows = if self.paged.contains_key(&n) { Vec::new() } else { self.rows(n, el) };
         // R3.34: a selection the application made is scrolled into view
         let scroll_to = match self.last_sel.insert(n, selected.clone()) {
@@ -2139,11 +2234,14 @@ impl Rt {
             .vscroll(!fit)
             .min_scrolled_height(body)
             .max_scroll_height(body);
-        for c in &columns {
-            builder = builder.column(match c["width"].as_f64() {
-                Some(w) => Column::initial(w as f32).resizable(true).clip(true),
+        for w in &widths {
+            builder = builder.column(match *w {
+                Some(w) => Column::initial(w).resizable(true).clip(true),
                 None => Column::remainder().at_least(80.0).clip(true),
             });
+        }
+        if fresh {
+            builder.reset(); // egui keeps the widths it had otherwise
         }
         if let Some(row) = scroll_to {
             builder = builder.scroll_to_row(row, None);
@@ -2152,6 +2250,7 @@ impl Rt {
             .header(header, |mut header| {
                 for (c, title) in columns.iter().zip(&titles) {
                     header.col(|ui| {
+                        measured.push(ui.max_rect().width());
                         let k = c["key"].as_str().unwrap_or("");
                         let arrow = match &sort {
                             Some((s, desc)) if s == k => if *desc { " ▼" } else { " ▲" },
@@ -2236,6 +2335,22 @@ impl Rt {
                 });
             });
 
+        if released {
+            let all = el["columns"].as_array().into_iter().flatten().filter_map(|c| c["key"].as_str());
+            let mut kept: serde_json::Map<String, J> = all.filter_map(|k| self.view_width(el, k).map(|w| (k.to_string(), json!(w.round() as i64)))).collect();
+            let mut dragged = false;
+            for ((c, w), m) in columns.iter().zip(&widths).zip(&measured) {
+                if w.is_some_and(|w| (w - m).abs() >= 1.0) {
+                    kept.insert(c["key"].as_str().unwrap_or("").to_string(), json!(m.round().clamp(20.0, 4000.0) as i64));
+                    dragged = true;
+                }
+            }
+            if dragged {
+                self.remember(el, "widths", J::Object(kept));
+                self.arranged.remove(&n); // laid out once more with the width as kept
+                ui.ctx().request_repaint();
+            }
+        }
         // R14.3: Enter, Tab and leaving take the open cell over, Escape drops it
         if let Some(e) = self.editing.as_ref().filter(|e| e.table == n && e.drawn && (e.left || e.key.is_some())) {
             match e.key {
@@ -2280,15 +2395,8 @@ impl Rt {
                 Some((s, false)) if *s == k => "desc",
                 _ => "asc",
             };
-            match self.paged.get_mut(&n) {
-                Some(p) => {
-                    p.sort = json!({"key": k, "dir": dir});
-                    p.clear();
-                }
-                None => {
-                    self.sort.insert(n, (k.clone(), dir == "desc"));
-                }
-            }
+            self.set_sort(n, Some((k.clone(), dir == "desc")));
+            self.remember(el, "sort", json!({"key": k, "dir": dir}));
             self.fire(el, "on_sort", Some(json!({"key": k, "dir": dir})));
         }
         if let Some(k) = select.and_then(|row| self.key_at(n, el, row)) {
@@ -3323,6 +3431,96 @@ mod tests {
         }
         click_on(&mut h, "No: A7");
         assert_eq!(told(&sent), [json!(["open", {"row_key": 1, "key": "no"}])]);
+    }
+
+    fn drag(h: &mut Harness<'static, Rt>, from: egui::Pos2, by: f32) {
+        h.hover_at(from);
+        h.run();
+        h.drag_at(from);
+        h.run();
+        h.hover_at(from + egui::vec2(by, 0.0));
+        h.run();
+        h.drop_at(from + egui::vec2(by, 0.0));
+        h.run();
+    }
+
+    /// R14.15: a dragged column and a sort are kept in `view`, shown again and follow the application.
+    #[test]
+    fn view_of_a_table_is_kept_shown_and_follows() {
+        let table = json!({"type": "table", "id": "t", "rows": "{rows}", "on_sort": "sort", "view": "{me.t}", "columns": [
+            {"key": "a", "title": "A", "width": 150, "sortable": true},
+            {"key": "b", "title": "B", "width": 100},
+            {"key": "c", "title": "C"}]});
+        let rows = json!([{"id": 1, "a": "x", "b": "bb", "c": "cc"}, {"id": 2, "a": "y", "b": "b2", "c": "c2"}]);
+        // sizes that do not fit are ignored
+        let odd = json!({"widths": {"a": 5, "b": "9", "gone": 50}, "sort": {"key": "b", "dir": "asc"}});
+        let (mut h, sent) = shown(json!([table.clone()]), json!({"rows": rows.clone(), "me": {"t": odd}}));
+        assert!(told(&sent).is_empty());
+        let left = |h: &Harness<'static, Rt>, text: &str| seen(h, text).rect().left();
+        let b = left(&h, "bb");
+        let c = left(&h, "cc");
+        // the line between A and B is just left of B's text; egui takes it from 5 px around
+        let at = egui::pos2(b - 4.0, seen(&h, "bb").rect().center().y);
+        drag(&mut h, at, 60.0);
+        let kept = told(&sent);
+        assert_eq!((kept.len(), &kept[0][1]), (1, &json!("me.t")), "{kept:?}");
+        let width = kept[0][2]["widths"]["a"].as_f64().unwrap();
+        assert!((width - 210.0).abs() <= 6.0, "{width}");
+        assert!((f64::from(left(&h, "bb") - b) - (width - 150.0)).abs() <= 1.5);
+        assert!(kept[0][2]["widths"].get("b").is_none() && kept[0][2]["widths"].get("gone").is_none());
+        assert!(left(&h, "cc") > c);
+
+        h.state_mut().state["me"] = json!({"t": {"widths": {"a": 210}}});
+        h.run();
+        click_on(&mut h, "A");
+        let sort = json!({"key": "a", "dir": "asc"});
+        assert_eq!(told(&sent), [json!(["change", "me.t", {"widths": {"a": 210}, "sort": sort}]), json!(["sort", sort])]);
+
+        // a new window: as left, and the application is asked once to sort its rows
+        let state = json!({"rows": rows, "me": {"t": {"widths": {"a": 210, "c": 90}, "sort": sort}}});
+        let (mut h, sent) = shown(json!([table]), state);
+        assert_eq!(told(&sent), [json!(["sort", sort])]);
+        assert!((left(&h, "bb") - b - 60.0).abs() <= 1.5);
+        // reset by the application: as in the template, without an event
+        let (app, rx) = channel();
+        h.state_mut().rx = rx;
+        app.send(Some(json!({"type": "patch", "ops": [{"path": "me.t", "value": {}}]}).to_string())).unwrap();
+        h.step();
+        h.run();
+        assert!((left(&h, "bb") - b).abs() <= 1.5 && h.state().sort.is_empty());
+        assert!(told(&sent).is_empty());
+    }
+
+    #[test]
+    fn view_of_a_paged_table_asks_sorted_from_the_start() {
+        let table = json!({"type": "table", "id": "log", "paged": true, "view": "{me.t}", "columns": [{"key": "a", "title": "A", "sortable": true}]});
+        let sort = json!({"key": "a", "dir": "desc"});
+        let (mut h, sent) = shown(json!([table]), json!({"me": {"t": {"sort": sort}}}));
+        let asked = |sent: &Receiver<String>| -> Vec<J> { sent.try_iter().map(|m| serde_json::from_str::<J>(&m).unwrap()).collect() };
+        let first = asked(&sent);
+        assert_eq!((first.len(), &first[0]["type"], &first[0]["sort"]), (1, &json!("rows_request"), &sort), "{first:?}");
+        h.state_mut().on_message(&json!({"type": "patch", "ops": [{"path": "me", "value": {}}]}).to_string());
+        let again = asked(&sent);
+        assert_eq!((again.len(), again[0].get("sort")), (1, None));
+    }
+
+    #[test]
+    fn view_of_a_split_keeps_the_dragged_ratio() {
+        let split = json!({"type": "split", "view": "{me.s}", "ratio": 0.5, "children": [{"type": "text", "text": "one"}, {"type": "text", "text": "two"}]});
+        let (mut h, sent) = shown(json!([split]), json!({"me": {"s": {"ratio": 0.3}}}));
+        let two = seen(&h, "two").rect();
+        let pad = h.state().space("s");
+        drag(&mut h, egui::pos2(two.left() - pad - DIVIDER / 2.0, two.center().y), 90.0);
+        let kept = told(&sent);
+        assert_eq!((kept.len(), &kept[0][1]), (1, &json!("me.s")), "{kept:?}");
+        let ratio = kept[0][2]["ratio"].as_f64().unwrap();
+        assert!((0.38..0.43).contains(&ratio), "{ratio}");
+        assert!((seen(&h, "two").rect().left() - two.left() - 90.0).abs() <= 3.0);
+        // not between 0.1 and 0.9: as in the template
+        h.state_mut().state["me"]["s"] = json!({"ratio": 7});
+        h.run();
+        assert!(seen(&h, "two").rect().left() > two.left() + 120.0);
+        assert!(told(&sent).is_empty());
     }
 
     /// Drops each tab that holds an element this renderer cannot show, as catalog/app.py does.

@@ -57,6 +57,10 @@ class PowerShellTest(unittest.TestCase):
         c.send({"type": "event", "name": "device.sort", "data": {"key": "name", "dir": "desc"}})
         names = [d["name"] for d in c.recv()["ops"][0]["value"]]
         self.assertEqual(names, sorted(names, reverse=True))
+        c.send({"type": "change", "path": "me.view.devices", "value": {"widths": {"ip": 90}}})  # allowed: no answer
+        c.send({"type": "event", "name": "view.reset"})
+        ops = {op["path"]: op["value"] for op in c.recv()["ops"]}
+        self.assertEqual((ops["me.view"], [d["id"] for d in ops["devices"]]), ({}, list(range(1, len(names) + 1))))
         for edit in ({"key": "watch", "value": "yes"}, {"key": "name", "value": "x"}, {"key": "note", "value": "attic"}):
             c.send({"type": "event", "name": "device.edit", "data": {"row_key": 2, **edit}})  # only the last one is answered
         edited = {d["id"]: d for d in c.recv()["ops"][0]["value"]}

@@ -11,5 +11,7 @@ output/
 __pycache__/
 .scratch/
 native/target/
+# what the user arranged in the catalog (App.keep)
+catalog/view.json*
 # copies made by tools/collect_gaps.py
 FRAMEWORK-GAPS-*.md

@@ -1,11 +1,13 @@
 """Operates the web renderer like a user: real mouse and keyboard in a headless Firefox, checked
 against the application's state and the events it receives. Skipped without Firefox.
 Run: python3 -m unittest discover -s tests -p 'test_clicks.py'"""
+import copy
 import json
 import re
 import shutil
 import socket
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -213,6 +215,132 @@ class ClickTest(unittest.TestCase):
         self.ff.js(scroll, 0)
         until(lambda: self.ff.text(cell(0, "name")) == "row 0", "back at the top")
         self.assertEqual(self.ff.texts(uk("t", ".uk-selected")), [])
+
+    # ---- remembered view (R14.15) ----
+
+    COLS = [{"key": "name", "title": "Name", "sortable": True, "width": 150}, {"key": "n", "title": "N", "sortable": True}]
+    VIEWED = {**TABLE, "columns": COLS, "view": "{me.view.t}"}
+
+    def drag(self, script, dx, dy=0):
+        """Drags the middle of the element that this JavaScript expression finds."""
+        x, y = self.ff.js(f"const r = ({script}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]")
+        def move(x, y):
+            return {"type": "pointerMove", "duration": 50, "x": round(x), "y": round(y)}
+        self.ff.call("WebDriver:PerformActions", {"actions": [
+            {"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"}, "actions": [
+                move(x, y), {"type": "pointerDown", "button": 0}, move(x + dx / 2, y + dy / 2), move(x + dx, y + dy),
+                {"type": "pointerUp", "button": 0}]}]})
+        self.ff.call("WebDriver:ReleaseActions", {})
+
+    def width(self, field, expected, within=1):
+        css = uk("t", f'.tabulator-col[tabulator-field="{field}"]')
+        def ok():
+            got = self.ff.js("return document.querySelector(arguments[0])?.offsetWidth ?? 0", css)
+            return abs(got - expected) <= within
+        until(ok, f"column {field} is {expected} wide")
+
+    def arrow(self, field, expected):
+        css = uk("t", f'.tabulator-col[tabulator-field="{field}"]')
+        until(lambda: self.ff.js("return document.querySelector(arguments[0])?.getAttribute('aria-sort')", css) == expected,
+              f"{field} is sorted {expected}")
+
+    def test_view_of_a_table_is_kept_shown_and_reset(self):
+        self.show([self.VIEWED], {"rows": self.ROWS, "sel": None, "me": {"view": {}}})
+        self.width("name", 150)
+        handle = "document.querySelectorAll('.tabulator-headers .tabulator-col-resize-handle')[{}]"
+        self.drag(handle.format(0), 60)
+        self.state("me.view", {"t": {"widths": {"name": 210}}})
+        self.width("name", 210)
+        self.drag(handle.format(1), -80)  # no width in the template: it gets a fixed one
+        until(lambda: "n" in self.app.get("me.view.t.widths"), "the width of n")
+        self.width("n", self.app.get("me.view.t.widths.n"))
+        self.expect()  # dragging does not sort
+        self.ff.click(uk("t", '.tabulator-col[tabulator-field="name"] .tabulator-col-title'))
+        self.expect(("sort", {"key": "name", "dir": "asc"}))
+        self.assertEqual(self.app.get("me.view.t.sort"), {"key": "name", "dir": "asc"})
+
+        n_width = self.app.get("me.view.t.widths.n")
+        self.app.set_mode("dark")  # builds the window again
+        until(lambda: self.ff.js("return document.documentElement.classList.contains('wa-dark')"), "dark")
+        self.width("name", 210)
+        self.width("n", n_width)
+        self.arrow("name", "ascending")
+        self.expect(("sort", {"key": "name", "dir": "asc"}))  # once, so the application sorts its rows
+
+        # another window or the application: shown at once, without an event
+        self.app.set("me.view.t", {"widths": {"name": 100}, "sort": {"key": "n", "dir": "desc"}})
+        self.width("name", 100)
+        self.arrow("n", "descending")
+        self.arrow("name", "none")
+        self.app.set("me.view", {})
+        self.width("name", 150)
+        self.arrow("n", "none")
+        self.assertGreater(self.ff.js("return document.querySelector('.tabulator-col[tabulator-field=n]').offsetWidth"),
+                           n_width)  # fills the table again
+        time.sleep(0.3)
+        self.expect()
+        self.assertEqual(self.app.get("me.view"), {})
+
+    def test_view_that_does_not_fit_is_ignored(self):
+        for view in ("x", 5, [1], {"widths": "x", "sort": "y"}, {"widths": {"name": "9", "gone": 50, "n": -4}, "sort": {"key": "gone", "dir": "asc"}},
+                     {"widths": {"name": 1e9}, "sort": {"key": "name", "dir": "up"}}):
+            with self.subTest(view=view):
+                self.show([self.VIEWED], {"rows": self.ROWS, "sel": None, "me": {"view": {"t": view}}})
+                self.width("name", 150)
+                self.names(*[r["name"] for r in self.ROWS])
+                self.expect()
+                self.app.close()
+
+    def test_view_of_a_paged_table_asks_sorted_from_the_start(self):
+        asked = []
+
+        def setup(app):
+            @app.rows("t")
+            def rows(offset, count, sort):
+                asked.append((offset, sort))
+                return 3, [{"id": i, "name": f"row {i}", "n": i} for i in range(3)]
+        table = {k: v for k, v in self.VIEWED.items() if k != "rows"}
+        by_name = {"key": "name", "dir": "desc"}
+        self.show([{**table, "paged": True}], {"sel": None, "me": {"view": {"t": {"sort": by_name}}}}, setup)
+        until(lambda: self.ff.text(cell(0, "name")) == "row 0", "the rows")
+        self.assertEqual({json.dumps(s) for _, s in asked}, {json.dumps(by_name)})
+        self.app.set("me.view", {})
+        until(lambda: asked[-1] == (0, None), "asked again without a sort")
+
+    def test_view_of_a_split(self):
+        split = {"type": "split", "id": "s", "grow": 1, "ratio": 0.5, "view": "{me.view.s}",
+                 "children": [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]}
+        self.show([split], {"me": {"view": {"s": {"ratio": 0.3}}}})
+        def position(value):
+            until(lambda: abs(self.ff.js("return document.querySelector('wa-split-panel').position") - value) < 0.2, f"at {value} %")
+        position(30)
+        divider = "document.querySelector('wa-split-panel').divider"
+        width = self.ff.js("return document.querySelector('wa-split-panel').offsetWidth")
+        self.drag(divider, width / 5)
+        until(lambda: self.app.get("me.view.s.ratio") != 0.3, "the ratio")
+        ratio = self.app.get("me.view.s.ratio")
+        self.assertAlmostEqual(ratio, 0.5, delta=0.02)
+        position(ratio * 100)
+        self.ff.js(f"{divider}.focus()")
+        self.ff.press("ArrowRight")
+        until(lambda: abs(self.app.get("me.view.s.ratio") - ratio - 0.01) < 0.002, "one step with the key")
+        self.drag(divider, width * 0.45)  # to 96 %
+        self.state("me.view.s", {"ratio": 0.9})
+        position(90)
+        self.app.set("me.view.s", {"ratio": 7})
+        position(50)
+        self.assertEqual(self.app.get("me.view.s"), {"ratio": 7})
+        self.expect()
+
+    def test_view_is_back_after_a_restart_of_the_application(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "view.json"
+            state = {"x": "one", "rows": self.ROWS, "sel": None}
+            self.show([{"type": "text", "id": "x", "text": "{x}"}, self.VIEWED], copy.deepcopy(state), lambda app: app.keep("me.view", file))
+            self.drag("document.querySelector('.tabulator-headers .tabulator-col-resize-handle')", 60)
+            until(file.exists, "the view is saved")  # shortly after the change, not only at the end
+            self.restart({**state, "x": "two"}, setup=lambda app: app.keep("me.view", file))
+            self.width("name", 210)
 
     # ---- filter and CSV file ----
 
@@ -617,7 +745,7 @@ class ClickTest(unittest.TestCase):
 
     # ---- connection ----
 
-    def restart(self, state, meanwhile=lambda: None):
+    def restart(self, state, meanwhile=lambda: None, setup=lambda app: None):
         """Ends the application without a goodbye, as after a crash, and starts it again."""
         old = self.app
         old._server.shutdown()
@@ -630,6 +758,7 @@ class ClickTest(unittest.TestCase):
         self.app = new = App(ROOT / "tests" / "clicks.ui.json", doc=self.doc, state=state, port=old.port)
         new.on("*")(lambda name, data: self.events.append((name, data)))
         new.token = old.token
+        setup(new)
         new.start()
         self.addCleanup(new.close)
         until(lambda: self.ff.text(uk("x")) == state["x"], "the window is built again")

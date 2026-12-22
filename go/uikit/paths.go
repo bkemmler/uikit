@@ -128,7 +128,7 @@ func removePath(node any, segs []string) any {
 	return node
 }
 
-// writablePaths lists the state paths a renderer may change: bindings in value, selected and open,
+// writablePaths lists the state paths a renderer may change: bindings in value, selected, open and view,
 // except in display-only elements (progress). In a repeat, {.x} becomes "list.*.x".
 func writablePaths(node any) []string {
 	var out []string
@@ -159,7 +159,7 @@ func writablePaths(node any) []string {
 		}
 		for k, v := range n {
 			text, isText := v.(string)
-			if isText && (k == "value" || k == "selected" || k == "open") {
+			if isText && (k == "value" || k == "selected" || k == "open" || k == "view") {
 				if len(text) > 2 && text[0] == '{' {
 					out = append(out, text[1:len(text)-1])
 				}

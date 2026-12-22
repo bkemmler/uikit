@@ -201,6 +201,7 @@
         "grow": { "$ref": "#/$defs/grow" },
         "orientation": { "enum": ["horizontal", "vertical"] },
         "ratio": { "type": "number", "minimum": 0.1, "maximum": 0.9 },
+        "view": { "$ref": "#/$defs/binding", "description": "Where the renderer keeps what the user changed: {\"ratio\": 0.35}. Missing or invalid: ratio applies. Not inside repeat." },
         "children": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "$ref": "#/$defs/element" } }
       }
     },
@@ -412,6 +413,7 @@
         "row_key": { "type": "string", "description": "Field that identifies a row. Default: id." },
         "selected": { "$ref": "#/$defs/binding", "description": "row_key value of the selected row." },
         "filter": { "$ref": "#/$defs/binding", "description": "Search text, usually the value of an input. Only rows in which every word occurs in some visible column are shown; upper and lower case are the same. Not with paged." },
+        "view": { "$ref": "#/$defs/binding", "description": "Where the renderer keeps what the user changed: {\"widths\": {column key: pixels}, \"sort\": {\"key\": ..., \"dir\": \"asc\"|\"desc\"}}. Missing, invalid or outdated entries: the template applies. With a remembered sort the renderer sends on_sort once after building. Not inside repeat." },
         "columns": {
           "type": "array",
           "minItems": 1,

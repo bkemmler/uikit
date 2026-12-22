@@ -10,7 +10,8 @@ Exit code 0: all checks passed; 1: at least one failed.
 .EXAMPLE
 pwsh -NoProfile -File tests/Test-UikitPowerShell.ps1
 .NOTES
-Version 0.3.0
+Version 0.4.0
+0.4.0 - view: what the user arranged in a table or split
 0.3.0 - long runs: end, failure, cancel, hard stop, Close during a run
 0.2.0 - inputs inside repeat, one and two levels
 0.1.0 - first version
@@ -162,6 +163,9 @@ try {
     Send-Message $a @{ type = 'change'; path = 'version'; value = 'x' }
     Assert-Equal (Receive-Message $a)['code'] 'bad_message' 'a change outside the input bindings is refused (and the sender got no patch before)'
     Assert-Equal $script:app.Get('version') '0.1.0' 'the refused change did not touch the state'
+    Send-Message $a @{ type = 'change'; path = 'me.view.devices'; value = @{ widths = @{ ip = 90 } } }
+    Assert-Equal (Receive-Message $b)['ops'][0]['path'] 'me.view.devices' 'what the user arranged reaches the other renderer'
+    Assert-Equal $script:app.Get('me.view.devices.widths.ip') 90 'what the user arranged is in the state'
     Send-Message $a @{ type = 'blink' }
     Assert-Equal (Receive-Message $a)['code'] 'unknown_type' 'unknown message type is reported, connection stays'
 

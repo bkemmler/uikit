@@ -46,7 +46,6 @@ Flächen und Überlagerungen kommen nie (R1.2).
 
 | Nr. | Thema | Nächster Schritt | Wartet auf |
 |---|---|---|---|
-| OP24 | Ansicht merken: Spaltenbreiten, Sortierung, Trenner je Nutzer | Speicherort klären | Entscheidung |
 | OP25 | „Rückgängig“ in der Meldung | Knopf mit Ereignis in `notify` | Entscheidung |
 | OP26 | PowerShell auf den Stand von Python: zuerst Download und Dateidialog, dann `route`, Fokus, Fenster, Verbinden/Trennen, Zustand je Nutzer, Login | Download und Dateidialog | Skript, das es braucht |
 | OP27 | Designer Stufe 2: Ziehen und Ablegen | Grill-Runde (R6.5) | zwei laufende Projekte |

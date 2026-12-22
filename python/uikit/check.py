@@ -221,6 +221,8 @@ def check_template(doc: dict[str, Any], base_dir: Path, schema: dict[str, Any], 
                 errs.append(f"{path}: {'secret input' if kind == 'input' else kind} is not allowed inside repeat")
             if kind == "table" and el.get("paged"):  # its id would not be unique, rows requests need it
                 errs.append(f"{path}: a paged table is not allowed inside repeat")
+            if "view" in el:  # an index is no identity: the view would move to another entry
+                errs.append(f"{path}: view is not allowed inside repeat")
         elif relative(el):
             errs.append(f"{path}: {{.…}} and path '.…' only work inside repeat")
         if kind == "repeat" and state is not None and id(el) not in inside:
@@ -289,8 +291,8 @@ def check_template(doc: dict[str, Any], base_dir: Path, schema: dict[str, Any], 
         if target not in exportable:
             errs.append(f"{path}: csv '{target}' is not the id of a table with rows outside repeat")
 
-    # texts: everything except regular expressions of inputs
-    texts = [v for k, v in walk(doc["root"]) if isinstance(v, str) and k != "pattern"]
+    # texts: everything except regular expressions of inputs and view, whose path is empty until the user changes something
+    texts = [v for k, v in walk(doc["root"]) if isinstance(v, str) and k not in ("pattern", "view")]
     paths = set()
     for k, v in walk(doc["root"]):
         if isinstance(v, dict) and k in ("visible", "enabled", "active", "checked") and not v["path"].startswith("."):

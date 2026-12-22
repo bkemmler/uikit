@@ -96,13 +96,22 @@ First message after connecting. The application answers with `init` or `error`.
 
 ### change
 
-The user changed a value bound with `value`, `selected` or `open`. Sent on every change of a
+The user changed a value bound with `value`, `selected`, `open` or `view`. Sent on every change of a
 checkbox, switch, select, tab, selection or dialog close; for text inputs when the field
 loses focus or Enter is pressed, and before any `event` of the same element. An input with
 `live: true` also sends `change` and its `on_change` while typing, about 150 ms after the last key.
 
 ```json
 { "type": "change", "path": "filter.text", "value": "192.168" }
+```
+
+A table or split with `view` sends the whole object at that path when the user has dragged a column
+or the divider (on release) or sorted. There is no event for it. The renderer keeps keys it does not know and
+ignores entries that do not fit the template:
+
+```json
+{ "type": "change", "path": "me.view.devices", "value": { "widths": { "name": 220 }, "sort": { "key": "name", "dir": "asc" } } }
+{ "type": "change", "path": "me.view.main", "value": { "ratio": 0.35 } }
 ```
 
 ### event
@@ -128,7 +137,7 @@ A named event from the template (`on_click`, `on_submit`, `on_select`, ...).
 | `on_click` of a table column | `{ "row_key": …, "key": … }`, `key` is the column's |
 | `on_edit` (table) | `{ "row_key": …, "key": …, "value": … }`: `value` is a boolean (`edit: "checkbox"`) or a string (`edit: "text"`). There is no `change` for a cell; the application checks `key` and `value` and sends the rows as a `patch` (paged table: a reset, then new `rows`), or leaves them |
 | `on_select`, `on_activate` (tree) | `{ "node_id": … }` |
-| `on_sort` | `{ "key": "name", "dir": "asc" }`, `dir` is `asc`, `desc` or `none` |
+| `on_sort` | `{ "key": "name", "dir": "asc" }`, `dir` is `asc`, `desc` or `none`. Also sent once when the window is built with a sort remembered in `view`; not when a `patch` changes `view` |
 | `on_key` (`keys` of window or dialog) | the entry's `data` unchanged, or none |
 | `on_blur` (window) | none |
 | `on_close` (window, native only) | `{ "geometry": { "x", "y", "width", "height" } }` |
@@ -345,7 +354,7 @@ The application ends the session; the renderer closes the window (native) or sho
    shown as the key itself.
 2. In the result, every `{path}` is replaced by the state value at that path (empty string if
    missing). A property whose schema type is *binding* (`value`, `rows`, `selected`, `open`,
-   `nodes`, `data`, bound `options`) is not text: it refers to the value itself.
+   `view`, `nodes`, `data`, bound `options`) is not text: it refers to the value itself.
 3. Conditions (`visible`, `enabled`): `true`/`false`; `{path}` is true if the value is not
    `false`, `null`, `0`, `""`, `[]` or missing; `{!path}` is the opposite;
    `{ "path": p, "eq": v }` / `{ "path": p, "ne": v }` compare with JSON equality.

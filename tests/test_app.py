@@ -8,6 +8,7 @@ import os
 import socket
 import struct
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -415,8 +416,9 @@ class AppTest(unittest.TestCase):
         doc = {"type": "window", "children": [
             {"type": "progress", "value": "{job.pct}"},
             {"type": "input", "value": "{q}"},
+            {"type": "table", "selected": "{t}", "view": "{me.v.t}"},
             {"type": "select", "value": "{s}", "options": [{"value": "a", "label": "A"}]}]}
-        self.assertEqual(set(writable_paths(doc)), {"q", "s"})
+        self.assertEqual(set(writable_paths(doc)), {"q", "s", "t", "me.v.t"})
 
     def test_repeat_entries_are_writable_by_index(self):
         from uikit.app import writable_paths, may_write
@@ -452,6 +454,107 @@ class AppTest(unittest.TestCase):
         bad.write_text(json.dumps(doc), encoding="utf-8")
         with self.assertRaises(ValueError):
             App(bad, state={})
+
+
+class KeepTest(unittest.TestCase):
+    """App.keep (R14.15): state below one path survives a restart, whatever is wrong with the file."""
+
+    DOC = {"uikit": 1, "root": {"type": "window", "title": "t", "children": [
+        {"type": "table", "id": "t", "rows": "{rows}", "view": "{me.view.t}", "columns": [{"key": "a", "title": "A"}]}]}}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.file = Path(tmp.name) / "view.json"
+
+    def app(self, state=None, **kw):
+        app = App(CATALOG / "x.ui.json", doc=self.DOC, state=state or {"rows": []}, **kw)
+        self.addCleanup(app.close)
+        app.keep("me.view", self.file)
+        return app
+
+    def client(self, app, user=None):
+        c = Client(app.port, headers=[("Remote-User", user)] if user else ())
+        self.addCleanup(c.close)
+        return c, c.hello(app.token)
+
+    def kept(self):
+        return json.loads(self.file.read_text(encoding="utf-8"))
+
+    def test_a_change_is_saved_soon_and_loaded_at_the_next_start(self):
+        app = self.app()
+        app.start()
+        c, _ = self.client(app)
+        view = {"widths": {"a": 90}, "note": "ä \ud83d"}  # half a surrogate pair must not stop the saving
+        c.send({"type": "change", "path": "me.view.t", "value": view})
+        end = time.monotonic() + 5
+        while not self.file.exists() and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertEqual(self.kept(), {"t": view})  # while the application still runs
+        app.set("me.view.t", {"ratio": 0.4})
+        app.close()  # at once: the end saves too
+        again = self.app({"rows": [], "me": {"view": {"t": {"ratio": 0.9}}, "other": 1}})
+        self.assertEqual(again.get("me"), {"view": {"t": {"ratio": 0.4}}, "other": 1})
+        self.assertEqual([p.name for p in self.file.parent.iterdir()], ["view.json"])
+
+    def test_nothing_to_keep_writes_no_file(self):
+        self.app().close()
+        self.assertFalse(self.file.exists())
+
+    def test_a_broken_file_is_put_aside(self):
+        self.file.write_text('{"t": ', encoding="utf-8")
+        with self.assertLogs("uikit", level="ERROR"):
+            app = self.app({"rows": [], "me": {"view": {"t": {"ratio": 0.9}}}})
+        self.assertEqual(app.get("me.view.t"), {"ratio": 0.9})
+        self.assertEqual(Path(f"{self.file}.bak").read_text(encoding="utf-8"), '{"t": ')
+        app.set("me.view.t", {"ratio": 0.2})
+        app.close()
+        self.assertEqual(self.kept(), {"t": {"ratio": 0.2}})
+
+    def test_too_much_is_not_saved(self):
+        self.file.write_text('{"t": {"ratio": 0.4}}', encoding="utf-8")
+        app = self.app()
+        app.set("me.view.t", {"x": "x" * 70_000})
+        with self.assertLogs("uikit", level="ERROR"):
+            app.close()
+        self.assertEqual(self.kept(), {"t": {"ratio": 0.4}})
+
+    def test_a_file_that_cannot_be_read_or_written_is_only_logged(self):
+        self.file.mkdir()
+        with self.assertLogs("uikit", level="ERROR"):
+            app = self.app()
+        app.set("me.view.t", {"ratio": 0.2})
+        app.close()
+        self.file = self.file.parent / "gone" / "view.json"
+        app = self.app()
+        app.set("me.view.t", {"ratio": 0.2})
+        with self.assertLogs("uikit", level="ERROR"):
+            app.close()
+
+    def test_each_user_has_an_entry_and_the_defaults_stay_open(self):
+        state = {"rows": [], "me": {"view": {"t": {"ratio": 0.5}}}}
+        app = self.app(copy.deepcopy(state), user_header="Remote-User")
+        app.start()
+        anna, _ = self.client(app, "anna")
+        self.client(app, "ben")
+        second, _ = self.client(app, "anna")
+        anna.send({"type": "change", "path": "me.view.t", "value": {"ratio": 0.2}})
+        self.assertEqual(second.recv()["ops"], [{"path": "me.view.t", "value": {"ratio": 0.2}}])  # her other window follows
+        app.close()
+        self.assertEqual(self.kept(), {"anna": {"t": {"ratio": 0.2}}})  # ben changed nothing
+
+        state["me"]["view"]["t"]["ratio"] = 0.6  # new default of the application
+        app = self.app(state, user_header="Remote-User")
+        app.start()
+        for user, ratio in (("anna", 0.2), ("ben", 0.6)):
+            self.assertEqual(self.client(app, user)[1]["state"]["me"], {"view": {"t": {"ratio": ratio}}}, user)
+        app.close()
+        self.assertEqual(self.kept(), {"anna": {"t": {"ratio": 0.2}}})
+
+        self.file.write_text("[1]", encoding="utf-8")  # not one entry per user
+        with self.assertLogs("uikit", level="ERROR"):
+            self.app(state, user_header="Remote-User")
+        self.assertTrue(Path(f"{self.file}.bak").exists())
 
 
 if __name__ == "__main__":

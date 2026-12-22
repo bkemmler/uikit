@@ -24,7 +24,8 @@ python3 catalog/app.py
 
 Opens the catalog (every element once) in the browser. With `--no-browser` the address
 including the access token is printed instead; `--port N` sets a fixed port, `--verbose`
-turns on debug logging.
+turns on debug logging. Column widths, sorting and splitter position are remembered in
+`catalog/view.json` (`--view FILE` for another file).
 
 ## Screenshots
 
@@ -234,6 +235,38 @@ def log_rows(offset, count, sort):
 
 For its file use `download`, in the native program `choose_file(mode="save")`.
 
+Remembered view (2026-12-22):
+
+| Property | Where | Meaning | Native |
+|---|---|---|---|
+| `view` | table, split | `{path}` under which the renderer stores what the user arranged: column widths and sorting of a table, divider position of a split. Give each table and split its own path. Not inside a `repeat` (the check reports it). Without `view` nothing is remembered. | yes, see below |
+
+```json
+{ "type": "split", "view": "{me.view.main}", "children": [ … ] },
+{ "type": "table", "id": "devices", "rows": "{devices}", "view": "{me.view.devices}", "on_sort": "devices.sort", "columns": [ … ] }
+```
+
+```python
+app.keep("me.view", "view.json")     # before run(): survives a restart of the application
+```
+
+- Stored is only what the user changed, when the mouse button (or key) is released: table
+  `{"widths": {"name": 220}, "sort": {"key": "name", "dir": "asc"}}`, split `{"ratio": 0.35}`. Entries that
+  do not fit (column gone, width outside 20–4000, ratio outside 0.1–0.9) are ignored; the template applies.
+- A remembered sort is sent once as the usual `on_sort` when the window is built, so the application
+  sorts its rows as after a click; a `paged` table asks with that sort in its first `rows_request`.
+  If several users sort differently, the rows must not be one shared list: use a `paged` table or a
+  list under `me.`. Otherwise every window that opens sorts the list for all.
+- Other windows of the same user follow at once, the last change wins. **Without `users` or
+  `user_header` there is only one view for all visitors.**
+- Back to the template: `app.set("me.view", {})`. The windows send no `on_sort` for this; put the rows
+  back in their first order yourself (`view.reset` in `catalog/app.py`).
+- Columns without a `width` can be dragged in the web but not in the native program; a width dragged
+  in the web applies there too.
+- Not remembered: column order, hidden columns, open tree rows, window size.
+- PowerShell and Go: `view` works the same, but there is no `keep`. Put the stored value into the start
+  state and write `Get('me.view')` to a file at the end.
+
 Browser extension (2026-12-22):
 
 | Property | Where | Meaning | Native |
@@ -249,7 +282,7 @@ Dialogs close with Escape (same as ✕, sends `on_close`). Native windows and di
 their content is taller than the window; `grow` elements still fill the free space otherwise.
 
 `stat` shows text only. Its property is called `text`, not `value`, on purpose: a bound `value`
-(like `selected` and `open`) is writable by the renderer.
+(like `selected`, `open` and `view`) is writable by the renderer.
 
 ## Check command
 
@@ -351,6 +384,7 @@ app.run()                            # blocks; opens the browser
 | `user` | Inside a handler or row provider: name of the user who caused the call (`None` without the login option or `user_header`). |
 | `client` | Inside a handler or row provider: random id of the window's connection, the same from `uikit.connect` to `uikit.disconnect`, a new one after a reconnect (`None` outside). It tells windows apart; it is no proof of who sits there. |
 | `get(path, default=None, user=None)`, `set(path, value, user=None)`, `update({path: value}, user=None)`, `remove(path, user=None)` | Read and change the state; changes go to all connected renderers as `patch`. Paths under `me.` are per user (see "Per-user state"): inside a handler they mean the caller, outside a handler `user="name"` is required. |
+| `keep(path, file)` | Keep the state below `path` in a JSON file: read at this call (before `run`), written about a second after a change and at the end. With `users`/`user_header` a `me.` path has one entry per user in the file; users who changed nothing have none and get new defaults. A missing file is normal, a broken one is renamed to `*.bak`; read and write errors are only logged, the application runs on. At most 64 KB per user. The folder must exist. Plain text: no secrets. Two running copies of an application need two files. See "Remembered view". |
 | `on(name)` | Decorator for an event handler `handler(data)`. `on("*")` catches every event without its own handler: `handler(name, data)`. Reserved, called by the library and never going to `"*"`: `on("uikit.connect")` when a renderer is connected and has its first picture, `on("uikit.disconnect")` when its connection ends, both with `{"renderer": "web" \| "native", "user": name or None}`; `app.user` is set there too. Secret inputs arrive as `data["secrets"]` (see package C); never log them. |
 | `logout(name)` | Ends all sessions of user `name` at once; the user's open windows get `logged_out` and show the login page. Returns the number of sessions ended, 0 without the login option. See "Login option". |
 | `choose_file(event, mode="open", filters=None, name=None)` | Native only: opens the system's file dialog. `mode`: `open`, `save`, `folder`; `filters` e.g. `{"Tax case": "*.estcase"}`; `name` suggested file name. The answer comes as event `event` with `{"path": "…"}` or `{"path": None}` on cancel. Inside a handler only the caller's window, otherwise all native windows. Web renderers get nothing and the library logs a warning (use an `input` for a path there). |
@@ -369,8 +403,8 @@ app.run()                            # blocks; opens the browser
 Behaviour worth knowing:
 
 - The state is shared by all connected browser tabs, except `me.` with users (below).
-- Renderers may change only paths that the template binds through `value`, `selected` or
-  `open`; anything else is refused.
+- Renderers may change only paths that the template binds through `value`, `selected`, `open` or
+  `view`; anything else is refused.
 - An exception in a handler is logged (logger `uikit`) with traceback; the user sees a generic
   error toast, never the details.
 - The access token is part of the address (`#token=…`), printed once on stdout and never
@@ -664,7 +698,7 @@ app.set("me.role", "admin", user="anna")                  # outside a handler: n
 Inside a handler `notify`, `set_lang`, `refresh_rows`, `focus` and `download` go to the caller
 only; outside a handler they go to all. Hiding a menu item or button is no access control:
 check `app.get("me.role")` in the handler too. The state of a user stays in memory until the
-restart.
+restart; `app.keep("me.view", "view.json")` saves a part of it to a file.
 
 ## PowerShell library
 
@@ -738,7 +772,7 @@ Everything under "Behaviour worth knowing" above also holds here. Differences an
 - With `-Port 0` the free port is looked up and then opened in a second step; in rare cases
   another program can take it in between and `Start()` fails.
 - No module manifest (`.psd1`); import the folder or `uikit.psm1` by path.
-- Not yet: `focus`, `download`, `post_message`, own HTTP paths (`route`), `choose_file` and the reserved event
+- Not yet: `keep`, `focus`, `download`, `post_message`, own HTTP paths (`route`), `choose_file` and the reserved event
   `uikit.disconnect`/`uikit.connect` of the Python library, and its user options (`users=check`,
   `user_header`, per-user `me.` state). Secret inputs show and send `data.secrets`, but the
   PowerShell examples have not used them. The template additions (`progress`, `live`, table
@@ -881,8 +915,8 @@ login form) send forms, they need `form-action 'self'`.
 
 ### Not in the Go library
 
-Login, `me.*`, user header, TLS, own routes (`route`), starting the native program, window commands
-and file dialogs, and the global hotkey. Tested on Linux only; for Windows and macOS it is compiled
+Login, `me.*` per user (it is a normal shared path), `keep`, user header, TLS, own routes (`route`),
+starting the native program, window commands and file dialogs, and the global hotkey. Tested on Linux only; for Windows and macOS it is compiled
 but has not been run.
 
 ## Web renderer
@@ -1037,8 +1071,8 @@ Known limits:
 - Layout follows the web: `grow` shares the free space, `gap`/`padding` use the theme's
   `spacing` (s/m/l), tables are 240 px high or fill the space with `grow`. A row with growing
   children does not wrap.
-- A split's divider is dragged with the mouse only (no arrow keys); the dragged ratio lasts
-  until the application sends a new template.
+- A split's divider is dragged with the mouse only (no arrow keys); without `view` the
+  dragged ratio lasts until the application sends a new template.
 - `choose_file` opens the system's file dialog through the XDG desktop portal; the window waits while it is open. Without a running `xdg-desktop-portal` the
   application gets `{"path": null}`, the same as a cancel.
 - Shortcuts work as in the web; a button also counts its parents' `enabled`. Tooltips on buttons,
@@ -1051,7 +1085,8 @@ Known limits:
   font found at start, not `font.family`.
 - Inputs: `pattern` uses Rust regex syntax, not JavaScript's; `suggestions` is ignored (free
   text still works).
-- A new `init` (language or light/dark switch) forgets typed text and local table settings.
+- A new `init` (language or light/dark switch) forgets typed text and local table settings, except
+  what `view` remembers.
 - `navigates` on a `paged` table reaches the rows loaded so far only and does not scroll.
 - `app.window` keeps the window on one monitor that starts at 0,0; `"pointer"` reads the mouse
   through X11 (`x11rb`). Wayland: position, `"pointer"` and focus have no effect.
@@ -1088,7 +1123,7 @@ The second covers the template logic of the web renderer (`web/core.js`) and the
 problem locator of the designer (Node 20 or newer). Where Firefox is installed, the first
 command also loads the catalog in a headless Firefox and fails on any error in the page's
 console (`tests/test_browser.py`), and operates small templates with real mouse and key presses
-(`tests/test_clicks.py`: inputs, table and its cells, filter and CSV file, dialog, nested `repeat`, lost connection, the
+(`tests/test_clicks.py`: inputs, table and its cells, filter and CSV file, remembered view, dialog, nested `repeat`, lost connection, the
 Content-Security-Policy from "Go library", printing). It drives
 Firefox over its built-in remote control (`tests/marionette.py`), nothing has to be installed for
 that; only the print tests need `pdftotext` (package `poppler-utils`) and are skipped without it. `designer/web/designer.js` has no automated test. The native program has its own unit tests

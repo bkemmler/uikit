@@ -95,6 +95,8 @@
   "btn.start": "Start",
   "btn.cancel_run": "Cancel run",
   "btn.export": "Save as CSV",
+  "btn.reset_view": "Reset view",
+  "tip.reset_view": "Column widths, sorting and splitter as at the start",
   "tabs.show_web": "Show the Web tab",
   "about.title": "About",
   "about.text": "Shows every element of the framework once.",

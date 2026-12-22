@@ -21,7 +21,7 @@ class BrowserTest(unittest.TestCase):
             # copies the page's console to stdout, so the test can read it
             (tmp / "profile" / "user.js").write_text('user_pref("devtools.console.stdout.content", true);\n')
             log = (tmp / "app.log").open("w+")
-            app = subprocess.Popen([sys.executable, str(ROOT / "catalog" / "app.py"), "--no-browser"],
+            app = subprocess.Popen([sys.executable, str(ROOT / "catalog" / "app.py"), "--no-browser", "--view", str(tmp / "view.json")],
                                    stdout=subprocess.PIPE, stderr=log, text=True)
             try:
                 url = app.stdout.readline().strip().rsplit(" ", 1)[-1]  # "Open in the browser: <url>#token=<t>"

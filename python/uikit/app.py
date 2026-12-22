@@ -51,7 +51,9 @@ DEFAULT_THEME = check.ROOT / "themes" / "default.theme.json"
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_MESSAGE = 1 << 20  # renderer messages are small; anything bigger is refused
 MAX_ROWS = 1000
-WRITABLE_PROPS = ("value", "selected", "open")
+WRITABLE_PROPS = ("value", "selected", "open", "view")
+KEEP_MAX = 64 * 1024  # bytes that App.keep saves per user
+KEEP_DELAY = 1  # seconds from a change to its saving
 DOWNLOAD_TTL = 60  # seconds a download link stays valid; the browser fetches it at once
 RESERVED_PATHS = ("/", "/ws", "/login")
 NATIVE_NAME = "uikit-native.exe" if os.name == "nt" else "uikit-native"
@@ -119,7 +121,7 @@ def set_path(state: Any, path: str, value: Any) -> None:
 
 
 def writable_paths(node: Any) -> Iterator[str]:
-    """State paths the renderer may change: bindings in value, selected and open, except in
+    """State paths the renderer may change: bindings in value, selected, open and view, except in
     display-only elements (progress)."""
     if isinstance(node, dict):
         if node.get("type") == "progress":
@@ -290,6 +292,13 @@ class Run:
             run_log.exception("%s: the run failed", self._area)
 
 
+class _Kept:
+    """One area of App.keep: its file, what is in it, and per user (me.*) or for all."""
+
+    def __init__(self, file: Path, users: bool, text: str, value: Any) -> None:
+        self.file, self.users, self.text, self.value = file, users, text, value
+
+
 class App:
     """One application window: template + state + event handlers.
 
@@ -358,6 +367,8 @@ class App:
         self._handlers, self._rows, self._routes, self._downloads = {}, {}, {}, {}
         self._conns = set()
         self._runs: dict[str, Run] = {}  # by area, only while they run
+        self._kept: dict[str, _Kept] = {}  # by path
+        self._keep_timer: threading.Timer | None = None
         self._lock = threading.RLock()
         self._server = None
         self.load(doc)
@@ -445,7 +456,12 @@ class App:
             return self.state
         # shortcut: the state of a user stays in memory until the restart; drop it in a
         # uikit.disconnect handler if there are many short-lived users
-        return self._mine.setdefault(user, {"me": copy.deepcopy(self.state.get("me", {}))})
+        if user not in self._mine:
+            self._mine[user] = {"me": copy.deepcopy(self.state.get("me", {}))}
+            for path, kept in self._kept.items():
+                if kept.users and user in kept.value:
+                    set_path(self._mine[user], path, copy.deepcopy(kept.value[user]))
+        return self._mine[user]
 
     def _user_conns(self, user=None):
         """Connections of this user (default: the one who caused the handler); all without."""
@@ -469,6 +485,7 @@ class App:
             for path, value in values.items():
                 set_path(self._store(who) if _is_me(path) else self.state, path, value)
                 (mine if _is_me(path) else shared).append({"path": path, "value": value})
+                self._touch(path)
             if shared:
                 self._broadcast({"type": "patch", "ops": shared})
             if mine:
@@ -479,8 +496,89 @@ class App:
             mine = _is_me(path)
             who = self._who(user) if mine else None
             remove_path(self._store(who) if mine else self.state, path)
+            self._touch(path)
             self._broadcast({"type": "patch", "ops": [{"path": path, "remove": True}]},
                             conns=self._user_conns(who) if mine else None)
+
+    # ---- state kept in a file ---------------------------------------------------------
+
+    def keep(self, path: str, file: StrPath) -> None:
+        """Keep the state below path in a JSON file, e.g. keep("me.view", "view.json"): read
+        now, written shortly after each change and at the end. Call it before run(). With users
+        or user_header a me.* path has one entry per user in the file. A missing file is normal,
+        a broken one is renamed to *.bak; no problem with the file stops the application, it is
+        only logged. At most 64 KB per user; no secrets, the file is plain text."""
+        file, users = Path(file), self._multi and _is_me(path)
+        text, value = "", {}
+        try:
+            text = file.read_text(encoding="utf-8")
+            value = json.loads(text)
+            if users and not isinstance(value, dict):
+                raise ValueError("not an object with one entry per user")
+        except FileNotFoundError:
+            pass
+        except OSError as e:  # do not write either: that could destroy what is in it
+            log.error("%s cannot be read, %s is not kept: %s", file, path, e)
+            return
+        except ValueError as e:
+            log.error("%s is broken, renamed to %s.bak: %s", file, file.name, e)
+            text, value = "", {}
+            try:
+                os.replace(file, f"{file}.bak")
+            except OSError as e2:
+                log.error("%s cannot be renamed, %s is not kept: %s", file, path, e2)
+                return
+        with self._lock:
+            if text and not users:
+                self.update({path: value})
+            self._kept[path] = _Kept(file, users, text, value)
+
+    def _touch(self, path):
+        """path changed: save soon if it is kept."""
+        if self._keep_timer is None and any(f"{path}.".startswith(f"{k}.") or k.startswith(f"{path}.")
+                                            for k in self._kept):
+            self._keep_timer = threading.Timer(KEEP_DELAY, self._save_kept)
+            self._keep_timer.daemon = True
+            self._keep_timer.start()
+
+    def _save_kept(self):
+        with self._lock:
+            if self._keep_timer:
+                self._keep_timer.cancel()
+                self._keep_timer = None
+            for path, kept in self._kept.items():
+                try:
+                    self._save(path, kept)
+                except (OSError, TypeError, ValueError) as e:  # not JSON: a value the application set
+                    log.error("%s not saved to %s: %s", path, kept.file, e)
+
+    def _save(self, path, kept):
+        def fits(value, who):
+            size = len(json.dumps(value))
+            if size > KEEP_MAX:
+                log.error("%s%s not saved: %s bytes, at most %s", path, who, size, KEEP_MAX)
+            return size <= KEEP_MAX
+
+        if kept.users:
+            default = get_path(self.state, path)
+            for user, store in self._mine.items():
+                value = get_path(store, path)
+                # a user who changed nothing gets no entry, so that new defaults still reach them
+                if (user in kept.value or value != default) and fits(value, f" of {user}"):
+                    kept.value[user] = copy.deepcopy(value)
+            value = kept.value
+            if not value and not kept.text:
+                return
+        else:
+            value = get_path(self.state, path)
+            if (value is None and not kept.text) or not fits(value, ""):
+                return
+        text = json.dumps(value, indent=1)  # ASCII: half a surrogate pair from a renderer cannot stop the saving
+        if text != kept.text:
+            temp = Path(f"{kept.file}.tmp")
+            temp.write_text(text, encoding="utf-8")
+            os.replace(temp, kept.file)  # whole or not at all
+            kept.text = text
 
     def notify(self, text: str, level: str = "info", timeout: float | None = None) -> None:
         """Show a short message (toast): inside a handler to the user who caused it (all
@@ -779,6 +877,7 @@ class App:
                 if not may_write(path, self._writable, self._store(conn.user) if mine else self.state) or "value" not in msg:
                     raise ProtocolError("bad_message", f"change to {path!r} is not allowed by the template")
                 set_path(self._store(conn.user) if mine else self.state, path, msg["value"])
+                self._touch(path)
                 self._broadcast({"type": "patch", "ops": [{"path": path, "value": msg["value"]}]}, skip=conn,
                                 conns=self._user_conns(conn.user) if mine else None)
         elif kind == "event":
@@ -1114,5 +1213,6 @@ class App:
             self._server.server_close()
             self._server = None
             log.info("stopped")
+        self._save_kept()
         if getattr(self, "_stop", None):
             self._stop.set()

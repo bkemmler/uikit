@@ -66,6 +66,9 @@ class GoTest(unittest.TestCase):
         self.assertEqual(names, sorted(names, reverse=True))
         event("device.sort", key="ms", dir="none")
         self.assertEqual([d["id"] for d in c.recv()["ops"][0]["value"]], list(range(1, len(names) + 1)))
+        c.send({"type": "change", "path": "me.view.devices", "value": {"widths": {"ip": 90}}})  # allowed: no answer
+        event("view.reset")
+        self.assertEqual({op["path"]: op["value"] for op in c.recv()["ops"]}["me.view"], {})
         for edit in ({"key": "watch", "value": "yes"}, {"key": "name", "value": "x"}, {"key": "note", "value": "attic"}):
             event("device.edit", row_key=2, **edit)  # only the last one is answered
         op = c.recv()["ops"][0]

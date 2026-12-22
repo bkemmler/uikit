@@ -20,7 +20,8 @@ pwsh -NoProfile -File powershell/Start-UikitCatalog.ps1
 .EXAMPLE
 pwsh -NoProfile -File powershell/Start-UikitCatalog.ps1 -Native
 .NOTES
-Version 0.3.0
+Version 0.4.0
+0.4.0 - button that resets column widths, sorting and splitter position (view.reset)
 0.3.0 - check run with Start and Cancel (job.start, job.cancel) instead of job.step
 0.2.0 - editable cells in the devices table (device.edit)
 0.1.0 - first version
@@ -104,7 +105,11 @@ try {
             $sorted = @($app.Get('devices') | Sort-Object -Property { $_[$key] } -Descending:($data['dir'] -eq 'desc'))
             $app.Set('devices', $sorted)
         })
-    $app.On('device.edit', {   # a cell writes nothing itself: check key and value here, whatever is not stored keeps its old value
+    $app.On('view.reset', {   # the window sends no on_sort for this: put the rows back as well
+            param($data, $app)
+            $app.Update([ordered]@{ 'me.view' = @{}; devices = @($app.Get('devices') | Sort-Object -Property { $_['id'] }) })
+        })
+    $app.On('device.edit', {  # a cell writes nothing itself: check key and value here, whatever is not stored keeps its old value
             param($data, $app)
             $key, $value = $data['key'], $data['value']
             if (-not (($key -ceq 'watch' -and $value -is [bool]) -or ($key -ceq 'note' -and $value -is [string]))) { return }
