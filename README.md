@@ -179,9 +179,9 @@ Editable table cells (2026-12-22):
 
 | Property | Where | Meaning | Native |
 |---|---|---|---|
-| `edit` | table column | `"checkbox"` or `"text"`: the cells of this column can be changed. The table needs `on_edit`; not together with `badges` or `on_click` (the check reports both). It applies to the whole column; to lock single rows, the application ignores their event. | (web only), shown as plain text |
-| `on_edit` | table | Event of a changed cell: `{"row_key", "key", "value"}`. | (web only) |
-| `on_click` | table column | The cell is a button (also with `badges`): `{"row_key", "key"}`. An empty cell shows no button. | (web only), shown as plain text or badge |
+| `edit` | table column | `"checkbox"` or `"text"`: the cells of this column can be changed. The table needs `on_edit`; not together with `badges` or `on_click` (the check reports both). It applies to the whole column; to lock single rows, the application ignores their event. | yes, without F2 |
+| `on_edit` | table | Event of a changed cell: `{"row_key", "key", "value"}`. | yes |
+| `on_click` | table column | The cell is a button (also with `badges`): `{"row_key", "key"}`. An empty cell shows no button. | yes; with several badges each one is its own button |
 
 A cell never writes: until the application sends new rows it shows the old value again. So the
 handler checks `key` and `value` itself, changes its row and sets the list (`app.set("devices", …)`),
@@ -189,7 +189,7 @@ or, for a `paged` table, calls `refresh_rows`. The catalog's devices table shows
 (`device.edit` in `catalog/app.py`).
 
 A click on a text cell selects the row and opens the field; F2 opens the first text cell of the
-selected row. Enter or leaving the field commits, Escape discards, Tab commits and opens the next
+selected row (web only). Enter or leaving the field commits, Escape discards, Tab commits and opens the next
 text cell of the row. Unchanged text sends nothing, and text for a row that was deleted meanwhile
 is dropped (with `paged` the application has to check that). Checkboxes and buttons do not select the row.
 

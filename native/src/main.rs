@@ -161,6 +161,11 @@ fn row_key(el: &J) -> &str {
     el["row_key"].as_str().unwrap_or("id")
 }
 
+/// Whether a row with this key is among the rows, or among the children of a tree table's rows.
+fn has_row(rows: Option<&J>, id: &str, key: &J) -> bool {
+    rows.and_then(J::as_array).is_some_and(|r| r.iter().any(|r| rules::same(&r[id], key) || has_row(r.get("children"), id, key)))
+}
+
 /// Event data of an element; inside a repeat entry with `index` (R3.49) and `indexes`, all levels
 /// outer first (R3.52).
 fn indexed(el: &J, data: Option<J>) -> Option<J> {
@@ -641,6 +646,23 @@ impl Paged {
     }
 }
 
+/// The table cell open for typing (R14.3); it is found by its row key, so new rows may arrive meanwhile.
+struct Edit {
+    table: usize,
+    row: J,
+    column: String,
+    before: String,
+    text: String,
+    /// Not drawn yet: takes the focus and selects its text when it is.
+    fresh: bool,
+    /// Drawn in this frame; one that was scrolled away or hidden is taken over.
+    drawn: bool,
+    /// The focus went elsewhere.
+    left: bool,
+    /// Enter, Escape or Tab of this frame, and whether Shift was held.
+    key: Option<(egui::Key, bool)>,
+}
+
 struct Rt {
     tx: Sender<String>,
     /// Incoming messages; None: the connection is gone.
@@ -695,6 +717,7 @@ struct Rt {
     tray_on: Option<TrayHandle>,
     clicks: (Sender<(J, J)>, Receiver<(J, J)>),
     focus: Option<usize>,
+    editing: Option<Edit>,
     toast: Option<(String, String, Option<Instant>)>,
     quit: bool,
     code: Rc<std::cell::Cell<i32>>,
@@ -737,6 +760,7 @@ impl Rt {
             clicks: channel(),
             paged: HashMap::new(),
             focus: None,
+            editing: None,
             toast: None,
             quit: false,
             code,
@@ -878,13 +902,40 @@ impl Rt {
         }
     }
 
-    /// Takes over what the user typed in any input; runs before every event.
+    /// Takes over what the user typed in any input or table cell; runs before every event.
     fn flush(&mut self, nodes: &[Node]) {
         for (n, node) in nodes.iter().enumerate() {
             if node.el["type"] == "input" {
                 self.commit(n, &node.el);
             }
         }
+        self.commit_cell(nodes);
+    }
+
+    /// Opens a text cell of table `n` for typing; nothing happens when the row is not there.
+    fn open_cell(&mut self, n: usize, el: &J, row: J, column: &str) {
+        let mine = |d: &J| !row.is_null() && rules::same(&d[row_key(el)], &row);
+        let data = match self.paged.get(&n) {
+            Some(p) => p.pages.values().flatten().find(|d| mine(d)).cloned(),
+            None => self.rows(n, el).into_iter().find(|d| mine(d)),
+        };
+        let Some(data) = data else { return };
+        let before = rules::show(data.get(column));
+        self.editing = Some(Edit { table: n, row, column: column.to_string(), text: before.clone(), before, fresh: true, drawn: true, left: false, key: None });
+    }
+
+    /// Closes the open cell and tells the application a changed text; it changes the row or leaves
+    /// it. False when no cell was open or its row is gone meanwhile, the text is dropped then.
+    fn commit_cell(&mut self, nodes: &[Node]) -> bool {
+        let Some(e) = self.editing.take() else { return false };
+        let el = &nodes[e.table].el;
+        // of a paged table only some rows are here, so the application decides
+        let known = self.paged.contains_key(&e.table)
+            || rules::binding(el, "rows").is_some_and(|p| has_row(rules::get(&self.state, &p), row_key(el), &e.row));
+        if known && e.text != e.before {
+            self.fire(el, "on_edit", Some(json!({"row_key": e.row, "key": e.column, "value": e.text})));
+        }
+        known
     }
 
     fn click(&mut self, n: usize, nodes: &[Node]) {
@@ -1085,6 +1136,7 @@ impl Rt {
             map.clear();
         }
         self.edited.clear();
+        self.editing = None;
         self.tab.clear();
         self.flags.clear();
         self.sel.clear();
@@ -1123,6 +1175,7 @@ impl Rt {
         self.last_sel.retain(|k, _| keep(k));
         self.pages.retain(|k, _| keep(k));
         self.focus = self.focus.filter(keep);
+        self.editing = self.editing.take().filter(|e| keep(&e.table));
     }
 
     /// A message of the application.
@@ -1560,7 +1613,12 @@ impl Rt {
     fn style(&mut self, ctx: &egui::Context) {
         let Some(mode) = self.mode.take() else { return };
         // "system" on a desktop that does not tell its setting: light (egui's own default is dark)
-        ctx.options_mut(|o| o.fallback_theme = egui::Theme::Light);
+        ctx.options_mut(|o| {
+            o.fallback_theme = egui::Theme::Light;
+            // egui's default takes the focus from a field already when the mouse button goes down: a field's
+            // message then appears or goes, the button below moves away and the click is lost (R14.2)
+            o.input_options.surrender_focus_on = egui::SurrenderFocusOn::Clicks;
+        });
         ctx.set_theme(match mode.as_str() {
             "dark" => egui::ThemePreference::Dark,
             "light" => egui::ThemePreference::Light,
@@ -1691,9 +1749,7 @@ impl Rt {
         let mut picked = false;
         let response = ui
             .vertical(|ui| {
-                if let Some(label) = label {
-                    ui.label(label);
-                }
+                let caption = label.map(|l| ui.label(l).id);
                 let rows = el["rows"].as_u64().map_or(4, |r| r as usize); // 4: egui's default
                 let edit = if multiline { egui::TextEdit::multiline(&mut text).desired_rows(rows) } else { egui::TextEdit::singleline(&mut text) };
                 let edit = edit.id(id).password(el["kind"] == "password" || el["secret"] == true).hint_text(hint);
@@ -1720,7 +1776,11 @@ impl Rt {
                 if let Some(message) = own.or((!app_error.is_empty()).then_some(app_error)) {
                     ui.colored_label(ui.visuals().error_fg_color, message);
                 }
-                response
+                // so a screen reader reads the label with the field
+                match caption {
+                    Some(id) => response.labelled_by(id),
+                    None => response,
+                }
             })
             .inner;
         if let (true, Some(date)) = (picked, date) {
@@ -1780,9 +1840,7 @@ impl Rt {
         let on_selection = self.tone(ui, "on_selection");
         let response = ui
             .vertical(|ui| {
-                if let Some(label) = label {
-                    ui.label(label);
-                }
+                let caption = label.map(|l| ui.label(l).id);
                 let response = egui::ComboBox::from_id_salt(("select", n))
                     .selected_text(shown)
                     .show_ui(ui, |ui| {
@@ -1798,7 +1856,10 @@ impl Rt {
                 if !error.is_empty() {
                     ui.colored_label(ui.visuals().error_fg_color, error);
                 }
-                response
+                match caption {
+                    Some(id) => response.labelled_by(id),
+                    None => response,
+                }
             })
             .inner;
         // shortcut: opening the list counts as focus, so on_focus can come again while it has it
@@ -1963,8 +2024,11 @@ impl Rt {
         self.pages.insert(n, ((body / row_height) as i64 - 1).max(1));
         let context = context_items(el["context_menu"].as_array().map(Vec::as_slice).unwrap_or(&[]), &self.i18n, &self.state);
         let mut paged = self.paged.get_mut(&n);
+        let mut editing = self.editing.as_mut().filter(|e| e.table == n);
         let total = paged.as_ref().map_or(rows.len(), |p| p.total);
         let (mut sort_click, mut select, mut activate, mut picked) = (None, None, None, None);
+        // R14.3: row and column of a text cell to open, and of a checkbox or button used, with the new value
+        let (mut opened, mut used) = (None::<(usize, usize)>, None::<(usize, usize, J)>);
         let (tree, mut toggle) = (el["tree"] == true, None::<String>);
         let mut builder = TableBuilder::new(ui)
             .id_salt(("table", n))
@@ -2014,12 +2078,18 @@ impl Rt {
                     let chosen = !selected.is_null() && rules::same(&data[key], &selected);
                     row.set_selected(chosen);
                     for (ci, c) in columns.iter().enumerate() {
-                        row.col(|ui| {
+                        let (_, hit) = row.col(|ui| {
+                            // selectable text would take the click from the row
+                            ui.style_mut().interaction.selectable_labels = false;
                             if chosen {
                                 ui.visuals_mut().override_text_color = Some(on_selection);
                             }
+                            let edit = editing.as_deref_mut().filter(|e| c["key"] == e.column.as_str() && rules::same(&data[key], &e.row));
                             if !(tree && ci == 0) {
-                                return cell(ui, c, &data, &palette);
+                                if let Some(value) = cell(ui, c, &titles[ci], &data, &palette, edit) {
+                                    used = Some((i, ci, value));
+                                }
+                                return;
                             }
                             // R3.53: indent by depth, a toggle on rows with children, then the name, side by side
                             // (a table cell lays out top-down)
@@ -2033,16 +2103,26 @@ impl Rt {
                                 } else {
                                     ui.add_space(16.0);
                                 }
-                                cell(ui, c, &data, &palette)
+                                if let Some(value) = cell(ui, c, &titles[ci], &data, &palette, edit) {
+                                    used = Some((i, ci, value));
+                                }
                             });
                         });
+                        // beside a checkbox or cell button nothing happens; a text cell selects its row and opens
+                        let (text, live) = (c["edit"] == "text", c["edit"].is_string() || c["on_click"].is_string());
+                        if hit.clicked() && (text || !live) {
+                            select = Some(i);
+                        }
+                        if hit.clicked() && text {
+                            opened = Some((i, ci));
+                        }
+                        if hit.double_clicked() && !live {
+                            activate = Some(i);
+                        }
                     }
                     let response = row.response();
-                    if response.clicked() || response.secondary_clicked() {
+                    if response.secondary_clicked() {
                         select = Some(i);
-                    }
-                    if response.double_clicked() {
-                        activate = Some(i);
                     }
                     // the right click above has selected the row already, as in the web
                     if !context.is_empty() {
@@ -2055,6 +2135,37 @@ impl Rt {
                 });
             });
 
+        // R14.3: Enter, Tab and leaving take the open cell over, Escape drops it
+        if let Some(e) = self.editing.as_ref().filter(|e| e.table == n && e.drawn && (e.left || e.key.is_some())) {
+            match e.key {
+                Some((egui::Key::Escape, _)) => self.editing = None,
+                Some((k, shift)) => {
+                    let (row, column) = (e.row.clone(), e.column.clone());
+                    let mut later = columns.iter().skip_while(|c| c["key"] != column.as_str()).skip(1);
+                    let next = later.find(|c| c["edit"] == "text").filter(|_| k == egui::Key::Tab && !shift);
+                    if self.commit_cell(nodes) {
+                        if let Some(c) = next {
+                            self.open_cell(n, el, row, c["key"].as_str().unwrap_or(""));
+                        }
+                    }
+                }
+                None => {
+                    self.commit_cell(nodes);
+                }
+            }
+            ui.ctx().request_repaint();
+        }
+        if let Some((row, ci, value)) = used {
+            if let Some(k) = self.key_at(n, el, row) {
+                self.flush(nodes);
+                let c = columns[ci];
+                if c["edit"] == "checkbox" {
+                    self.fire(el, "on_edit", Some(json!({"row_key": k, "key": c["key"], "value": value})));
+                } else {
+                    self.event(&c["on_click"], &el["id"], indexed(el, Some(json!({"row_key": k, "key": c["key"]}))));
+                }
+            }
+        }
         if let Some(k) = toggle {
             let open = self.open.entry(n).or_default();
             if !open.remove(&k) {
@@ -2079,7 +2190,11 @@ impl Rt {
             self.fire(el, "on_sort", Some(json!({"key": k, "dir": dir})));
         }
         if let Some(k) = select.and_then(|row| self.key_at(n, el, row)) {
-            self.select_row(n, el, k, nodes, false);
+            self.select_row(n, el, k.clone(), nodes, false);
+            if let Some((_, ci)) = opened {
+                self.open_cell(n, el, k, columns[ci]["key"].as_str().unwrap_or(""));
+                ui.ctx().request_repaint();
+            }
         }
         if let Some(k) = activate.and_then(|row| self.key_at(n, el, row)) {
             self.fire(el, "on_activate", Some(json!({"row_key": k})));
@@ -2139,32 +2254,88 @@ fn open_url(url: &str) {
     }
 }
 
-/// One table cell: plain text or marks (badges), aligned as the column says.
-fn cell(ui: &mut egui::Ui, column: &J, data: &J, palette: &J) {
+/// The open text cell (R14.3); what its keys do is decided after the table is drawn.
+fn edit_cell(ui: &mut egui::Ui, title: &str, e: &mut Edit) {
+    // from the row key: new rows may move the row while someone types
+    let id = egui::Id::unique(("cell", e.table, e.column.as_str(), e.row.to_string()));
+    // the field has its own background, also in the selected row
+    ui.visuals_mut().override_text_color = None;
+    // Tab and Escape are the cell's, egui must not move the focus with them
+    let keys = egui::EventFilter { tab: true, escape: true, horizontal_arrows: true, vertical_arrows: true };
+    let response = ui.add(egui::TextEdit::singleline(&mut e.text).id(id).desired_width(f32::INFINITY).event_filter(keys));
+    ui.ctx().accesskit_node_builder(id, |node| node.set_label(title));
+    if e.fresh {
+        response.request_focus();
+        let mut state = egui::text_edit::TextEditState::default();
+        let end = egui::text::CCursor::new(e.text.chars().count());
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), end)));
+        state.store(ui.ctx(), id);
+    }
+    e.left = !e.fresh && !response.has_focus();
+    (e.fresh, e.drawn) = (false, true);
+}
+
+/// One table cell: plain text, marks (badges), a checkbox, a button or the open field, aligned as
+/// the column says. Some when its checkbox (the new value) or button (null) was used.
+fn cell(ui: &mut egui::Ui, column: &J, title: &str, data: &J, palette: &J, edit: Option<&mut Edit>) -> Option<J> {
     let key = column["key"].as_str().unwrap_or("");
+    if let Some(e) = edit {
+        edit_cell(ui, title, e);
+        return None;
+    }
+    let button = column["on_click"].is_string();
+    // read out with its column, as in the web
+    let press = |ui: &mut egui::Ui, text: &str, button: egui::Button<'_>| {
+        let response = ui.add(button);
+        let _ = ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(format!("{title}: {text}")));
+        response.clicked().then_some(J::Null)
+    };
+    let mut used = None;
     let layout = match column["align"].as_str() {
         Some("end") => egui::Layout::right_to_left(egui::Align::Center),
         Some("center") => egui::Layout::top_down(egui::Align::Center),
         _ => egui::Layout::left_to_right(egui::Align::Center),
     };
     ui.with_layout(layout, |ui| match column.get("badges") {
+        // a row not loaded yet has no checkbox
+        _ if column["edit"] == "checkbox" => {
+            if !data.is_null() {
+                // a copy: the application's new rows show the change
+                let mut on = rules::truthy(data.get(key));
+                let response = ui.checkbox(&mut on, "");
+                let _ = ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(title));
+                used = response.changed().then_some(J::Bool(on));
+            }
+        }
         Some(map) => {
             for (text, tint) in badges(data.get(key), map) {
                 let name = if tint == "neutral" { "border" } else { tint.as_str() };
                 let fill = color(&palette[name]);
                 let bright = 299 * fill.r() as u32 + 587 * fill.g() as u32 + 114 * fill.b() as u32 > 150_000;
                 let ink = if bright { egui::Color32::BLACK } else { egui::Color32::WHITE };
+                let mark = egui::RichText::new(&text).color(ink);
+                if button {
+                    // one mark is one button here; in the web all marks of a cell are one
+                    used = press(ui, &text, egui::Button::new(mark).small().fill(fill).corner_radius(4.0)).or(used.take());
+                    continue;
+                }
                 egui::Frame::new()
                     .fill(fill)
                     .corner_radius(4.0)
                     .inner_margin(egui::Margin::symmetric(6, 1))
-                    .show(ui, |ui| ui.label(egui::RichText::new(text).color(ink)));
+                    .show(ui, |ui| ui.label(mark));
             }
         }
         None => {
-            ui.add(egui::Label::new(rules::show(data.get(key))).truncate());
+            let text = rules::show(data.get(key));
+            if !button {
+                ui.add(egui::Label::new(text).truncate());
+            } else if !text.is_empty() {
+                used = press(ui, &text, egui::Button::new(egui::RichText::new(&text).underline()).frame(false).truncate());
+            }
         }
     });
+    used
 }
 
 impl eframe::App for Rt {
@@ -2238,6 +2409,21 @@ impl Rt {
     /// Everything inside the window: bars, toast, body and dialogs.
     fn page(&mut self, ui: &mut egui::Ui) {
         let nodes = self.nodes.clone();
+        // R14.3: Enter, Escape and Tab belong to the open cell, before shortcuts and dialogs see them
+        if let Some(e) = &mut self.editing {
+            (e.drawn, e.key) = (false, None);
+            ui.ctx().input_mut(|i| {
+                i.events.retain(|event| match event {
+                    egui::Event::Key { key: key @ (egui::Key::Enter | egui::Key::Escape | egui::Key::Tab), pressed: true, modifiers, .. }
+                        if !(modifiers.ctrl || modifiers.alt || modifiers.command) =>
+                    {
+                        e.key = Some((*key, modifiers.shift));
+                        false
+                    }
+                    _ => true,
+                })
+            });
+        }
         // while a dialog is open only its shortcuts work (R3.32)
         let open = |d: &Node| d.el["type"] == "dialog" && self.on(&d.el, "visible") && d.el.get("open").is_some_and(|c| rules::cond(Some(c), &self.state));
         self.keys = nodes.iter().position(open).unwrap_or(0);
@@ -2300,6 +2486,10 @@ impl Rt {
                 self.draw(ui, k);
             }
         });
+        // the open cell was scrolled away or its table is hidden
+        if self.editing.as_ref().is_some_and(|e| !e.drawn) {
+            self.commit_cell(&nodes);
+        }
     }
 }
 
@@ -2795,6 +2985,165 @@ mod tests {
         flatten(&json!({"type": "window", "children": [outer]}), 0, &mut nodes);
         let splits: Vec<usize> = (0..nodes.len()).filter(|&k| nodes[k].el["type"] == "split").collect();
         assert_eq!(splits.iter().map(|&k| in_split(k, &nodes)).collect::<Vec<_>>(), [false, true]);
+    }
+
+    // Click tests (R14.7): real pointer and key events against a window that is not shown.
+    use egui_kittest::{kittest::Queryable, Harness, Node as Seen};
+
+    fn shown(children: J, state: J) -> (Harness<'static, Rt>, Receiver<String>) {
+        let init = json!({"protocol": 1, "mode": "light", "lang": "en", "i18n": {},
+            "theme": serde_json::from_str::<J>(include_str!("../../themes/default.theme.json")).unwrap(),
+            "template": {"uikit": 1, "root": {"type": "window", "title": "t", "children": children}},
+            "state": state});
+        let (tx, sent) = channel();
+        let (_incoming, rx) = channel();
+        let mut rt = Rt::new(tx, rx, Rc::new(std::cell::Cell::new(0)));
+        rt.build(&init).unwrap();
+        // sizes settle over some frames; which signs the system's font has is not what is tested here
+        let builder = Harness::builder().with_size(egui::vec2(900.0, 600.0)).with_max_steps(30).allow_missing_glyphs();
+        let mut h = builder.with_context_setup(|ctx| ctx.set_fonts(fonts())).build_ui_state(
+            |ui: &mut egui::Ui, rt: &mut Rt| {
+                rt.style(ui.ctx());
+                rt.page(ui);
+            },
+            rt,
+        );
+        h.run();
+        (h, sent)
+    }
+
+    /// A button by its label or a text by its content.
+    fn seen<'a>(h: &'a Harness<'static, Rt>, text: &'a str) -> Seen<'a> {
+        h.query_by_label(text).or_else(|| h.query_by_value(text)).unwrap_or_else(|| panic!("not shown: {text}"))
+    }
+
+    fn click_on(h: &mut Harness<'static, Rt>, text: &str) {
+        seen(h, text).click();
+        h.run();
+    }
+
+    fn type_in(h: &mut Harness<'static, Rt>, text: &str) {
+        h.get_by_role(egui::Role::TextInput).type_text(text);
+        h.run();
+    }
+
+    fn press(h: &mut Harness<'static, Rt>, key: egui::Key) {
+        h.key_press(key);
+        h.run();
+    }
+
+    /// What the application got since the last call: [event, data] or ["change", path, value].
+    fn told(sent: &Receiver<String>) -> Vec<J> {
+        sent.try_iter()
+            .map(|m| serde_json::from_str::<J>(&m).unwrap())
+            .map(|m| if m["type"] == "change" { json!(["change", m["path"], m["value"]]) } else { json!([m["name"], m["data"]]) })
+            .collect()
+    }
+
+    fn open_column(h: &Harness<'static, Rt>) -> Option<String> {
+        h.state().editing.as_ref().map(|e| e.column.clone())
+    }
+
+    fn parts() -> (J, J) {
+        let table = json!({"type": "table", "id": "parts", "rows": "{rows}", "on_select": "picked", "on_edit": "edited", "columns": [
+            {"key": "name", "title": "Name", "edit": "text"},
+            {"key": "ok", "title": "Checked", "edit": "checkbox"},
+            {"key": "unit", "title": "Unit", "edit": "text"},
+            {"key": "no", "title": "No", "on_click": "open"},
+            {"key": "note", "title": "Note"}]});
+        (table, json!({"open": true, "rows": [{"id": 1, "name": "Bolt", "ok": false, "unit": "pcs", "no": "A7", "note": "hello"}]}))
+    }
+
+    fn edited(key: &str, value: J) -> J {
+        json!(["edited", {"row_key": 1, "key": key, "value": value}])
+    }
+
+    #[test]
+    fn click_arrives_though_a_message_above_the_button_goes() {
+        let (mut h, sent) = shown(
+            json!([{"type": "input", "id": "n", "label": "Part", "value": "{n}", "required": true, "message": "needed"},
+                {"type": "button", "text": "Save", "on_click": "save", "validate": true}]),
+            json!({"n": ""}),
+        );
+        click_on(&mut h, "Save");
+        assert!(told(&sent).is_empty());
+        seen(&h, "needed");
+        h.get_by_role(egui::Role::TextInput).click();
+        h.run();
+        type_in(&mut h, "x");
+        click_on(&mut h, "Save");
+        // the value before the event, and the event although the button moved up
+        assert_eq!(told(&sent), [json!(["change", "n", "x"]), json!(["save", null])]);
+    }
+
+    #[test]
+    fn click_on_the_text_of_a_row_selects_it() {
+        let (table, state) = parts();
+        let (mut h, sent) = shown(json!([table]), state);
+        click_on(&mut h, "hello");
+        assert_eq!(told(&sent), [json!(["picked", {"row_key": 1}])]);
+    }
+
+    #[test]
+    fn text_cell_is_taken_over_by_enter_tab_and_leaving() {
+        let (table, state) = parts();
+        let (mut h, sent) = shown(json!([table]), state);
+        click_on(&mut h, "Bolt");
+        assert_eq!((told(&sent), open_column(&h)), (vec![json!(["picked", {"row_key": 1}])], Some("name".into())));
+        type_in(&mut h, "Nut"); // the old text was selected
+        press(&mut h, egui::Key::Enter);
+        assert_eq!((told(&sent), open_column(&h)), (vec![edited("name", json!("Nut"))], None));
+        // the application has not changed the row, so the old text is there again
+        click_on(&mut h, "Bolt");
+        type_in(&mut h, "Nail");
+        press(&mut h, egui::Key::Tab);
+        assert_eq!((told(&sent), open_column(&h)), (vec![edited("name", json!("Nail"))], Some("unit".into())));
+        press(&mut h, egui::Key::Tab); // unchanged, and the last text column
+        assert_eq!((told(&sent), open_column(&h)), (vec![], None));
+        click_on(&mut h, "pcs");
+        type_in(&mut h, "kg");
+        click_on(&mut h, "hello");
+        assert_eq!((told(&sent), open_column(&h)), (vec![edited("unit", json!("kg"))], None));
+    }
+
+    #[test]
+    fn text_of_a_cell_whose_row_is_gone_is_dropped() {
+        let (table, state) = parts();
+        let (mut h, sent) = shown(json!([table]), state);
+        click_on(&mut h, "Bolt");
+        type_in(&mut h, "Nut");
+        told(&sent);
+        h.state_mut().state["rows"] = json!([]);
+        h.step(); // no event asks for a frame here
+        h.run();
+        assert_eq!((told(&sent), open_column(&h)), (vec![], None));
+    }
+
+    #[test]
+    fn escape_drops_the_cell_and_only_then_closes_the_dialog() {
+        let (table, state) = parts();
+        let (mut h, sent) = shown(json!([{"type": "dialog", "title": "Parts", "open": "{open}", "width": 800, "children": [table]}]), state);
+        click_on(&mut h, "Bolt");
+        type_in(&mut h, "Nut");
+        told(&sent);
+        press(&mut h, egui::Key::Escape);
+        assert_eq!((told(&sent), open_column(&h)), (vec![], None));
+        press(&mut h, egui::Key::Escape);
+        assert_eq!(told(&sent), [json!(["change", "open", false])]);
+    }
+
+    #[test]
+    fn checkbox_and_button_cells_send_their_event_and_select_nothing() {
+        let (table, state) = parts();
+        let (mut h, sent) = shown(json!([table]), state);
+        // twice the same: the application has not changed the row
+        for _ in 0..2 {
+            h.get_by_role(egui::Role::CheckBox).click();
+            h.run();
+            assert_eq!(told(&sent), [edited("ok", json!(true))]);
+        }
+        click_on(&mut h, "No: A7");
+        assert_eq!(told(&sent), [json!(["open", {"row_key": 1, "key": "no"}])]);
     }
 
     /// Drops each tab that holds an element this renderer cannot show, as catalog/app.py does.
