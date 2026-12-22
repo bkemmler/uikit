@@ -197,7 +197,7 @@ selected row (web only). Enter or leaving the field commits, Escape discards, Ta
 text cell of the row. Unchanged text sends nothing, and text for a row that was deleted meanwhile
 is dropped (with `paged` the application has to check that). Checkboxes and buttons do not select the row.
 
-Not planned for now: several windows, tray messages, tray on macOS/Windows, mouse position
+Not planned for now: one state shared by several windows (separate ones: "Several windows"), tray messages, tray on macOS/Windows, mouse position
 outside X11 (rest of package D); deep links, bulk edit, row groups (rest of package E). All open
 points: [docs/op-liste.md](docs/op-liste.md) (German).
 Never: free drawing surfaces and overlays.
@@ -355,6 +355,44 @@ curl -s -X POST http://127.0.0.1:8765/show
 Keep `public=True` to routes that do nothing harmful; the default host `127.0.0.1` keeps them
 on this computer. On Wayland the window shows, but neither moves to the mouse nor gets the focus.
 
+### Several windows
+
+One `App` is one window with its own template, state, address and access token. For a second
+window create a second `App` in the same process:
+
+```python
+main = App("main.ui.json", state={"name": "nas01"}, renderer="native")
+editor = App("editor.ui.json", state={"name": "nas01"}, renderer="native")
+window = None
+
+@main.on("editor.open")
+def open_editor(data):
+    global window
+    if window and window.poll() is None:     # still open: bring it to the front
+        editor.window(focus=True)
+    else:                                    # first time, or closed by the user
+        window = editor.open_native()
+
+@editor.on("editor.save")
+def save(data):
+    main.set("name", editor.get("name"))     # shared values: set them in the other window too
+
+editor.start()
+main.run()                                   # blocks until the main window is closed
+editor.close()                               # then close the others
+```
+
+- Closing the side window leaves the main window running. `editor` keeps its state, so the
+  window shows the last values when it is opened again.
+- Nothing is shared by itself. Do not pass the same `state` dict to both, and copy lists and
+  dicts before setting them in the other window (`copy.deepcopy`): otherwise a change in one
+  window also changes the other's state, but the other window does not show it.
+- On Wayland `focus=True` has no effect: an open side window stays where it is.
+- In the browser (without `renderer="native"`) open the second window as a new tab:
+  `webbrowser.open(f"{editor.url}#token={editor.token}")`. This works only if browser and
+  application run on the same computer. With the login option there is no token, and the user
+  logs in once per window.
+
 ### Login option
 
 For internal systems that need a login and have no reverse proxy. Off by default; the default
@@ -495,6 +533,9 @@ Everything under "Behaviour worth knowing" above also holds here. Differences an
 
 - One thread: handlers run inside `Run()` (or your own loop around `Start()` and `Step()`), so
   a slow handler holds up every renderer. There is no background server as in Python.
+- Several windows (see "Several windows" above): call `Start()` on both apps, then
+  `while ($running) { $main.Step(50); $editor.Step(50) }` instead of `Run()`, and `Close()` both
+  at the end. With `OpenNative()` your loop also watches the returned process (`HasExited`).
 - The template is checked against the schema only. Unique ids, table rules, translation keys
   and bindings are checked by `tools/uikit_check.py`, which needs Python.
 - The schema check is a port of the one in `python/uikit/check.py` (PowerShell's `Test-Json`
