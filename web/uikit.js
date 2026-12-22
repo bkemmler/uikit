@@ -33,6 +33,7 @@ const send = (msg) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify
 
 function connect() {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  fresh = true;
   ws.onopen = () => send({ type: 'hello', protocol: PROTOCOL, renderer: 'web', token, lang: navigator.language.slice(0, 2) });
   ws.onmessage = (e) => {
     let msg;
@@ -95,6 +96,10 @@ function handle(msg) {
       if (url.origin !== location.origin || !url.pathname.startsWith('/download/')) return undefined;
       return h('a', '', { href: url.href, download: String(msg.name ?? '') }).click();
     }
+    case 'message':
+      if (!ctx?.init.template.root.on_message) return console.warn('uikit: message for the page dropped, the window has no on_message');
+      posted.push(JSON.stringify(msg.data));
+      return window.postMessage(msg.data, location.origin);
     case 'close':
       return stop(MSG.ended);
     case 'error':
@@ -105,6 +110,34 @@ function handle(msg) {
     default:
       return send({ type: 'error', code: 'unknown_type', message: `unknown message type ${msg.type}` });
   }
+}
+
+// Bridge to a script in this page such as a browser extension (on_message, R14.9): its messages
+// become events. Any script in the page can send them, so the application must not trust them.
+// shortcut: only the last message is kept for (re)connecting, keep one per kind if an extension sends several
+const MAX_PAGE_MESSAGE = 16384; // bytes
+const posted = []; // sent by the application and still on their way back to this listener
+let kept;
+let fresh = true; // no init on this connection yet
+window.addEventListener('message', (e) => {
+  if (e.source !== window || e.origin !== location.origin) return;
+  let text;
+  try {
+    text = JSON.stringify(e.data);
+  } catch {
+    return; // no JSON, e.g. a cycle
+  }
+  const own = posted.indexOf(text);
+  if (own >= 0) return void posted.splice(own, 1);
+  if (!text?.startsWith('{')) return; // objects only
+  if (new TextEncoder().encode(text).length > MAX_PAGE_MESSAGE) return console.warn('uikit: message from the page is too large');
+  kept = text;
+  if (!fresh) forward();
+});
+
+function forward() {
+  const { root } = ctx.init.template;
+  if (kept) event(root, root.on_message, JSON.parse(kept));
 }
 
 async function notify(msg) {
@@ -128,6 +161,10 @@ function build(init) {
   app.replaceChildren(render(init.template.root, null));
   ctx.after.splice(0).forEach((f) => f()); // tables and charts need their element in the document
   overlay.hidden = true;
+  if (fresh) {
+    fresh = false;
+    forward();
+  }
   return undefined;
 }
 

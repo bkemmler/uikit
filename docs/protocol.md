@@ -68,6 +68,7 @@ renderer                         application
    | <----------------------- notify -- |     toast message
    | <------------------------ focus -- |     move the keyboard focus
    | <--------------------- download -- |     offer a file (web)
+   | <---------------------- message -- |     for a script in the page (web)
    | <------------------ choose_file -- |     system file dialog (native)
    | <------------------------ close -- |
 ```
@@ -131,6 +132,7 @@ A named event from the template (`on_click`, `on_submit`, `on_select`, ...).
 | `on_key` (`keys` of window or dialog) | the entry's `data` unchanged, or none |
 | `on_blur` (window) | none |
 | `on_close` (window, native only) | `{ "geometry": { "x", "y", "width", "height" } }` |
+| `on_message` (window, web only) | the JSON object a script posted to the page, unchanged; the last one again after each `init` that follows a `hello` |
 
 `on_submit` is only sent when all inputs of the surrounding window or dialog pass their
 validation; otherwise the renderer shows the messages and sends nothing. The same applies to
@@ -247,6 +249,20 @@ native connections and logs a warning instead.
 ```json
 { "type": "download", "url": "/download/Xb3…", "name": "devices.csv" }
 ```
+
+### message
+
+Hands `data` (a JSON object) to the scripts in the page, e.g. a browser extension, with
+`window.postMessage` to the page's own origin. The web renderer drops it if the template's window has
+no `on_message`, and does not send it back as an event. The library does not send it to native
+connections and logs a warning instead.
+
+```json
+{ "type": "message", "data": { "type": "open", "url": "https://nas.example" } }
+```
+
+The other direction is the event `on_message`: the renderer takes messages from the same window and
+origin only, JSON objects up to 16 KB (16384 bytes).
 
 ### choose_file
 

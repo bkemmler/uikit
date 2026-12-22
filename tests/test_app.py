@@ -8,6 +8,7 @@ import os
 import socket
 import struct
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -244,6 +245,36 @@ class AppTest(unittest.TestCase):
         self.assertEqual(self.request("GET", "/download/made-up").status, 404)
         self.app.notify("next")
         self.assertEqual(b.recv()["type"], "notify")  # b never got the download
+
+    def test_post_message_and_client_belong_to_the_caller(self):
+        seen = []
+        for name in ("uikit.connect", "hi", "uikit.disconnect"):
+            self.app.on(name)(lambda data, name=name: seen.append((name, self.app.client)))
+        self.app.on("ask")(lambda data: self.app.post_message({"list": [1, None]}))
+        a, _ = self.connected()
+        b, _ = self.connected()
+        n, _ = self.connected(renderer="native")
+        a.send({"type": "event", "name": "hi"})
+        a.send({"type": "event", "name": "ask"})
+        self.assertEqual(a.recv(), {"type": "message", "data": {"list": [1, None]}})
+        with self.assertLogs("uikit", level="WARNING"):
+            n.send({"type": "event", "name": "ask"})
+            n.send({"type": "event", "name": "uikit.connect"})  # refused, so the answer proves that "ask" is done
+            self.assertEqual(n.recv()["type"], "error")
+        self.app.notify("next")
+        self.assertEqual(b.recv()["type"], "notify")  # b never got the message
+        self.assertIsNone(self.app.client)
+        with self.assertRaises(RuntimeError):
+            self.app.post_message({})
+        a.close()
+        until = time.monotonic() + 5
+        while seen[-1][0] != "uikit.disconnect" and time.monotonic() < until:
+            time.sleep(0.01)
+        ids = [client for name, client in seen if name == "uikit.connect"]
+        self.assertEqual(len(set(ids)), 3)
+        self.assertEqual({client for name, client in seen if name != "uikit.connect"}, {seen[-1][1]})
+        self.assertIn(seen[-1][1], ids)
+        self.assertEqual(seen[-1][0], "uikit.disconnect")
 
     def test_download_expires_and_skips_the_native_renderer(self):
         import uikit.app as module

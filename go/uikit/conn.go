@@ -35,6 +35,7 @@ type conn struct {
 	out      chan []byte
 	done     chan struct{}
 	once     sync.Once
+	client   string // Event.Client
 	renderer string // set by hello, before the connection is registered
 	lang     string
 }

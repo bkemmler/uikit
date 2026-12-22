@@ -172,6 +172,7 @@ class _Connection:
         self.lang = self.renderer = self.geometry = None
         self.ready = False  # hello accepted
         self.sid = self.user = None  # login option: session id and user name
+        self.client = secrets.token_hex(8)  # App.client
 
     def _frame(self, opcode, payload):
         n = len(payload)
@@ -480,6 +481,21 @@ class App:
                 self._downloads[key] = (name, mime, data, now + DOWNLOAD_TTL, conn.sid or conn.user)
                 self._send(conn, {"type": "download", "url": f"/download/{key}", "name": name})
 
+    def post_message(self, data: Mapping[str, Any]) -> None:
+        """Hand a JSON object to the scripts in the page (window.postMessage), e.g. a browser
+        extension. Only inside a handler and only to the window that caused the event. Needs
+        on_message in the template's window; every script in that page can read it. Web renderer
+        only: for the native program a warning is logged."""
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            raise RuntimeError("post_message works only inside a handler")
+        if conn.renderer != "web":
+            log.warning("post_message: the %s renderer has no page", conn.renderer)
+            return
+        with self._lock:
+            if conn in self._conns:
+                self._send(conn, {"type": "message", "data": dict(data)})
+
     def choose_file(self, event: str, mode: str = "open", filters: Mapping[str, str] | None = None,
                     name: str | None = None) -> None:
         """Let the user pick a file or folder in the native file dialog. The answer comes as
@@ -579,6 +595,13 @@ class App:
         """Inside a handler or rows provider: name of the logged-in user who caused the call.
         None without the login option or outside a handler."""
         return getattr(self._local, "user", None)
+
+    @property
+    def client(self) -> str | None:
+        """Inside a handler or rows provider: random id of the connection that caused the call,
+        the same from uikit.connect to uikit.disconnect; a new one after a reconnect. None
+        outside a handler. It says which window it is, not who sits there."""
+        return getattr(getattr(self._local, "conn", None), "client", None)
 
     def _alive(self, conn, touch=False):
         return not self.login or self.login.user(conn.sid, touch) is not None

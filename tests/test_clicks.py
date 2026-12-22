@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "python"), str(ROOT / "tests")]
 
 from marionette import FIREFOX, Marionette, until  # noqa: E402
+from test_app import Client  # noqa: E402
 from uikit import App  # noqa: E402
 
 PDFTOTEXT = shutil.which("pdftotext")
@@ -49,8 +50,8 @@ class ClickTest(unittest.TestCase):
 
     def show(self, children, state=None, setup=None, mode="light", **window):
         """Starts an App with these elements and opens it; self.events collects (name, data)."""
-        doc = {"uikit": 1, "root": {"type": "window", "title": "t", "children": children, **window}}
-        self.app = app = App(ROOT / "tests" / "clicks.ui.json", doc=doc, state=state or {}, lang="en", mode=mode)
+        self.doc = {"uikit": 1, "root": {"type": "window", "title": "t", "children": children, **window}}
+        self.app = app = App(ROOT / "tests" / "clicks.ui.json", doc=self.doc, state=state or {}, lang="en", mode=mode)
         self.events = []
         app.on("*")(lambda name, data: self.events.append((name, data)))
         if setup:
@@ -481,23 +482,103 @@ class ClickTest(unittest.TestCase):
 
     # ---- connection ----
 
-    def test_lost_connection_is_shown_and_recovers(self):
-        text = [{"type": "text", "id": "x", "text": "{x}"}]
-        self.show(text, {"x": "one"})
+    def restart(self, state, meanwhile=lambda: None):
+        """Ends the application without a goodbye, as after a crash, and starts it again."""
         old = self.app
-        old._server.shutdown()  # gone without a goodbye, as after a crash
+        old._server.shutdown()
         old._server.server_close()
         for conn in list(old._conns):
             conn.wfile._sock.shutdown(socket.SHUT_RDWR)
         until(lambda: self.ff.visible("#overlay"), "the overlay appears")
         old._server = None
-        doc = {"uikit": 1, "root": {"type": "window", "title": "t", "children": text}}
-        new = App(ROOT / "tests" / "clicks.ui.json", doc=doc, state={"x": "two"}, port=old.port)
+        meanwhile()
+        self.app = new = App(ROOT / "tests" / "clicks.ui.json", doc=self.doc, state=state, port=old.port)
+        new.on("*")(lambda name, data: self.events.append((name, data)))
         new.token = old.token
         new.start()
         self.addCleanup(new.close)
-        until(lambda: self.ff.text(uk("x")) == "two", "the window is built again")
+        until(lambda: self.ff.text(uk("x")) == state["x"], "the window is built again")
         self.assertFalse(self.ff.visible("#overlay"))
+
+    def test_lost_connection_is_shown_and_recovers(self):
+        self.show([{"type": "text", "id": "x", "text": "{x}"}], {"x": "one"})
+        self.restart({"x": "two"})
+
+    # ---- messages of a browser extension (R14.9) ----
+
+    BRIDGE = [{"type": "text", "id": "x", "text": "{x}"}, {"type": "button", "id": "go", "text": "Go", "on_click": "go"}]
+
+    def show_bridge(self, **window):
+        """The page notes every message it sees; the application answers "go" with one."""
+        def setup(app):
+            @app.on("go")
+            def go(data):
+                self.events.append(("go", data))
+                app.post_message({"from": "app", "text": "answer"})
+        self.show(self.BRIDGE, {"x": "one"}, setup, **window)
+        self.ff.js("window.seen = []; addEventListener('message', (e) => seen.push(e.data?.from));")
+
+    def seen(self, who):
+        return self.ff.js("return window.seen.filter((x) => x === arguments[0]).length", who)
+
+    def test_page_messages_both_ways(self):
+        self.show_bridge(on_message="browser")
+        data = {"from": "ext", "clientId": "c1", "list": [1, {"a": None}], "text": "ä <b>"}
+        self.ff.js(f"window.postMessage({json.dumps(data)}, location.origin)")
+        self.expect(("browser", data))
+        self.ff.click(uk("go"))
+        until(lambda: self.seen("app") == 1, "the page has the answer")
+        self.ff.js("window.postMessage({from: 'ext', n: 2}, '*')")
+        self.expect(("go", {}), ("browser", {"from": "ext", "n": 2}))  # the answer did not come back as an event
+
+        other = Client(self.app.port)
+        self.addCleanup(other.close)
+        other.hello(self.app.token)
+        other.send({"type": "event", "name": "go"})
+        self.assertEqual(other.recv(), {"type": "message", "data": {"from": "app", "text": "answer"}})
+        self.app.set("x", "later")
+        until(lambda: self.ff.text(uk("x")) == "later", "the patch after it")
+        self.assertEqual(self.seen("app"), 1)  # only the window that asked
+
+    def test_page_messages_that_do_not_count(self):
+        self.show_bridge(on_message="browser")
+        self.ff.js("""
+            for (const data of ['text', 7, null, [1], { big: 'ä'.repeat(8200) }]) window.postMessage(data, '*');
+            const loop = {}; loop.loop = loop; window.postMessage(loop, '*');
+            const frame = document.createElement('iframe');
+            document.body.append(frame);
+            const s = frame.contentDocument.createElement('script');
+            s.textContent = "parent.postMessage({ from: 'frame' }, '*')";
+            frame.contentDocument.body.append(s);""")
+        until(lambda: self.seen("frame") == 1, "the message of the other window")
+        self.ff.js("window.postMessage({from: 'ext'}, '*')")
+        self.expect(("browser", {"from": "ext"}))
+
+    def test_page_messages_need_the_template(self):
+        self.show_bridge()
+        self.ff.js("window.postMessage({from: 'ext'}, '*')")
+        until(lambda: self.seen("ext") == 1, "the page's own message")
+        self.ff.click(uk("go"))
+        self.expect(("go", {}))
+        self.app.set("x", "later")
+        until(lambda: self.ff.text(uk("x")) == "later", "the patch after the answer")
+        self.ff.js("window.postMessage({from: 'end'}, '*')")
+        until(lambda: self.seen("end") == 1, "everything before it has arrived")
+        self.assertEqual(self.seen("app"), 0)
+        self.assertEqual(self.events, [])
+
+    def test_last_page_message_is_sent_again_after_a_lost_connection(self):
+        self.show_bridge(on_message="browser")
+        self.ff.js("window.postMessage({n: 1}, '*')")
+        self.expect(("browser", {"n": 1}))
+        self.app.set_mode("dark")  # builds the window again on the same connection
+        until(lambda: self.ff.js("return document.documentElement.classList.contains('wa-dark')"), "dark")
+        self.ff.click(uk("go"))
+        self.expect(("go", {}))  # and the message not again
+        self.restart({"x": "two"})
+        self.expect(("browser", {"n": 1}))
+        self.restart({"x": "three"}, lambda: self.ff.js("window.postMessage({n: 2}, '*'); window.postMessage({n: 3}, '*')"))
+        self.expect(("browser", {"n": 3}))
 
     # ---- Content-Security-Policy ----
 

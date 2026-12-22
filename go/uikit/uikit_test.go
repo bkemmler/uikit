@@ -389,13 +389,24 @@ func TestEvents(t *testing.T) {
 	a, out := start(t, nil)
 	var seen []string
 	var mu sync.Mutex
-	note := func(e Event) { mu.Lock(); seen = append(seen, e.Name); mu.Unlock() }
-	gone := make(chan bool, 1)
+	var clients []string
+	note := func(e Event) {
+		mu.Lock()
+		seen, clients = append(seen, e.Name), append(clients, e.Client)
+		mu.Unlock()
+	}
+	gone := make(chan string, 1)
 	a.On("uikit.connect", func(e Event) { note(e); a.Set("geometry", e.Data["geometry"]) })
-	a.On("uikit.disconnect", func(Event) { gone <- true })
+	a.On("uikit.disconnect", func(e Event) { gone <- e.Client })
 	a.On("*", note)
 	a.On("fail", func(Event) { panic("secret detail") })
-	a.On("caller", func(e Event) { e.Focus("name"); e.Download("ä b.txt", []byte("data")) })
+	a.On("caller", func(e Event) {
+		e.Focus("name")
+		if e.PostMessage(object{"bad": func() {}}) == nil || e.PostMessage(object{"list": []int{1}}) != nil {
+			t.Error("PostMessage: error")
+		}
+		e.Download("ä b.txt", []byte("data"))
+	})
 	c, _ := dial(t, a, "")
 	msg := hello(a)
 	msg["geometry"] = object{"width": 5}
@@ -424,8 +435,11 @@ func TestEvents(t *testing.T) {
 	if c.expect("focus")["id"] != "name" {
 		t.Error("focus")
 	}
+	if data := c.expect("message")["data"]; !reflect.DeepEqual(data, object{"list": []any{1.0}}) {
+		t.Errorf("message: %v", data)
+	}
 	link := c.expect("download")["url"].(string)
-	other.quiet() // both only for the caller
+	other.quiet() // all only for the caller
 	resp, body := get(t, a, link)
 	if body != "data" || resp.Header.Get("Cache-Control") != "no-store" ||
 		resp.Header.Get("Content-Disposition") != `attachment; filename="_ b.txt"; filename*=UTF-8''%C3%A4%20b.txt` {
@@ -438,10 +452,17 @@ func TestEvents(t *testing.T) {
 	if !slices.Equal(seen, []string{"uikit.connect", "uikit.connect", "any"}) {
 		t.Errorf("events: %v", seen)
 	}
+	mine := clients[0]
+	if mine == "" || clients[1] == mine || clients[2] != mine {
+		t.Error("Client does not tell the windows apart")
+	}
 	mu.Unlock()
 	c.net.Close()
 	select {
-	case <-gone:
+	case id := <-gone:
+		if id != mine {
+			t.Error("another Client at uikit.disconnect")
+		}
 	case <-time.After(5 * time.Second):
 		t.Error("no uikit.disconnect")
 	}
@@ -468,6 +489,8 @@ func TestDownloadExpiresAndIsWebOnly(t *testing.T) {
 	native.expect("init")
 	a.Download("a.csv", []byte("x"))
 	c.expect("download")
+	a.On("ask", func(e Event) { e.PostMessage(object{"x": 1}) })
+	native.send(object{"type": "event", "name": "ask"})
 	native.quiet()
 }
 

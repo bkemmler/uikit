@@ -194,7 +194,7 @@ func (a *App) serveWS(w http.ResponseWriter, r *http.Request) {
 	}
 	raw.SetDeadline(time.Time{}) // the timeouts of the application's server are not for this connection
 	sum := sha1.Sum([]byte(key + wsGUID))
-	c := &conn{app: a, req: r, net: raw, in: buf.Reader, out: make(chan []byte, queueLength), done: make(chan struct{})}
+	c := &conn{app: a, client: randomKey(), req: r, net: raw, in: buf.Reader, out: make(chan []byte, queueLength), done: make(chan struct{})}
 	if _, err := fmt.Fprintf(raw, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"+
 		"Sec-WebSocket-Accept: %s\r\n\r\n", base64.StdEncoding.EncodeToString(sum[:])); err != nil {
 		raw.Close()

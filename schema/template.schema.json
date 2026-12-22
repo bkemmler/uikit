@@ -111,6 +111,7 @@
         "hidden": { "type": "boolean", "description": "Native: the window starts invisible until the application calls app.window(visible=True). The web ignores it." },
         "on_blur": { "$ref": "#/$defs/event", "description": "The window lost the keyboard focus (another window was chosen). No data." },
         "on_close": { "$ref": "#/$defs/event", "description": "Native: the close button no longer ends the program; this event is sent with data.geometry and the application decides (e.g. hide the window). The web ignores it." },
+        "on_message": { "$ref": "#/$defs/event", "description": "Web: a script in the page, e.g. a browser extension, sent a JSON object with window.postMessage; it is the event's data, unchanged. Any script in the page can do that, so do not trust it. Also allows the application to answer (post_message). The native program ignores it." },
         "children": { "$ref": "#/$defs/children" }
       }
     },

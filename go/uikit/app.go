@@ -55,11 +55,15 @@ type Options struct {
 	Log       *slog.Logger // default slog.Default()
 }
 
-// Event is what a handler gets. Its own Focus and Download reach only the renderer that sent it.
+// Event is what a handler gets. Its own Focus, Download and PostMessage reach only the renderer that
+// sent it.
 type Event struct {
 	Name string
 	Data map[string]any
-	conn *conn
+	// Client is a random id of the window's connection, the same from uikit.connect to
+	// uikit.disconnect; a new one after a reconnect. It says which window it is, not who sits there.
+	Client string
+	conn   *conn
 }
 
 // Sort is the order a paged table asks for; nil if none is set.
@@ -298,6 +302,22 @@ func (a *App) Focus(id string) { a.toAll(object{"type": "focus", "id": id}) }
 // Focus puts the cursor into an element of the window the event came from.
 func (e Event) Focus(id string) { e.conn.send(textFrame(object{"type": "focus", "id": id})) }
 
+// PostMessage hands a JSON object to the scripts in the page the event came from (window.postMessage),
+// e.g. a browser extension (web only). It needs on_message in the template's window; every script in
+// that page can read it. An error means that data is no JSON.
+func (e Event) PostMessage(data map[string]any) error {
+	clean, err := normal(data)
+	if err != nil {
+		return fmt.Errorf("uikit: post message: %w", err)
+	}
+	if e.conn.renderer != "web" {
+		e.conn.app.log.Warn("uikit: this renderer has no page for a message", "renderer", e.conn.renderer)
+		return nil
+	}
+	e.conn.send(textFrame(object{"type": "message", "data": clean}))
+	return nil
+}
+
 // SetLang fixes the language for everybody; it must be declared in the template. An empty one goes
 // back to the language of each renderer.
 func (a *App) SetLang(lang string) error {
@@ -515,7 +535,7 @@ func (a *App) handle(c *conn, name string, data object) {
 	if data == nil {
 		data = object{}
 	}
-	if err := protect(func() error { handler(Event{Name: name, Data: data, conn: c}); return nil }); err != nil {
+	if err := protect(func() error { handler(Event{Name: name, Data: data, Client: c.client, conn: c}); return nil }); err != nil {
 		a.log.Error("uikit: handler failed", "event", name, "error", err)
 		c.internalError("handling", name)
 	}

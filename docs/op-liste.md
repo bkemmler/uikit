@@ -10,7 +10,6 @@ Flächen und Überlagerungen kommen nie (R1.2).
 
 | Nr. | Thema | Herkunft | Nächster Schritt | Wartet auf |
 |---|---|---|---|---|
-| OP37 | Brücke zwischen Browser-Erweiterung und Seite | Dashboard G6 | Grill-Runde: welche Nachrichten gehen in welche Richtung. Ohne sie kann Dashboard nicht auf die Go-Bibliothek umsteigen | – |
 | OP4 | Bibliothek für Rust | R14.8 | keiner, zurückgestellt | ein Rust-Projekt, das sie meldet |
 
 ## 2 Vorschläge mit dem größten Nutzen
@@ -71,3 +70,4 @@ Flächen und Überlagerungen kommen nie (R1.2).
 | OP36 | Notbremse nach 10 s beim Abbrechen eines Skripts | R13.5 |
 | OP38 | Drucken aus Chrome oder Edge | R14.5 |
 | OP39 | Zwei native Fenster gleichzeitig, Tray nur im Hauptfenster | R14.6 |
+| OP40 | Brücke mit der echten Dashboard-Erweiterung | R14.9 |

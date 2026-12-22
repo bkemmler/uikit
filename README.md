@@ -197,6 +197,12 @@ selected row (web only). Enter or leaving the field commits, Escape discards, Ta
 text cell of the row. Unchanged text sends nothing, and text for a row that was deleted meanwhile
 is dropped (with `paged` the application has to check that). Checkboxes and buttons do not select the row.
 
+Browser extension (2026-12-22):
+
+| Property | Where | Meaning | Native |
+|---|---|---|---|
+| `on_message` | window | A script in the page, e.g. a browser extension, posted a JSON object; it is the event's data. Also allows the application to answer. See "Browser extensions". | no (ignored) |
+
 Not planned for now: one state shared by several windows (separate ones: "Several windows"), tray messages, tray on macOS/Windows, mouse position
 outside X11 (rest of package D); deep links, bulk edit, row groups (rest of package E). All open
 points: [docs/op-liste.md](docs/op-liste.md) (German).
@@ -306,6 +312,7 @@ app.run()                            # blocks; opens the browser
 |---|---|
 | `App(template, state=None, theme=None, mode="system", lang=None, host="127.0.0.1", port=0, token=True, users=None, tls=None, session_idle=28800, user_header=None, trust_proxy=False)` | `template`/`theme` are file paths; the template is checked on load (`ValueError` on problems). `mode`: `light`, `dark`, `system`. `port=0` picks a free port. `token=False` only behind a reverse proxy that authenticates. `users`, `tls`, `session_idle`, `user_header`, `trust_proxy`: see "Login option". |
 | `user` | Inside a handler or row provider: name of the user who caused the call (`None` without the login option or `user_header`). |
+| `client` | Inside a handler or row provider: random id of the window's connection, the same from `uikit.connect` to `uikit.disconnect`, a new one after a reconnect (`None` outside). It tells windows apart; it is no proof of who sits there. |
 | `get(path, default=None, user=None)`, `set(path, value, user=None)`, `update({path: value}, user=None)`, `remove(path, user=None)` | Read and change the state; changes go to all connected renderers as `patch`. Paths under `me.` are per user (see "Per-user state"): inside a handler they mean the caller, outside a handler `user="name"` is required. |
 | `on(name)` | Decorator for an event handler `handler(data)`. `on("*")` catches every event without its own handler: `handler(name, data)`. Reserved, called by the library and never going to `"*"`: `on("uikit.connect")` when a renderer is connected and has its first picture, `on("uikit.disconnect")` when its connection ends, both with `{"renderer": "web" \| "native", "user": name or None}`; `app.user` is set there too. Secret inputs arrive as `data["secrets"]` (see package C); never log them. |
 | `logout(name)` | Ends all sessions of user `name` at once; the user's open windows get `logged_out` and show the login page. Returns the number of sessions ended, 0 without the login option. See "Login option". |
@@ -315,6 +322,7 @@ app.run()                            # blocks; opens the browser
 | `notify(text, level="info", timeout=None)` | Toast; `text` may be `@key`. Inside a handler only for the caller (with users: all windows of that user; without users: all), otherwise all. |
 | `focus(element_id)` | Moves the keyboard focus to the element with this `id`. Inside a handler only the renderer of the caller, otherwise all. Native: inputs only. |
 | `download(data, name, mime=None)` | Offers `data` (`bytes`, or `str` as UTF-8) as a file `name` to save. Inside a handler only the caller gets it, otherwise all web renderers. One-time link, valid 60 s, bound to the login session. The native renderer cannot save files: it gets nothing and the library logs a warning. |
+| `post_message(data)` | Web only: hands the dict `data` to the scripts in the caller's page. Only inside a handler (`RuntimeError` otherwise) and only with `on_message` in the template. See "Browser extensions". The native renderer gets nothing and the library logs a warning. |
 | `route(path, methods=("GET",), public=False)` | Decorator for an own HTTP path (exact match), e.g. a health check or an API for scripts. `handler(request)` gets `method`, `path`, `query` (dict of lists), `headers`, `body` (bytes), `user` (login name or `None`) and returns `(status, body)` or `(status, body, headers)`; a dict or list body becomes JSON, `str` text. Framework paths are refused (`ValueError`). `public=True`: no access check at all. Otherwise the login cookie (login option) or the access token as `Authorization: Bearer <token>` is required. |
 | `window(visible=None, focus=None, position=None, size=None, on_top=None, maximized=None)` | Native only: controls the window, only the given arguments change. `position` is `(x, y)` or `"pointer"` (at the mouse, X11 only); `size` is `(width, height)`; `maximized=True` maximizes, `False` restores (call it from a `uikit.connect` handler to start maximized); the window is kept on the screen. On Wayland `position`, `"pointer"` and `focus` have no effect (logged once). Inside a handler only the caller's window, otherwise all. Web renderers get nothing. `uikit.connect` may carry `geometry` `{x, y, width, height}` (the native program does not send it yet). |
 | `set_lang(lang)`, `set_mode(mode)`, `load(doc=None)` | Switch language or light/dark, or re-read template, theme and texts; renderers rebuild. `doc` shows a template given as dict instead of the file (used by the designer). With users, `set_lang` inside a handler switches only the caller's language. |
@@ -392,6 +400,59 @@ editor.close()                               # then close the others
   `webbrowser.open(f"{editor.url}#token={editor.token}")`. This works only if browser and
   application run on the same computer. With the login option there is no token, and the user
   logs in once per window.
+
+### Browser extensions
+
+A browser extension can talk to the application through the page: its content script and the page
+exchange messages with `window.postMessage`. Name an event for them in the template's window:
+
+```json
+{ "type": "window", "title": "Dashboard", "on_message": "browser_message", "children": [] }
+```
+
+```python
+clients = {}                                          # window -> id the extension told us
+
+@app.on("browser_message")
+def message(data):                                    # what the extension posted, unchanged
+    client = data.get("clientId")
+    if isinstance(client, str):
+        clients[app.client] = client
+
+@app.on("open")
+def open_here(data):
+    if app.client in clients:
+        app.post_message({"type": "open", "url": "https://nas.example"})   # only to this window
+    else:
+        app.notify("No extension on this computer", "warning")
+
+@app.on("uikit.disconnect")
+def gone(data):
+    clients.pop(app.client, None)
+```
+
+In the extension's content script (`postMessage` to the page, `message` events from it):
+
+```js
+window.postMessage({ clientId: 'desk-7' }, location.origin);
+window.addEventListener('message', (e) => {
+  if (e.source === window && e.data?.type === 'open') { /* … */ }
+});
+```
+
+In Go: `e.PostMessage(map[string]any{…})` and `e.Client` in the handler. Not in the PowerShell library.
+
+- **Do not trust the content.** Every extension and every script in the page can post such messages
+  and read yours. Check each field, send no secrets, and take a `clientId` as a hint, never as a
+  login. The access token is never part of a message.
+- Without `on_message` nothing gets through, in either direction.
+- The page passes on JSON objects of up to 16 KB from its own window and address; everything else is
+  dropped. Messages of other extensions arrive too, so ignore what you do not know.
+- After a lost connection the page sends the last message again. Only the last one, whichever script
+  it came from: an extension that needs more has to put it into one message.
+- A message posted before the page's script runs is lost. If the extension may be too early, ask it
+  with `post_message` from the `uikit.connect` handler and let it answer.
+- Web renderer only. The native program ignores `on_message`.
 
 ### Login option
 
@@ -546,7 +607,7 @@ Everything under "Behaviour worth knowing" above also holds here. Differences an
 - With `-Port 0` the free port is looked up and then opened in a second step; in rare cases
   another program can take it in between and `Start()` fails.
 - No module manifest (`.psd1`); import the folder or `uikit.psm1` by path.
-- Not yet: `focus`, `download`, own HTTP paths (`route`), `choose_file` and the reserved event
+- Not yet: `focus`, `download`, `post_message`, own HTTP paths (`route`), `choose_file` and the reserved event
   `uikit.disconnect`/`uikit.connect` of the Python library, and its user options (`users=check`,
   `user_header`, per-user `me.` state). Secret inputs show and send `data.secrets`, but the
   PowerShell examples have not used them. The template additions (`progress`, `live`, table
@@ -639,6 +700,8 @@ it (`go run ./go/catalog` in this repository). Worth knowing:
 - `Set`, `Update`, `Load`, `SetLang` and `SetMode` return an error and then change nothing, except
   that `Update` keeps the values it had set before a path that does not exist.
 - `Notify(level, text)` takes the level first, unlike Python.
+- `e.Focus`, `e.Download` and `e.PostMessage` reach only the window the event came from; `e.Client`
+  tells windows apart (see "Browser extensions").
 - `New` and `Load` check only that the files are JSON, the format version and the element types. Run
   the full check when you build: `python3 tools/uikit_check.py main.ui.json`.
 
