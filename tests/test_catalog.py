@@ -36,9 +36,12 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(self.client.recv()["ops"], [{"path": "ui.dark", "value": True}])
         self.assertEqual(self.event("lang.de")["lang"], "de")
         by_ms = self.event("device.sort", key="ms", dir="desc")["ops"][0]["value"]
-        self.assertEqual([d["ms"] for d in by_ms], [None, 12, 3, 1])
+        ms = [d["ms"] for d in by_ms]
+        answered = [m for m in ms if m is not None]
+        self.assertGreater(len(set(answered)), 1)
+        self.assertEqual(ms, [None] * (len(ms) - len(answered)) + sorted(answered, reverse=True))  # no answer = slowest
         by_id = self.event("device.sort", key="ms", dir="none")["ops"][0]["value"]
-        self.assertEqual([d["id"] for d in by_id], [1, 2, 3, 4])
+        self.assertEqual([d["id"] for d in by_id], list(range(1, len(ms) + 1)))
         for wrong in ({"key": "watch", "value": "yes"}, {"key": "name", "value": "x"}, {}):  # no answer: the next one is from "note"
             self.client.send({"type": "event", "name": "device.edit", "data": {"row_key": 2, **wrong}})
         edited = self.event("device.edit", row_key=2, key="note", value="attic")["ops"][0]["value"]

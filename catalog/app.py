@@ -123,7 +123,7 @@ def main():
     @app.on("device.sort")
     def device_sort(data):
         key = data.get("key") if data.get("dir") in ("asc", "desc") else "id"
-        devices = sorted(app.get("devices"), key=lambda d: (d.get(key) is None, d.get(key) or 0 if key == "ms" else str(d.get(key))),
+        devices = sorted(app.get("devices"), key=lambda d: (d.get(key) is None, d.get(key) or 0 if key in ("id", "ms") else str(d.get(key))),
                          reverse=data.get("dir") == "desc")
         app.set("devices", devices)
 

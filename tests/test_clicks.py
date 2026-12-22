@@ -577,7 +577,7 @@ class ClickTest(unittest.TestCase):
                     {"open": True, "rows": self.ROWS, "sel": None})
                 until(lambda: self.ff.visible(uk("after")), "the dialog")
                 size = "return document.querySelector(arguments[0]).getBoundingClientRect()[arguments[1]]"
-                self.assertGreaterEqual(self.ff.js(size, uk("t"), "height"), 150)
+                until(lambda: self.ff.js(size, uk("t"), "height") >= 150, "the table to grow")  # layout may settle after the button shows
                 self.assertLessEqual(self.ff.js(size, uk("t"), "bottom"), self.ff.js(size, uk("after"), "top"))
                 self.ff.click(cell(1, "name"))
                 self.expect(("select", {"row_key": 2}))

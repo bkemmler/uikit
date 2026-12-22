@@ -65,7 +65,7 @@ class GoTest(unittest.TestCase):
         names = [d["name"] for d in c.recv()["ops"][0]["value"]]
         self.assertEqual(names, sorted(names, reverse=True))
         event("device.sort", key="ms", dir="none")
-        self.assertEqual([d["id"] for d in c.recv()["ops"][0]["value"]], [1, 2, 3, 4])
+        self.assertEqual([d["id"] for d in c.recv()["ops"][0]["value"]], list(range(1, len(names) + 1)))
         for edit in ({"key": "watch", "value": "yes"}, {"key": "name", "value": "x"}, {"key": "note", "value": "attic"}):
             event("device.edit", row_key=2, **edit)  # only the last one is answered
         op = c.recv()["ops"][0]

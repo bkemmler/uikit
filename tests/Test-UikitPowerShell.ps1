@@ -188,8 +188,9 @@ try {
     $ops = (Receive-Message $c)['ops']
     Assert-Equal @($ops[0]['path'], $ops[0]['value'], $ops[1]['path'], ($ops[1]['value'] -is [array])) @('form.port', 22, 'a.b.c', $true) 'Update sends one patch, a one-element array stays an array'
     Assert-Equal $script:app.Get('a.b.c.0') 1 'Update creates missing parents'
+    $before = $script:app.Get('devices').Count
     $script:app.Remove('devices.0')
-    Assert-Equal @($script:app.Get('devices').Count, $script:app.Get('devices.0.id')) @(3, 2) 'Remove takes an entry out of an array'
+    Assert-Equal @($script:app.Get('devices').Count, $script:app.Get('devices.0.id')) @(($before - 1), 2) 'Remove takes an entry out of an array'
     Assert-Equal $script:app.Get('nope.x', 'fallback') 'fallback' 'Get returns the default for a missing path'
 
     # ---- rows -------------------------------------------------------------------------

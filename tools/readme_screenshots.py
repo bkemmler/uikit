@@ -29,7 +29,7 @@ from uikit import App  # noqa: E402
 log = logging.getLogger("readme_screenshots")
 CATALOG = ROOT / "catalog" / "catalog.ui.json"
 DEMO = ROOT / "powershell" / "examples" / "demo-report.ui.json"
-WIDTH, HEIGHT = 1200, 1100  # tall enough for all four devices above the catalog's fixed 0.4 split
+WIDTH, HEIGHT = 1200, 1100  # tall enough for a few devices above the catalog's fixed 0.4 split
 SETTLE = 2.5  # seconds after the load event for rows, charts and progress bars
 
 
