@@ -5,7 +5,7 @@ Language-neutral contract between an **application** (Python, PowerShell, Go, ..
 exactly this protocol; the application does not need to know which one is connected.
 
 Status: implemented by the Python library (`python/uikit/app.py`), the PowerShell library
-(`powershell/uikit/uikit.psm1`), the web renderer (`web/`) and the native display program
+(`powershell/uikit/uikit.psm1`), the Go library (`go/uikit/`), the web renderer (`web/`) and the native display program
 (`native/`).
 
 ## Transport
@@ -40,10 +40,11 @@ Status: implemented by the Python library (`python/uikit/app.py`), the PowerShel
   `init.state.me` is that user's copy, and patches on `me.…` go only to that user's renderers.
   A renderer's `change` on `me.…` changes only its own user's copy. Renderers need nothing
   special for it.
-- Further HTTP paths on the same port (not part of the renderer protocol, Python library):
-  - `/download/<key>`: one-time link of a `download` message (below). Valid once, for 60 s,
-    and only with the session of the connection it was sent to (login option).
-  - Own paths of the application (`route`): exact paths; `/`, `/ws`, `/login`, `/download/…`
+- Further HTTP paths on the same port (not part of the renderer protocol):
+  - `/download/<key>` (Python, Go): one-time link of a `download` message (below). Valid once, for
+    60 s, and in Python only with the session of the connection it was sent to (login option); in Go
+    the application's own check (`Allow`) is asked.
+  - Own paths of the application (`route`, Python): exact paths; `/`, `/ws`, `/login`, `/download/…`
     and renderer files are reserved. A non-public path needs the login cookie (login option)
     or else the access token as `Authorization: Bearer <token>`. Other methods than GET need
     the same origin.

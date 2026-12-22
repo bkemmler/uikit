@@ -8,10 +8,11 @@ Requirements and status: [REQUIREMENTS.md](REQUIREMENTS.md) (German).
 library exist. The catalog application runs in the browser. The native display program
 (Rust + egui, `native/`) builds and runs the catalog on Linux/X11 (2026-12-20). The
 PowerShell library (`powershell/uikit/`) passes its self-test on Linux; it has not been run on
-Windows or macOS and not yet been looked at in a real browser. Still missing: designer stage 2
+Windows or macOS and not yet been looked at in a real browser. The Go library (`go/uikit/`) passes
+its tests on Linux and compiles for Windows and macOS. Still missing: designer stage 2
 (drag and drop). The designer (stage 1) is
-built and was reviewed in a browser on Linux (2026-12-19). The web renderer has logic tests and was reviewed by
-hand in the browser with the catalog; it has no automated rendering test.
+built and was reviewed in a browser on Linux (2026-12-19). The web renderer has logic tests, click
+tests in Firefox and was reviewed by hand with the catalog.
 
 ## Quick start
 
@@ -46,6 +47,9 @@ after a visible change. The native display program is not pictured.
 | `powershell/uikit/` | PowerShell 7 library (`uikit.psm1`), same protocol and behaviour as the Python library. |
 | `powershell/Start-UikitCatalog.ps1` | The catalog application driven by the PowerShell library; example of its use. |
 | `powershell/examples/` | Browser GUI for an existing PowerShell script, see "GUI for an existing script". |
+| `go/uikit/` | Go library, same protocol; see "Go library". |
+| `go/catalog/` | The catalog application driven by the Go library; example of its use. |
+| `go.mod`, `assets.go` | Go module; embeds `web/`, `themes/` and `schema/` into Go programs. |
 | `web/` | Web renderer (`index.html`, `uikit.js`, `uikit.css`, `core.js`) and vendored libraries (`vendor/`). |
 | `catalog/app.py` | Catalog application: example for every part of the Python library. |
 | `designer/` | Designer, stage 1: text editor with schema help and live preview (`app.py`, `web/`). |
@@ -61,7 +65,7 @@ after a visible change. The native display program is not pictured.
 | `tools/readme_screenshots.py` | Takes the README screenshots (`docs/images/`) with a headless Firefox and made-up data. |
 | `docs/images/` | README screenshots. |
 | `tools/collect_gaps.py` | Copies the `FRAMEWORK-GAPS.md` of the neighbouring projects into this folder, see "Collecting gap files". |
-| `tests/` | Self-tests: check command, Python library, PowerShell library, catalog application, web logic. |
+| `tests/` | Self-tests: check command, Python, PowerShell and Go library, catalog application, web logic, clicks in a browser. |
 
 ## Template in short
 
@@ -543,6 +547,107 @@ Needs PowerShell 7 on the machine that runs it. Where only Windows PowerShell 5.
 Tested on Linux only (`tests/Test-DemoReportUi.ps1`); Windows and the hard `Stop-Job` after
 10 seconds are untested.
 
+## Go library
+
+Prerequisite: Go 1.24, no further modules. The web renderer, the default theme and the schema are
+compiled in, so the application stays a single file. There are no version tags; include it by
+commit:
+
+```bash
+go get github.com/bkemmler/uikit@<commit>
+```
+
+```go
+package main
+
+import (
+	"embed"
+	"log"
+
+	"github.com/bkemmler/uikit/go/uikit"
+)
+
+//go:embed main.ui.json i18n
+var files embed.FS
+
+func main() {
+	app, err := uikit.New(uikit.Options{
+		Template: files, Path: "main.ui.json",
+		State: map[string]any{"name": "", "greeting": ""},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	app.On("greet", func(e uikit.Event) {
+		name, _ := app.Get("name").(string)
+		app.Set("greeting", "Hello "+name)
+	})
+	// starts a server on 127.0.0.1, opens the browser, waits for Close or Ctrl+C
+	if err := app.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+`go doc -all github.com/bkemmler/uikit/go/uikit` lists everything; `go/catalog/main.go` uses all of
+it (`go run ./go/catalog` in this repository). Worth knowing:
+
+- All methods may be called from any goroutine. Handlers of one window run one after the other;
+  start a goroutine for long work.
+- `Get` returns what JSON gives: numbers are `float64`, lists `[]any`, objects `map[string]any`.
+- `Set`, `Update`, `Load`, `SetLang` and `SetMode` return an error and then change nothing, except
+  that `Update` keeps the values it had set before a path that does not exist.
+- `Notify(level, text)` takes the level first, unlike Python.
+- `New` and `Load` check only that the files are JSON, the format version and the element types. Run
+  the full check when you build: `python3 tools/uikit_check.py main.ui.json`.
+
+### Inside your own server
+
+`app.Handler()` is an `http.Handler` for the application's own server. It must be mounted at `/`,
+because the page connects to `/ws` and loads from `/download/`; more specific patterns of the same
+`ServeMux` keep working. A reverse proxy in front has to pass the `Host` header on unchanged.
+
+There is no login in the library. Put your own in front of the handler and set `Allow`, which gets
+the request the window connected with:
+
+```go
+app, err := uikit.New(uikit.Options{
+	Template: files, Path: "main.ui.json",
+	NoToken: true, // the session decides, not the token
+	Allow:   func(r *http.Request) bool { return sessions.Valid(r) },
+})
+mux.Handle("/login", loginPage)
+mux.Handle("/", requireSession(app.Handler()))
+```
+
+`Allow` is asked when a window connects, before every message in both directions and before a
+download, from several goroutines at once, so keep it fast. On a "no" the connection ends and the
+page goes to `/login`, which your application has to serve. An idle window is therefore only
+dropped with the next message. State is the same for every window; there is no per-user state.
+
+Without `NoToken` a window needs the access token: open the page as `/#token=` + `app.Token()` and
+never write that address to a log. `NoToken` without `Allow` lets everybody in who reaches the port.
+
+### Content-Security-Policy
+
+The library sets `X-Content-Type-Options` and `Referrer-Policy`; everything else is up to your
+server. This is the strictest policy tried that the page works with (`tests/test_clicks.py` runs the
+catalog under exactly this line, in Firefox):
+
+```text
+default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+```
+
+The component library sets inline styles and loads its icons as `data:` addresses. An `embed`
+element additionally needs `frame-src` with the address it shows. If your own pages (such as the
+login form) send forms, they need `form-action 'self'`.
+
+### Not in the Go library
+
+Login, `me.*`, user header, TLS, own routes (`route`), starting the native program, window commands
+and file dialogs, and the global hotkey. Tested on Linux only; for Windows and macOS it is compiled
+but has not been run.
+
 ## Web renderer
 
 Web Awesome 3.16.0 (MIT), Tabulator 6.7.1 (MIT) and Chart.js 4.6.3 (MIT) are vendored under
@@ -718,12 +823,15 @@ The first covers check command, Python library (own WebSocket client), catalog a
 designer server and the start of the native program (with a stand-in script, so no Rust is
 needed). Where `pwsh` is installed it also runs the PowerShell self-test (third command), the
 self-test of the script GUI example (`tests/Test-DemoReportUi.ps1`) and drives the PowerShell
-catalog with the Python test client; without `pwsh` these are skipped.
+catalog with the Python test client; without `pwsh` these are skipped. Where `go` is installed it
+also runs the Go library's own tests (`go test ./...`), compiles for Windows and macOS and drives
+the Go catalog (`tests/test_go.py`).
 The second covers the template logic of the web renderer (`web/core.js`) and the
 problem locator of the designer (Node 20 or newer). Where Firefox is installed, the first
 command also loads the catalog in a headless Firefox and fails on any error in the page's
 console (`tests/test_browser.py`), and operates small templates with real mouse and key presses
-(`tests/test_clicks.py`: inputs, table and its cells, dialog, nested `repeat`, lost connection). It drives
+(`tests/test_clicks.py`: inputs, table and its cells, dialog, nested `repeat`, lost connection, the
+Content-Security-Policy from "Go library"). It drives
 Firefox over its built-in remote control (`tests/marionette.py`), nothing has to be installed for
 that. `designer/web/designer.js` has no automated test. The native program has its own unit tests
 (`cargo test`, see above).

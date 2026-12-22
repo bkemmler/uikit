@@ -10,7 +10,7 @@ Flächen und Überlagerungen kommen nie (R1.2).
 
 | Nr. | Thema | Herkunft | Nächster Schritt | Wartet auf |
 |---|---|---|---|---|
-| OP1 | Bibliothek für Go | R14.4, Dashboard G1 | Paket P3 in `plan-ausbau.md` | Blick in Dashboard: braucht es Zustand je Nutzer? |
+| OP37 | Brücke zwischen Browser-Erweiterung und Seite | Dashboard G6 | Grill-Runde: welche Nachrichten gehen in welche Richtung. Ohne sie kann Dashboard nicht auf die Go-Bibliothek umsteigen | – |
 | OP2 | Drucken aus dem Browser | R14.5 | Paket P4, nur Druck-CSS | – |
 | OP3 | Mehrere Fenster | R14.6, Screenshot G5 | Paket P5, README-Abschnitt und Test | – |
 | OP4 | Bibliothek für Rust | R14.8 | keiner, zurückgestellt | ein Rust-Projekt, das sie meldet |

@@ -1,10 +1,16 @@
 """Operates the web renderer like a user: real mouse and keyboard in a headless Firefox, checked
 against the application's state and the events it receives. Skipped without Firefox.
 Run: python3 -m unittest discover -s tests -p 'test_clicks.py'"""
+import json
+import re
 import socket
 import sys
+import threading
+import time
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "python"), str(ROOT / "tests")]
@@ -414,6 +420,64 @@ class ClickTest(unittest.TestCase):
         self.addCleanup(new.close)
         until(lambda: self.ff.text(uk("x")) == "two", "the window is built again")
         self.assertFalse(self.ff.visible("#overlay"))
+
+    # ---- Content-Security-Policy ----
+
+    def catalog_under(self, policy):
+        """Opens the catalog with this policy; returns the violations the browser reports, also later ones."""
+        reports = set()
+
+        class Receiver(BaseHTTPRequestHandler):
+            def do_POST(self):
+                report = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["csp-report"]
+                reports.add((report["violated-directive"], report["blocked-uri"][:40]))
+                self.send_response(204)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        receiver = ThreadingHTTPServer(("127.0.0.1", 0), Receiver)
+        threading.Thread(target=receiver.serve_forever, daemon=True).start()
+        self.addCleanup(receiver.server_close)
+        self.addCleanup(receiver.shutdown)
+        plain = BaseHTTPRequestHandler.end_headers
+
+        def end_headers(handler):
+            if not isinstance(handler, Receiver):
+                handler.send_header("Content-Security-Policy",
+                                    f"{policy}; report-uri http://127.0.0.1:{receiver.server_port}/")
+            plain(handler)
+
+        state = json.loads((ROOT / "catalog" / "state.json").read_text(encoding="utf-8"))
+        patch = mock.patch.object(BaseHTTPRequestHandler, "end_headers", end_headers)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.app = app = App(ROOT / "catalog" / "catalog.ui.json", state=state)
+        app.on("*")(lambda name, data: None)
+        app.rows("log")(lambda offset, count, sort: (0, []))
+        app.start()
+        self.addCleanup(app.close)
+        self.ff.open(app)
+        until(lambda: self.ff.js("return !!document.querySelector('#app > *')"), "the window is built")
+        return reports
+
+    def test_a_policy_too_strict_is_reported(self):
+        """Without this the next test would also pass if no report ever arrived."""
+        reports = self.catalog_under("default-src 'self'")
+        until(lambda: reports, "a violation")
+
+    def test_catalog_under_the_policy_of_the_readme(self):
+        policy = re.search(r"^default-src .*$", (ROOT / "README.md").read_text(encoding="utf-8"), re.M)[0]
+        reports = self.catalog_under(policy)
+        for i, shown in enumerate(("wa-input", uk("devices", ".tabulator-row"), "canvas")):  # Inputs, Tables, Web only
+            self.ff.click(f'wa-tab-group:not(wa-tab-group *) > wa-tab[panel="t{i}"]')
+            until(lambda: self.ff.visible(shown), f"{shown} on tab {i}")
+        self.app.set("ui.about_open", True)
+        until(lambda: self.ff.visible("wa-dialog[open]"), "the dialog")
+        self.app.notify("hi", "info")
+        time.sleep(1)  # reports have no end that could be waited for
+        self.assertEqual(reports, set())
 
 
 if __name__ == "__main__":
