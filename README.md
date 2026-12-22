@@ -197,6 +197,43 @@ selected row (web only). Enter or leaving the field commits, Escape discards, Ta
 text cell of the row. Unchanged text sends nothing, and text for a row that was deleted meanwhile
 is dropped (with `paged` the application has to check that). Checkboxes and buttons do not select the row.
 
+Filter and CSV file (2026-12-22):
+
+| Property | Where | Meaning | Native |
+|---|---|---|---|
+| `filter` | table | `{path}` to a search text, usually the `value` of an input (give it `live`, then the table follows while typing). Shows only rows in which every word occurs in some visible column, upper and lower case are the same. Searched is the text as shown; checkbox columns do not count. In a `tree` the rows above a hit stay and are open while filtering. Not with `paged`. | yes |
+| `csv` | button, menu entry, `context_menu` entry | `"<table id>"`: a click saves what the table shows as a CSV file named `<table id>_<date>.csv`. `on_click` may then be left out. Not for `paged` tables and tables in a `repeat` (the check reports it). | yes, asks where to save |
+
+```json
+{ "type": "input", "label": "Search", "value": "{ui.find}", "live": true },
+{ "type": "button", "text": "Save as CSV", "csv": "devices" },
+{ "type": "table", "id": "devices", "rows": "{devices}", "filter": "{ui.find}", "columns": [ … ] }
+```
+
+- The filter does not touch the selection: a selected row that is filtered out stays selected, without
+  an event. A "Delete" button then acts on a row nobody sees; clear `selected` in the input's
+  `on_change` if that matters.
+- The file holds the filtered rows in the order shown and the visible columns with their titles; a
+  tree with all levels, also closed ones, without indentation. Checkboxes are `1`/`0`, numbers and
+  dates as the application supplies them.
+- Format, fixed: semicolon, UTF-8 with BOM, CRLF (opens directly in a German Excel). Text that starts
+  with `=`, `+`, `-` or `@` gets a `'` in front so that a spreadsheet does not run it as a formula;
+  numbers such as `-5` stay as they are.
+- A `paged` table is filtered by the application, which also builds the file:
+
+```python
+@app.on("log.find")                  # on_change of the search field, value {ui.find}
+def find(data):
+    app.refresh_rows("log")
+
+@app.rows("log")
+def log_rows(offset, count, sort):
+    hits = [r for r in LOG if app.get("ui.find", "").lower() in r["text"].lower()]
+    return len(hits), hits[offset:offset + count]
+```
+
+For its file use `download`, in the native program `choose_file(mode="save")`.
+
 Browser extension (2026-12-22):
 
 | Property | Where | Meaning | Native |
@@ -234,7 +271,7 @@ with its position in the template. Exit code `0` = everything ok, `1` = problems
 file could not be read.
 
 Checked: format schema, unique ids, menu/toolbar/statusbar/dialog/tray only directly inside the
-window, shortcuts and `keys` used twice, `navigates` pointing to a table, table rules, translation keys present in every language, web-only elements, bindings.
+window, shortcuts and `keys` used twice, `navigates` and `csv` pointing to a table, table rules, translation keys present in every language, web-only elements, bindings.
 
 The schema validator inside the tool supports only the JSON Schema keywords used by the two
 schema files and stops with an error on any other keyword, so extend both together.
@@ -955,7 +992,7 @@ The second covers the template logic of the web renderer (`web/core.js`) and the
 problem locator of the designer (Node 20 or newer). Where Firefox is installed, the first
 command also loads the catalog in a headless Firefox and fails on any error in the page's
 console (`tests/test_browser.py`), and operates small templates with real mouse and key presses
-(`tests/test_clicks.py`: inputs, table and its cells, dialog, nested `repeat`, lost connection, the
+(`tests/test_clicks.py`: inputs, table and its cells, filter and CSV file, dialog, nested `repeat`, lost connection, the
 Content-Security-Policy from "Go library", printing). It drives
 Firefox over its built-in remote control (`tests/marionette.py`), nothing has to be installed for
 that; only the print tests need `pdftotext` (package `poppler-utils`) and are skipped without it. `designer/web/designer.js` has no automated test. The native program has its own unit tests

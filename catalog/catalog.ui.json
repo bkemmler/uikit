@@ -234,10 +234,10 @@
                         "type": "row",
                         "gap": "m",
                         "children": [
-                          { "type": "input", "id": "find", "label": "@tables.find", "value": "{ui.find}", "placeholder": "@tables.find_hint", "live": true, "on_change": "device.find", "navigates": "devices" },
+                          { "type": "input", "id": "find", "label": "@tables.find", "value": "{ui.find}", "placeholder": "@tables.find_hint", "live": true, "navigates": "devices" },
                           { "type": "progress", "value": "{job.pct}", "label": "@tables.job", "grow": 1 },
                           { "type": "button", "text": "@btn.step", "on_click": "job.step" },
-                          { "type": "button", "text": "@btn.export", "on_click": "devices.export" }
+                          { "type": "button", "id": "export", "text": "@btn.export", "csv": "devices" }
                         ]
                       },
                       { "type": "text", "text": "@tables.small", "style": "subheading" },
@@ -246,6 +246,7 @@
                         "id": "devices",
                         "grow": 1,
                         "rows": "{devices}",
+                        "filter": "{ui.find}",
                         "selected": "{ui.device}",
                         "on_select": "device.selected",
                         "on_activate": "device.open",

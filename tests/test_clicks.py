@@ -214,6 +214,79 @@ class ClickTest(unittest.TestCase):
         until(lambda: self.ff.text(cell(0, "name")) == "row 0", "back at the top")
         self.assertEqual(self.ff.texts(uk("t", ".uk-selected")), [])
 
+    # ---- filter and CSV file ----
+
+    FIND = {"type": "input", "id": "find", "value": "{find}", "live": True}
+
+    def names(self, *expected, table="t"):
+        """The name column shows these cells (only few rows, so all of them are drawn)."""
+        css = uk(table, '.tabulator-row .tabulator-cell[tabulator-field="name"]')
+        until(lambda: self.ff.texts(css) == list(expected), f"rows {expected}, got {self.ff.texts(css)}")
+
+    def saved_csv(self, name="t"):
+        """The one downloaded file, which is removed again."""
+        file = self.ff.downloads / f"{name}_{time.strftime('%Y-%m-%d')}.csv"
+        until(lambda: file.exists() and file.stat().st_size, f"{file.name}, got {list(self.ff.downloads.iterdir())}")
+        data = file.read_bytes().decode("utf-8")
+        file.unlink()
+        return data
+
+    def test_filter_while_typing_keeps_the_selection(self):
+        table = {**self.TABLE, "filter": "{find}"}
+        table["columns"] = [table["columns"][0], {"key": "n", "title": "N", "visible": "{show_n}"}]
+        rows = [{"id": 1, "name": "Alpha", "n": 7}, {"id": 2, "name": "Beta", "n": 7}, {"id": 3, "name": "beta two", "n": 8}]
+        self.show([self.FIND, table], {"rows": rows, "sel": None, "find": "", "show_n": True})
+        self.ff.click(cell(0, "name"))
+        self.expect(("select", {"row_key": 1}))
+        self.ff.click(uk("find"))
+        self.ff.type("BETA 7")
+        self.names("Beta")
+        self.assertEqual(self.app.get("sel"), 1)
+        self.app.set("rows", [*rows, {"id": 4, "name": "beta new", "n": 7}])  # new rows are filtered too
+        self.names("Beta", "beta new")
+        self.app.set("show_n", False)  # a hidden column is not searched
+        self.names()
+        self.app.set("find", "")
+        self.names("Alpha", "Beta", "beta two", "beta new")
+        until(lambda: self.ff.text(uk("t", ".uk-selected [tabulator-field=name]")) == "Alpha", "still marked")
+        self.expect()  # and no event for any of this
+
+    def test_filter_opens_a_tree_only_while_filtering(self):
+        tree = {**self.TABLE, "tree": True, "filter": "{find}"}
+        self.show([tree], {"sel": None, "find": "", "rows": [
+            {"id": 1, "name": "one", "children": [{"id": 2, "name": "hit"}, {"id": 3, "name": "miss"}]},
+            {"id": 4, "name": "two", "children": [{"id": 5, "name": "other"}]}]})
+        self.ff.click(uk("t", ".tabulator-row:nth-child(2) .tabulator-data-tree-control"))
+        self.names("one", "two", "other")
+        self.app.set("find", "hit")
+        self.names("one", "hit")
+        self.app.set("find", "")
+        self.names("one", "two", "other")
+
+    def test_csv_from_button_menu_and_context_menu(self):
+        table = {**self.TABLE, "filter": "{find}", "context_menu": [{"text": "Save", "csv": "t", "on_click": "saved"}],
+                 "columns": [*self.TABLE["columns"], {"key": "secret", "title": "Hidden", "visible": "{no}"}]}
+        hidden = {"type": "table", "id": "far", "tree": True, "rows": "{tree}", "columns": [{"key": "a", "title": "Ä"}]}
+        self.show([{"type": "menu", "items": [{"text": "File", "items": [{"text": "Save far", "csv": "far", "shortcut": "Ctrl+E"}]}]},
+                   {"type": "button", "id": "save", "text": "Save", "csv": "t"},
+                   {"type": "tabs", "grow": 1, "children": [
+                       {"type": "tab", "title": "1", "children": [table]}, {"type": "tab", "title": "2", "children": [hidden]}]}],
+                  {"rows": self.ROWS, "sel": None, "find": "row 4", "no": False,
+                   "tree": [{"id": 1, "a": "=1", "children": [{"id": 2, "a": "x;y"}]}]})
+        self.names("row 4")
+        self.ff.click(uk("save"))
+        self.assertEqual(self.saved_csv(), "\ufeffName;N\r\nrow 4;4\r\n")
+        self.ff.click(cell(0, "name"), button=2)
+        self.ff.click(".tabulator-menu-item")
+        self.assertEqual(self.saved_csv(), "\ufeffName;N\r\nrow 4;4\r\n")
+        self.expect(("select", {"row_key": 4}), ("saved", {"row_key": 4}))
+        far = '\ufeffÄ\r\n\'=1\r\n"x;y"\r\n'
+        self.ff.press("Ctrl+E")
+        self.assertEqual(self.saved_csv("far"), far)
+        self.ff.click("wa-dropdown wa-button")
+        self.ff.click("wa-dropdown-item")
+        self.assertEqual(self.saved_csv("far"), far)
+
     # ---- table cells with a function ----
 
     CELLS = {"type": "table", "id": "t", "grow": 1, "rows": "{rows}", "selected": "{sel}", "on_select": "select",
@@ -694,6 +767,9 @@ class ClickTest(unittest.TestCase):
         for i, shown in enumerate(("wa-input", uk("devices", ".tabulator-row"), "canvas")):  # Inputs, Tables, Web only
             self.ff.click(f'wa-tab-group:not(wa-tab-group *) > wa-tab[panel="t{i}"]')
             until(lambda: self.ff.visible(shown), f"{shown} on tab {i}")
+            if i == 1:  # the policy must let the browser save the file the page made
+                self.ff.click(uk("export"))
+                self.assertEqual(len(self.saved_csv("devices").splitlines()), len(self.app.get("devices")) + 1)
         self.app.set("ui.about_open", True)
         until(lambda: self.ff.visible("wa-dialog[open]"), "the dialog")
         self.app.notify("hi", "info")

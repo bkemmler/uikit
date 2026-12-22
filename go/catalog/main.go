@@ -17,7 +17,6 @@ import (
 	"math/rand/v2"
 	"os"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/bkemmler/uikit/go/uikit"
@@ -134,25 +133,6 @@ func register(app *uikit.App, initialForm any) {
 		}
 	})
 	app.On("stat.devices", func(uikit.Event) { app.Set("ui.stat_active", app.Get("ui.stat_active") != true) })
-	app.On("device.find", func(uikit.Event) { // live input: selects the first matching device while typing, the table scrolls to it
-		find := strings.ToLower(text("ui.find"))
-		for _, d := range list("devices") {
-			d := d.(object)
-			if name, _ := d["name"].(string); find != "" && strings.Contains(strings.ToLower(name), find) {
-				app.Set("ui.device", d["id"])
-				return
-			}
-		}
-	})
-	app.On("devices.export", func(e uikit.Event) {
-		var out strings.Builder
-		out.WriteString("name;ip;state\r\n")
-		for _, d := range list("devices") {
-			d := d.(object)
-			fmt.Fprintf(&out, "%v;%v;%v\r\n", d["name"], d["ip"], d["state"])
-		}
-		e.Download("devices.csv", []byte(out.String()))
-	})
 
 	// shortcut: the application errors below are English only (the library has no translate call), add one when an app needs it
 	app.On("form.save", func(uikit.Event) { // only arrives if the renderer found all inputs valid; a check only the application can make follows

@@ -138,6 +138,32 @@ test('badges: one per list entry, unknown values neutral, empty cell none', () =
   assert.deepEqual(core.badges('constructor', map), [{ text: 'constructor', color: 'neutral' }]); // no inherited keys
 });
 
+test('filterRows: every word in some column, shown text, no checkbox columns, tree keeps the rows above', () => {
+  const cols = [{ key: 'name' }, { key: 'tags', badges: { lab: 'primary' } }, { key: 'on', edit: 'checkbox' }];
+  const rows = [{ id: 1, name: 'Größe A', tags: ['lab', 'old'], on: true }, { id: 2, name: 'b 12', tags: null, on: true, note: 'lab' }];
+  const ids = (query) => core.filterRows(rows, cols, query).map((r) => r.id);
+  assert.deepEqual(ids('LAB  GRÖß'), [1]);
+  assert.deepEqual(ids('lab'), [1]); // id 2 has it only in a field without a column
+  assert.deepEqual(ids('12'), [2]);
+  assert.deepEqual(ids('true'), []);
+  assert.deepEqual(ids('a b'), [1]); // both words, any column
+  for (const none of ['', '  ', null, undefined]) assert.equal(core.filterRows(rows, cols, none), rows);
+  const tree = [{ id: 1, name: 'x', children: [{ id: 2, name: 'hit' }, { id: 3, name: 'y' }] }, { id: 4, name: 'hit', children: [{ id: 5, name: 'y' }] }];
+  assert.deepEqual(core.filterRows(tree, cols, 'hit', true), [{ id: 1, name: 'x', children: [{ id: 2, name: 'hit' }] }, { id: 4, name: 'hit' }]);
+  assert.equal(tree[0].children.length, 2); // the state is untouched
+});
+
+test('csv: BOM, semicolon, quotes, formulas as text, numbers as numbers, tree without indentation', () => {
+  const cols = [{ key: 'a' }, { key: 'on', edit: 'checkbox' }, { key: 'tags', badges: {} }];
+  const rows = [
+    { a: 'x;"y"', on: true, tags: ['p', 'q'], children: [{ a: '=1+1', on: false }] },
+    { a: -5, tags: '@me' }, { a: '-5,2' }, { a: '-5+cmd' }, { a: '+49 1' }, { a: 'l1\nl2' }, { a: null },
+  ];
+  assert.equal(core.csv(rows, cols, ['A', '-B', 'C;D'], true), [
+    "\ufeffA;'-B;\"C;D\"", '"x;""y""";1;p, q', "'=1+1;0;", "-5;0;'@me", '-5,2;0;', "'-5+cmd;0;", "'+49 1;0;", '"l1\nl2";0;', ';0;', '',
+  ].join('\r\n'));
+});
+
 test('keyMatch: modifiers exact, Ctrl is Cmd on macOS, layout letters, Option fallback', () => {
   const ev = (key, mods = {}, code = '') => ({ key, code, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods });
   assert.equal(core.keyMatch('Ctrl+S', ev('s', { ctrlKey: true }), false), true);

@@ -17,7 +17,6 @@ Flächen und Überlagerungen kommen nie (R1.2).
 | Nr. | Thema | Beschreibung | Nächster Schritt | Wartet auf |
 |---|---|---|---|---|
 | OP5 | Startmaske aus einem PowerShell-Skript | Formular aus dem `param()`-Block erzeugen: `[switch]` wird Schalter, `ValidateSet` Auswahlliste, `Mandatory` Pflichtfeld | Grill-Runde, dann Generator. Meine Empfehlung als erster Punkt | ein zweites echtes Skript (Abschnitt 13) |
-| OP6 | Tabellenfilter und „Als CSV speichern“ | Ein Suchfeld über alle Spalten; CSV mit Semikolon und UTF-8 mit BOM. Bei seitenweise geladenen Tabellen filtert die Anwendung | Format festlegen | Entscheidung |
 | OP7 | Hilfe für lange Läufe | Fortschritt, Protokoll, Abbrechen und Endstand als fertiger Baustein in Python und PowerShell | aus `Start-DemoReportUi.ps1` herausziehen | Entscheidung |
 
 ## 3 Wünsche aus den Projekten

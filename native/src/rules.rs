@@ -229,6 +229,74 @@ pub fn expand(node: &J, list: &str, index: usize, outer: &[J]) -> J {
     }
 }
 
+/// Text of a table cell as the filter and the CSV file see it.
+fn cell_text(column: &J, v: Option<&J>) -> String {
+    if !column["badges"].is_object() {
+        return show(v);
+    }
+    crate::badges(v, &J::Null).into_iter().map(|(text, _)| text).collect::<Vec<_>>().join(", ")
+}
+
+fn cell_value<'a>(column: &J, row: &'a J) -> Option<&'a J> {
+    row.get(column["key"].as_str()?)
+}
+
+/// The words a table's `filter` looks for (R14.12); none: nothing is filtered.
+pub fn words(query: &str) -> Vec<String> {
+    query.to_lowercase().split_whitespace().map(String::from).collect()
+}
+
+/// Rows in which every word occurs in some of the (visible) columns; in a tree also the rows above
+/// them, as `filterRows` in web/core.js.
+pub fn filter_rows(rows: Vec<J>, columns: &[&J], words: &[String], tree: bool) -> Vec<J> {
+    if words.is_empty() {
+        return rows;
+    }
+    let keep = |mut row: J| {
+        let kids = match row.as_object_mut().filter(|_| tree).and_then(|o| o.remove("children")) {
+            Some(J::Array(kids)) => filter_rows(kids, columns, words, tree),
+            _ => Vec::new(),
+        };
+        let texts: Vec<String> = columns.iter().filter(|c| c["edit"] != "checkbox").map(|c| cell_text(c, cell_value(c, &row))).collect();
+        let shown = texts.join("\n").to_lowercase(); // no word contains a line break
+        if kids.is_empty() && !words.iter().all(|w| shown.contains(w.as_str())) {
+            return None;
+        }
+        if !kids.is_empty() {
+            row["children"] = J::Array(kids);
+        }
+        Some(row)
+    };
+    rows.into_iter().filter_map(keep).collect()
+}
+
+/// CSV file for Excel (R14.13): semicolon, BOM, CRLF, as `csv` in web/core.js. `rows`: flat, as shown.
+pub fn csv(rows: &[J], columns: &[&J], titles: &[String]) -> String {
+    let number = regex::Regex::new(r"^-[0-9]+([.,][0-9]+)?$").expect("fixed pattern");
+    let cell = |mut s: String| {
+        // text that a spreadsheet would run as a formula; numbers like -5 stay numbers
+        if s.starts_with(['=', '+', '-', '@']) && !number.is_match(&s) {
+            s.insert(0, '\'');
+        }
+        if s.contains([';', '"', '\r', '\n']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
+    };
+    let mut lines = vec![titles.iter().cloned().map(&cell).collect::<Vec<String>>()];
+    for row in rows {
+        lines.push(
+            columns
+                .iter()
+                .map(|c| match cell_value(c, row) {
+                    v if c["edit"] == "checkbox" => (if truthy(v) { "1" } else { "0" }).to_string(),
+                    Some(v) if v.is_number() => v.to_string(),
+                    v => cell(cell_text(c, v)),
+                })
+                .collect(),
+        );
+    }
+    let body: String = lines.iter().map(|l| format!("{}\r\n", l.join(";"))).collect();
+    format!("\u{feff}{body}")
+}
+
 /// A piece of inline text of `richtext`: bold, italic, code or a link (http/https only).
 #[derive(Debug, PartialEq, Default)]
 pub struct Part {
@@ -396,6 +464,45 @@ mod tests {
         assert_eq!(out["_index"], 2);
         assert_eq!(out["children"][1]["_index"], 2);
         assert_eq!(out["_indexes"], json!([2]));
+    }
+
+    #[test]
+    fn filter_as_in_the_web() {
+        // same rows and expectations as the filterRows test in tests/test_core.mjs
+        let cols = json!([{"key": "name"}, {"key": "tags", "badges": {"lab": "primary"}}, {"key": "on", "edit": "checkbox"}]);
+        let cols: Vec<&J> = cols.as_array().unwrap().iter().collect();
+        let rows = vec![
+            json!({"id": 1, "name": "Größe A", "tags": ["lab", "old"], "on": true}),
+            json!({"id": 2, "name": "b 12", "tags": null, "on": true, "note": "lab"}),
+        ];
+        let ids = |query: &str| filter_rows(rows.clone(), &cols, &words(query), false).iter().map(|r| r["id"].as_i64().unwrap()).collect::<Vec<_>>();
+        assert_eq!(ids("LAB  GRÖß"), [1]);
+        assert_eq!(ids("lab"), [1]);
+        assert_eq!(ids("12"), [2]);
+        assert!(ids("true").is_empty());
+        assert_eq!(ids("a b"), [1]);
+        assert_eq!(ids("  "), [1, 2]);
+        let tree = vec![
+            json!({"id": 1, "name": "x", "children": [{"id": 2, "name": "hit"}, {"id": 3, "name": "y"}]}),
+            json!({"id": 4, "name": "hit", "children": [{"id": 5, "name": "y"}]}),
+        ];
+        assert_eq!(filter_rows(tree, &cols, &words("hit"), true), [
+            json!({"id": 1, "name": "x", "children": [{"id": 2, "name": "hit"}]}),
+            json!({"id": 4, "name": "hit"}),
+        ]);
+    }
+
+    #[test]
+    fn csv_as_in_the_web() {
+        // as the csv test in tests/test_core.mjs; the tree is flat already here
+        let cols = json!([{"key": "a"}, {"key": "on", "edit": "checkbox"}, {"key": "tags", "badges": {}}]);
+        let cols: Vec<&J> = cols.as_array().unwrap().iter().collect();
+        let rows = [
+            json!({"a": "x;\"y\"", "on": true, "tags": ["p", "q"]}), json!({"a": "=1+1", "on": false}), json!({"a": -5, "tags": "@me"}),
+            json!({"a": "-5,2"}), json!({"a": "-5+cmd"}), json!({"a": "+49 1"}), json!({"a": "l1\nl2"}), json!({"a": null}),
+        ];
+        let want = ["\u{feff}A;'-B;\"C;D\"", "\"x;\"\"y\"\"\";1;p, q", "'=1+1;0;", "-5;0;'@me", "-5,2;0;", "'-5+cmd;0;", "'+49 1;0;", "\"l1\nl2\";0;", ";0;", ""];
+        assert_eq!(csv(&rows, &cols, &["A".into(), "-B".into(), "C;D".into()]), want.join("\r\n"));
     }
 
     #[test]

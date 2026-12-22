@@ -210,7 +210,7 @@ def check_template(doc: dict[str, Any], base_dir: Path, schema: dict[str, Any], 
     if errs:
         return errs  # the checks below rely on a well-formed document
 
-    seen, navigates, tables = {}, [], set()
+    seen, navigates, tables, exports, exportable = {}, [], set(), [], set()
     web_only = web_only_types(schema)
     inside = {id(sub) for el, _p, _q in elements(doc["root"]) if el["type"] == "repeat"
               for sub, _r, _s in list(elements(el))[1:]}
@@ -241,6 +241,10 @@ def check_template(doc: dict[str, Any], base_dir: Path, schema: dict[str, Any], 
                 errs.append(f"{path}: a table needs rows or paged: true")
             if el.get("paged") and el.get("tree"):
                 errs.append(f"{path}: a tree table cannot be paged")
+            if el.get("paged") and "filter" in el:
+                errs.append(f"{path}: a paged table cannot have filter, the application filters in its row function")
+            if not el.get("paged") and id(el) not in inside:
+                exportable.add(el.get("id"))
             for i, col in enumerate(el["columns"]):
                 if "edit" in col and "on_edit" not in el:
                     errs.append(f"{path}.columns[{i}]: edit needs on_edit at the table")
@@ -270,13 +274,20 @@ def check_template(doc: dict[str, Any], base_dir: Path, schema: dict[str, Any], 
                 errs.append(f"warning: {path}: {s} does not arrive in the web, the browser keeps it")
         if kind == "dialog" and any(k["key"] == "Escape" for k in el.get("keys", [])):
             errs.append(f"{path}: Escape closes the dialog and cannot be one of its keys")
+        if kind == "button" and "on_click" not in el and "csv" not in el:
+            errs.append(f"{path}: a button needs on_click or csv")
         if "navigates" in el:
             navigates.append((path, el["navigates"]))
+        entries = [n for _k, n in walk([el.get("items"), el.get("context_menu")]) if isinstance(n, dict)]
+        exports += [(path, n["csv"]) for n in [el, *entries] if "csv" in n]
         if target == "native" and kind in web_only:
             errs.append(f"{path}: {kind} is web only" + (f" (id '{el['id']}')" if "id" in el else ""))
     for path, target in navigates:
         if target not in tables:
             errs.append(f"{path}: navigates '{target}' is not the id of a table")
+    for path, target in exports:
+        if target not in exportable:
+            errs.append(f"{path}: csv '{target}' is not the id of a table with rows outside repeat")
 
     # texts: everything except regular expressions of inputs
     texts = [v for k, v in walk(doc["root"]) if isinstance(v, str) and k != "pattern"]

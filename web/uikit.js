@@ -258,6 +258,29 @@ function event(el, name, data) {
   if (name) send({ type: 'event', name, source: el.id, data });
 }
 
+// A click on a button or menu entry `it`: save the table named by csv, send on_click.
+function click(el, it, data) {
+  if (it.csv) saveCsv(it.csv);
+  event(el, it.on_click, data);
+}
+
+const shownColumns = (table) => table.columns.filter((c) => core.cond(c.visible, ctx.state));
+// The rows of a table that pass its filter, straight from the state.
+const shownRows = (table) => core.filterRows((table.rows && read(table.rows)) ?? [], shownColumns(table), table.filter && read(table.filter), table.tree);
+
+// From the state, so it also works for a table in a hidden tab.
+function saveCsv(id) {
+  const find = (el) => (el.id === id ? el : (el.children ?? []).reduce((hit, child) => hit ?? find(child), undefined));
+  const table = find(ctx.init.template.root);
+  if (table?.type !== 'table') return console.error('uikit: csv: no table', id);
+  const cols = shownColumns(table);
+  const text = core.csv(shownRows(table), cols, cols.map((c) => T(c.title)), table.tree);
+  const href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  const day = new Date().toLocaleDateString('sv'); // 2026-12-22, local time
+  h('a', '', { href, download: `${id}_${day}.csv` }).click();
+  return setTimeout(() => URL.revokeObjectURL(href), 60000); // the browser reads it after the click
+}
+
 // A scope is the list of input checks of one window or dialog. It also carries the scope's
 // shortcuts (not "keys": arrays have a keys() method), its default button (submit) and, for a dialog, whether it is open (open).
 const validate = (scope) => scope.map((check) => check()).every(Boolean);
@@ -640,7 +663,7 @@ const ELEMENTS = {
     // checkVisibility: also false inside a hidden tab or a closed dialog
     const fire = () => {
       if (btn.disabled || !btn.checkVisibility() || (el.validate && !validate(scope))) return;
-      event(el, el.on_click, takeSecrets(scope));
+      click(el, el, takeSecrets(scope));
     };
     btn.addEventListener('click', fire);
     addKey(scope, el.shortcut, fire);
@@ -696,7 +719,8 @@ const ELEMENTS = {
     const align = { start: 'left', center: 'center', end: 'right' };
     const size = 100; // rows per request of a paged table
     // copies, Tabulator writes into its row data (children too in a tree table)
-    const rows = () => (el.rows ? read(el.rows) ?? [] : []).map((r) => structuredClone(r));
+    const rows = () => shownRows(el).map((r) => structuredClone(r));
+    const filtering = () => !!el.filter && core.filtering(read(el.filter)); // then every tree row is open
     const open = new Set(); // row keys of expanded tree rows (R3.53), kept over new rows
     let tab;
     let ready = false;
@@ -827,15 +851,18 @@ const ELEMENTS = {
         if (ready && selected !== null && !editing) tab.scrollToRow(selected, 'nearest', false).catch(() => {});
       });
     }
-    if (el.rows) watch([core.bindingPath(el.rows)], () => hold(reload));
+    if (el.rows) watch([el.rows, el.filter].filter(Boolean).map(core.bindingPath), () => hold(reload));
     const conditional = el.columns.filter((c) => c.visible !== undefined);
     const showColumns = () => conditional.forEach((c) => (core.cond(c.visible, ctx.state) ? tab.showColumn(c.key) : tab.hideColumn(c.key)));
-    if (conditional.length) watch(conditional.flatMap((c) => core.condDeps(c.visible)), () => hold(showColumns));
+    if (conditional.length) watch(conditional.flatMap((c) => core.condDeps(c.visible)), () => {
+      hold(showColumns);
+      if (filtering()) hold(reload); // only visible columns are searched
+    });
     // Tabulator calls label/disabled when the menu opens, so texts and conditions are current.
     const menu = (items, k) => items.filter((it) => it.visible === undefined || core.cond(it.visible, ctx.state)).map((it) => (it.separator ? { separator: true } : {
       label: () => document.createTextNode(T(it.text)), // a node, so the text is never parsed as HTML
       disabled: () => it.enabled !== undefined && !core.cond(it.enabled, ctx.state),
-      ...(it.items ? { menu: menu(it.items, k) } : { action: () => event(el, it.on_click, { row_key: k }) }),
+      ...(it.items ? { menu: menu(it.items, k) } : { action: () => click(el, it, { row_key: k }) }),
     }));
     const badgeCell = (map) => (cell) => {
       const box = h('span', 'uk-badges');
@@ -942,11 +969,12 @@ const ELEMENTS = {
           ? { ajaxURL: 'rows', ajaxRequestFunc: request, progressiveLoad: 'scroll', paginationSize: size, sortMode: 'remote' }
           : { data: rows() }),
         ...(el.tree
-          ? { dataTree: true, dataTreeChildField: 'children', dataTreeStartExpanded: (row) => open.has(keyOf(row)) }
+          ? { dataTree: true, dataTreeChildField: 'children', dataTreeStartExpanded: (row) => filtering() || open.has(keyOf(row)) }
           : {}),
       });
-      tab.on('dataTreeRowExpanded', (row) => open.add(keyOf(row)));
-      tab.on('dataTreeRowCollapsed', (row) => open.delete(keyOf(row)));
+      // not while filtering: afterwards the tree is as it was before
+      tab.on('dataTreeRowExpanded', (row) => filtering() || open.add(keyOf(row)));
+      tab.on('dataTreeRowCollapsed', (row) => filtering() || open.delete(keyOf(row)));
       tab.on('tableBuilt', () => {
         ready = true;
         showColumns();
@@ -1049,7 +1077,7 @@ const ELEMENTS = {
   menu(el, scope) {
     const bar = h('div', 'uk-menu');
     bar.setAttribute('role', 'menubar');
-    const events = new WeakMap();
+    const entries = new WeakMap();
     // hidden or inside a hidden entry: its shortcut does nothing
     const off = (node) => node.disabled || node.closest('[hidden]');
     const conds = (it, node, shown = node) => {
@@ -1070,10 +1098,10 @@ const ELEMENTS = {
         node.addEventListener('click', () => setTimeout(show)); // the item ticks itself; the state decides
       }
       if (it.items) node.append(...it.items.map((sub) => Object.assign(entry(sub), { slot: 'submenu' })));
-      else events.set(node, it.on_click);
+      else entries.set(node, it);
       if (it.shortcut) {
         node.append(h('span', '', { slot: 'details', textContent: keyLabel(it.shortcut) }));
-        addKey(scope, it.shortcut, () => !off(node) && event(el, it.on_click));
+        addKey(scope, it.shortcut, () => !off(node) && click(el, it));
       }
       return node;
     };
@@ -1083,7 +1111,7 @@ const ELEMENTS = {
       bindText(top.text, (v) => { btn.textContent = v; });
       if (!top.items) {
         conds(top, btn);
-        const fire = () => !off(btn) && event(el, top.on_click);
+        const fire = () => !off(btn) && click(el, top);
         btn.addEventListener('click', fire);
         addKey(scope, top.shortcut, fire);
         bar.append(btn);
@@ -1093,7 +1121,7 @@ const ELEMENTS = {
       conds(top, btn, drop); // hiding the whole dropdown also silences the shortcuts inside
       btn.slot = 'trigger';
       drop.append(btn, ...top.items.map(entry));
-      drop.addEventListener('wa-select', (e) => event(el, events.get(e.detail.item)));
+      drop.addEventListener('wa-select', (e) => click(el, entries.get(e.detail.item) ?? {}));
       bar.append(drop);
     }
     return bar;

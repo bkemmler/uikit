@@ -194,7 +194,8 @@ fn indexed(el: &J, data: Option<J>) -> Option<J> {
 
 /// The rows as shown: each level sorted, open rows followed by their `children` (R3.53). Every
 /// row gets `_depth` and `_kids` (has children) for the first column; without a tree all are 0/false.
-fn tree_rows(mut rows: Vec<J>, sort: Option<&(String, bool)>, open: &HashSet<String>, key: &str, depth: usize, out: &mut Vec<J>) {
+/// `open`: keys of the open rows, None opens all.
+fn tree_rows(mut rows: Vec<J>, sort: Option<&(String, bool)>, open: Option<&HashSet<String>>, key: &str, depth: usize, out: &mut Vec<J>) {
     if let Some((by, descending)) = sort {
         rows.sort_by(|a, b| {
             let order = match (a[by].as_f64(), b[by].as_f64()) {
@@ -211,7 +212,7 @@ fn tree_rows(mut rows: Vec<J>, sort: Option<&(String, bool)>, open: &HashSet<Str
             o.insert("_depth".into(), J::from(depth));
             o.insert("_kids".into(), J::Bool(!kids.is_empty()));
         }
-        let expand = !kids.is_empty() && open.contains(&row[key].to_string());
+        let expand = !kids.is_empty() && open.is_none_or(|o| o.contains(&row[key].to_string()));
         out.push(row);
         if expand {
             tree_rows(kids, sort, open, key, depth + 1, out);
@@ -354,13 +355,16 @@ fn context_items(items: &[J], i18n: &J, state: &J) -> Vec<J> {
                 if let Some(c) = it.get("checked") {
                     entry["checked"] = json!(rules::cond(Some(c), state));
                 }
+                if let Some(table) = it.get("csv") {
+                    entry["csv"] = table.clone();
+                }
                 entry
             }
         })
         .collect()
 }
 
-/// Draws a context menu from `context_items`; returns the `on_click` of the entry picked.
+/// Draws a context menu from `context_items`; returns the entry picked.
 fn context_menu(ui: &mut egui::Ui, items: &[J]) -> Option<J> {
     let mut pick = None;
     for item in items {
@@ -370,7 +374,7 @@ fn context_menu(ui: &mut egui::Ui, items: &[J]) -> Option<J> {
         } else if let Some(sub) = item["items"].as_array() {
             pick = pick.or(ui.menu_button(text, |ui| context_menu(ui, sub)).inner.flatten());
         } else if ui.add_enabled(item["enabled"] == true, egui::Button::new(text)).clicked() {
-            pick = Some(item["on_click"].clone());
+            pick = Some(item.clone());
             ui.close();
         }
     }
@@ -386,7 +390,7 @@ fn argb(picture: &egui::ColorImage) -> Vec<u8> {
 }
 
 /// The tray icon (R3.48). ksni runs it on its own thread; a click goes back to the window as
-/// (on_click, source) and wakes it, so the window takes over typed text first, as for every event.
+/// (entry, source) and wakes it, so the window takes over typed text first, as for every event.
 #[cfg(target_os = "linux")]
 struct Tray {
     /// What `Rt::sync_tray` worked out: id, on_click, tooltip, items as `context_items`.
@@ -403,9 +407,9 @@ type TrayHandle = ();
 
 #[cfg(target_os = "linux")]
 impl Tray {
-    fn click(&self, name: &J, source: &J) {
-        if name.is_string() {
-            let _ = self.clicks.send((name.clone(), source.clone()));
+    fn click(&self, item: &J, source: &J) {
+        if item["on_click"].is_string() || item["csv"].is_string() {
+            let _ = self.clicks.send((item.clone(), source.clone()));
             self.ctx.request_repaint();
         }
     }
@@ -433,8 +437,8 @@ fn tray_menu(items: &[J]) -> Vec<ksni::MenuItem<Tray>> {
             if let Some(sub) = it["items"].as_array() {
                 return SubMenu { label, submenu: tray_menu(sub), ..Default::default() }.into();
             }
-            let (enabled, on_click) = (it["enabled"] == true, it["on_click"].clone());
-            let activate: Box<dyn Fn(&mut Tray) + Send> = Box::new(move |t: &mut Tray| t.click(&on_click, &J::Null));
+            let (enabled, item) = (it["enabled"] == true, it.clone());
+            let activate: Box<dyn Fn(&mut Tray) + Send> = Box::new(move |t: &mut Tray| t.click(&item, &J::Null));
             match it["checked"].as_bool() {
                 Some(checked) => CheckmarkItem { label, enabled, checked, activate, ..Default::default() }.into(),
                 None => StandardItem { label, enabled, activate, ..Default::default() }.into(),
@@ -458,7 +462,7 @@ impl ksni::Tray for Tray {
         self.icon.clone()
     }
     fn activate(&mut self, _x: i32, _y: i32) {
-        self.click(&self.model["on_click"], &self.model["id"]);
+        self.click(&self.model, &self.model["id"]);
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         tray_menu(self.model["items"].as_array().map(Vec::as_slice).unwrap_or(&[]))
@@ -839,15 +843,67 @@ impl Rt {
         }
     }
 
-    /// The rows of a table that is not paged, in the order they are shown.
-    // shortcut: rows are cloned and sorted every frame; use a paged table from a few thousand rows on.
+    /// A click on a button or menu entry `item`: saves the table named by `csv`, sends `on_click`.
+    fn act(&mut self, item: &J, source: &J, data: Option<J>, nodes: &[Node]) {
+        if let Some(id) = item["csv"].as_str() {
+            self.save_csv(id, nodes);
+        }
+        self.event(&item["on_click"], source, data);
+    }
+
+    /// The CSV file of a table (R14.13), from the state, so it also works for a table in a hidden tab.
+    fn csv(&self, id: &str, nodes: &[Node]) -> Option<String> {
+        let n = nodes.iter().position(|b| b.el["type"] == "table" && b.el["id"] == id)?;
+        let el = &nodes[n].el;
+        let columns = self.columns(el);
+        let titles: Vec<String> = columns.iter().map(|c| self.txt(&c["title"])).collect();
+        Some(rules::csv(&self.listed(n, el, true), &columns, &titles))
+    }
+
+    // shortcut: the dialog blocks the window until it closes, as for `choose_file`.
+    fn save_csv(&mut self, id: &str, nodes: &[Node]) {
+        let Some(text) = self.csv(id, nodes) else {
+            return eprintln!("uikit-native:csv: no table '{id}'");
+        };
+        let name = format!("{id}_{}.csv", jiff::ZonedDateTime::now().date());
+        let Some(path) = rfd::FileDialog::new().add_filter("CSV", &["csv"]).set_file_name(name).save_file() else { return };
+        if let Err(e) = std::fs::write(&path, text) {
+            eprintln!("uikit-native:csv not saved: {e}");
+            self.toast = Some((format!("{}: {e}", path.display()), "error".to_string(), None));
+        }
+    }
+
+    /// The columns of a table that are visible now.
+    fn columns<'a>(&self, el: &'a J) -> Vec<&'a J> {
+        el["columns"].as_array().into_iter().flatten().filter(|c| self.on(c, "visible")).collect()
+    }
+
+    /// The words a table is filtered by (R14.12).
+    fn words(&self, el: &J) -> Vec<String> {
+        rules::binding(el, "filter").map(|p| rules::words(&rules::show(rules::get(&self.state, &p)))).unwrap_or_default()
+    }
+
+    /// The rows of a table that is not paged, in the order they are shown; while filtering every
+    /// tree row is open.
     fn rows(&self, n: usize, el: &J) -> Vec<J> {
+        self.listed(n, el, !self.words(el).is_empty())
+    }
+
+    /// The rows that pass the filter, sorted; `all`: with the children of closed tree rows too.
+    // shortcut: rows are cloned, filtered and sorted every frame; use a paged table from a few thousand rows on.
+    fn listed(&self, n: usize, el: &J, all: bool) -> Vec<J> {
         let rows = rules::binding(el, "rows")
             .and_then(|p| rules::get(&self.state, &p).and_then(J::as_array).cloned())
             .unwrap_or_default();
+        let tree = el["tree"] == true;
+        let rows = rules::filter_rows(rows, &self.columns(el), &self.words(el), tree);
         let mut out = Vec::new();
         let none = HashSet::new();
-        let open = if el["tree"] == true { self.open.get(&n).unwrap_or(&none) } else { &none };
+        let open = match (tree, all) {
+            (true, true) => None,
+            (true, false) => Some(self.open.get(&n).unwrap_or(&none)),
+            _ => Some(&none),
+        };
         tree_rows(rows, self.sort.get(&n), open, row_key(el), 0, &mut out);
         out
     }
@@ -966,7 +1022,7 @@ impl Rt {
         let node = &nodes[n];
         if node.el["validate"] != true || self.validate(nodes, node.scope) {
             let secrets = self.take_secrets(nodes, node.scope);
-            self.fire(&node.el, "on_click", secrets);
+            self.act(&node.el, &node.el["id"], indexed(&node.el, secrets), nodes);
         }
     }
 
@@ -1931,7 +1987,7 @@ impl Rt {
                 self.menu_keys(ctx, sub, nodes);
             } else if pressed(ctx, &item["shortcut"]) {
                 self.flush(nodes);
-                self.event(&item["on_click"], &J::Null, None);
+                self.act(item, &J::Null, None, nodes);
             }
         }
     }
@@ -1957,7 +2013,7 @@ impl Rt {
             .clicked()
             {
                 self.flush(nodes);
-                self.event(&item["on_click"], &J::Null, None);
+                self.act(item, &J::Null, None, nodes);
                 ui.close();
             }
         }
@@ -2036,11 +2092,7 @@ impl Rt {
 
     fn table(&mut self, ui: &mut egui::Ui, n: usize, nodes: &[Node]) {
         let el = &nodes[n].el;
-        let state = &self.state;
-        let columns: Vec<&J> = el["columns"]
-            .as_array()
-            .map(|c| c.iter().filter(|c| rules::cond(c.get("visible"), state)).collect())
-            .unwrap_or_default();
+        let columns = self.columns(el);
         let titles: Vec<String> = columns.iter().map(|c| self.txt(&c["title"])).collect();
         let key = row_key(el);
         let selected = self.selected(n, el);
@@ -2077,7 +2129,7 @@ impl Rt {
         let (mut sort_click, mut select, mut activate, mut picked) = (None, None, None, None);
         // R14.3: row and column of a text cell to open, and of a checkbox or button used, with the new value
         let (mut opened, mut used) = (None::<(usize, usize)>, None::<(usize, usize, J)>);
-        let (tree, mut toggle) = (el["tree"] == true, None::<String>);
+        let (tree, filtering, mut toggle) = (el["tree"] == true, !self.words(el).is_empty(), None::<String>);
         let mut builder = TableBuilder::new(ui)
             .id_salt(("table", n))
             .striped(true)
@@ -2144,7 +2196,7 @@ impl Rt {
                             ui.horizontal(|ui| {
                                 ui.add_space(16.0 * data["_depth"].as_f64().unwrap_or(0.0) as f32);
                                 if data["_kids"] == true {
-                                    let open = self.open.get(&n).is_some_and(|o| o.contains(&data[key].to_string()));
+                                    let open = filtering || self.open.get(&n).is_some_and(|o| o.contains(&data[key].to_string()));
                                     if ui.add(egui::Button::new(if open { "▾" } else { "▸" }).frame(false).min_size(egui::vec2(16.0, 0.0))).clicked() {
                                         toggle = Some(data[key].to_string());
                                     }
@@ -2175,8 +2227,8 @@ impl Rt {
                     // the right click above has selected the row already, as in the web
                     if !context.is_empty() {
                         response.context_menu(|ui| {
-                            if let Some(on_click) = context_menu(ui, &context) {
-                                picked = Some((i, on_click));
+                            if let Some(item) = context_menu(ui, &context) {
+                                picked = Some((i, item));
                             }
                         });
                     }
@@ -2214,7 +2266,8 @@ impl Rt {
                 }
             }
         }
-        if let Some(k) = toggle {
+        // not while filtering: afterwards the tree is as it was before
+        if let Some(k) = toggle.filter(|_| !filtering) {
             let open = self.open.entry(n).or_default();
             if !open.remove(&k) {
                 open.insert(k);
@@ -2247,10 +2300,10 @@ impl Rt {
         if let Some(k) = activate.and_then(|row| self.key_at(n, el, row)) {
             self.fire(el, "on_activate", Some(json!({"row_key": k})));
         }
-        if let Some((row, on_click)) = picked {
+        if let Some((row, item)) = picked {
             if let Some(k) = self.key_at(n, el, row) {
                 self.flush(nodes);
-                self.event(&on_click, &el["id"], indexed(el, Some(json!({"row_key": k}))));
+                self.act(&item, &el["id"], indexed(el, Some(json!({"row_key": k}))), nodes);
             }
         }
     }
@@ -2399,9 +2452,9 @@ impl eframe::App for Rt {
             self.window_cmd(ctx, &msg);
         }
         let nodes = self.nodes.clone();
-        while let Ok((name, source)) = self.clicks.1.try_recv() {
+        while let Ok((item, source)) = self.clicks.1.try_recv() {
             self.flush(&nodes);
-            self.event(&name, &source, None);
+            self.act(&item, &source, None, &nodes);
         }
         self.sync_tray(ctx, &nodes);
         let root = &nodes[0].el;
@@ -2765,7 +2818,7 @@ mod tests {
             {"text": "Ping", "on_click": "ping", "enabled": {"path": "on", "eq": true}},
             {"text": "Gone", "on_click": "gone", "visible": {"path": "on", "eq": true}},
             {"text": "More", "items": [{"text": "Sub", "on_click": "sub"}]},
-            {"text": "Dark", "on_click": "dark", "checked": "{!on}"}
+            {"text": "Dark", "on_click": "dark", "checked": "{!on}", "csv": "devices"}
         ]);
         let got = context_items(items.as_array().unwrap(), &J::Null, &state);
         assert_eq!(got.len(), 5); // "Gone" is hidden
@@ -2773,6 +2826,7 @@ mod tests {
         assert_eq!(got[1], json!({"separator": true}));
         assert_eq!(got[2]["enabled"], false);
         assert_eq!(got[3]["items"][0]["on_click"], "sub");
+        assert_eq!(got[4]["csv"], "devices");
         assert_eq!(got[4]["checked"], true); // R3.48: only entries with `checked` get one
     }
 
@@ -2970,14 +3024,17 @@ mod tests {
         let ids = |open: &[&str]| {
             let mut out = Vec::new();
             let open = open.iter().map(|k| J::from(*k).to_string()).collect();
-            tree_rows(rows.clone(), Some(&("n".to_string(), false)), &open, "id", 0, &mut out);
+            tree_rows(rows.clone(), Some(&("n".to_string(), false)), Some(&open), "id", 0, &mut out);
             out.iter().map(|r| (r["id"].as_str().unwrap().to_string(), r["_depth"].as_u64().unwrap())).collect::<Vec<_>>()
         };
         assert_eq!(ids(&[]), [("a".into(), 0), ("b".into(), 0)]);
         assert_eq!(ids(&["b"]), [("a".into(), 0), ("b".into(), 0), ("b1".into(), 1), ("b2".into(), 1)]);
         let mut out = Vec::new();
-        tree_rows(rows.clone(), None, &HashSet::new(), "id", 0, &mut out);
+        tree_rows(rows.clone(), None, Some(&HashSet::new()), "id", 0, &mut out);
         assert!(out[0].get("children").is_none() && out[0]["_kids"] == true);
+        out.clear();
+        tree_rows(rows.clone(), None, None, "id", 0, &mut out);
+        assert_eq!(out.len(), 5); // None: all open
     }
 
     #[test]
@@ -3162,6 +3219,39 @@ mod tests {
             click_on(&mut h, "After");
             assert_eq!(told(&sent), [json!(["after", null])]);
         }
+    }
+
+    /// R14.12, R14.13: a filter opens the tree only while it is there; the CSV file has all rows that pass, sorted.
+    #[test]
+    fn filter_opens_the_tree_and_the_csv_file_follows_it() {
+        let table = json!({"type": "table", "id": "devices", "rows": "{rows}", "tree": true, "filter": "{find}", "selected": "{sel}", "on_select": "picked",
+            "columns": [{"key": "name", "title": "Name"}, {"key": "note", "title": "Note", "visible": false}, {"key": "no", "title": "No"}]});
+        let rows = json!([
+            {"id": 1, "name": "office", "no": 10, "children": [{"id": 2, "name": "zebra", "no": 11}, {"id": 3, "name": "printer", "no": 12, "note": "zeb"}]},
+            {"id": 4, "name": "attic", "no": 13}]);
+        let (mut h, sent) = shown(json!([table]), json!({"find": "", "sel": null, "rows": rows}));
+        let there = |h: &Harness<'static, Rt>, text: &str| h.query_by_label(text).or_else(|| h.query_by_value(text)).is_some();
+        assert!(there(&h, "attic") && !there(&h, "zebra"));
+        h.state_mut().state["find"] = json!("ZEB");
+        h.run();
+        // "printer" has it only in a hidden column
+        assert!(there(&h, "office") && there(&h, "zebra") && !there(&h, "printer") && !there(&h, "attic"));
+        click_on(&mut h, "▾");
+        assert!(there(&h, "zebra"), "no row closes while filtering");
+        told(&sent);
+        click_on(&mut h, "zebra");
+        assert_eq!(told(&sent), [json!(["change", "sel", 2]), json!(["picked", {"row_key": 2}])]);
+
+        let nodes = h.state().nodes.clone();
+        let n = nodes.iter().position(|b| b.el["type"] == "table").unwrap();
+        h.state_mut().sort.insert(n, ("name".to_string(), false));
+        assert_eq!(h.state().csv("devices", &nodes).unwrap(), "\u{feff}Name;No\r\noffice;10\r\nzebra;11\r\n");
+        h.state_mut().state["find"] = json!("");
+        h.run();
+        assert!(there(&h, "office") && !there(&h, "zebra"), "closed as before");
+        assert_eq!(h.state().state["sel"], 2);
+        assert_eq!(h.state().csv("devices", &nodes).unwrap(), "\u{feff}Name;No\r\nattic;13\r\noffice;10\r\nprinter;12\r\nzebra;11\r\n");
+        assert!(h.state().csv("nothing", &nodes).is_none());
     }
 
     #[test]

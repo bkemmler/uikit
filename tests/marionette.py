@@ -36,7 +36,7 @@ def free_port():
 
 class Marionette:
     """Starts Firefox and speaks the few commands needed: messages are 'length:json'.
-    The page's console goes to the file self.console."""
+    The page's console goes to the file self.console, downloads to the folder self.downloads."""
 
     def __init__(self, width=1200, height=900):
         if not FIREFOX:
@@ -45,10 +45,14 @@ class Marionette:
         port = free_port()
         profile = Path(self.tmp.name) / "profile"
         profile.mkdir()
+        self.downloads = Path(self.tmp.name) / "downloads"
+        self.downloads.mkdir()
         # no proxy: only 127.0.0.1 is needed, and a proxy asking for a login would block the page
         (profile / "user.js").write_text(f'user_pref("marionette.port", {port});\n'
                                          'user_pref("network.proxy.type", 0);\n'
                                          'user_pref("intl.accept_languages", "en");\n'
+                                         'user_pref("browser.download.folderList", 2);\n'
+                                         f'user_pref("browser.download.dir", {json.dumps(str(self.downloads))});\n'
                                          'user_pref("devtools.console.stdout.content", true);\n')
         self.console = Path(self.tmp.name) / "console.log"
         self.sock = None

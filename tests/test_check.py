@@ -73,7 +73,25 @@ class BrokenTemplates(unittest.TestCase):
     def test_missing_required(self):
         d = broken()
         d["root"]["children"].append({"type": "button", "text": "x"})
-        self.assertProblem(d, "missing property 'on_click'")
+        self.assertProblem(d, "a button needs on_click or csv")
+        d["root"]["children"][-1] = {"type": "button", "on_click": "x"}
+        self.assertProblem(d, "missing property 'text'")
+
+    def test_filter_and_csv(self):
+        table = {"type": "table", "rows": "{devices}", "columns": [{"key": "a", "title": "A"}]}
+        for bad in ("nope", "paged", "in_repeat"):
+            for el in ({"type": "button", "text": "x", "csv": bad},
+                       {"type": "menu", "items": [{"text": "x", "items": [{"text": "y", "csv": bad}]}]},
+                       dict(table, context_menu=[{"text": "x", "csv": bad}])):
+                root = {"type": "window", "title": "x", "children": [
+                    dict(table, id="ok", filter="{ui.find}"),
+                    {"type": "table", "id": "paged", "paged": True, "columns": table["columns"]},
+                    {"type": "repeat", "items": "{list}", "children": [dict(table, id="in_repeat")]}, el]}
+                d = {"uikit": 1, "root": root}
+                self.assertProblem(d, f"csv '{bad}' is not the id of a table")
+                self.assertEqual(check(json.loads(json.dumps(d).replace(f'"csv": "{bad}"', '"csv": "ok"'))), [])
+        root["children"][1]["filter"] = "{ui.find}"
+        self.assertProblem(d, "a paged table cannot have filter")
 
     def test_table_and_chart_additions(self):
         d = broken()
