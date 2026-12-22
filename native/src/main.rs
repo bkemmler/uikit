@@ -1431,7 +1431,7 @@ impl Rt {
             return self.send(json!({"type": "error", "code": "bad_message", "message": "not JSON"}));
         };
         let arrived = self.diag.arrived(&msg, text.len());
-        matchmsg["type"].as_str().unwrap_or("") {
+        match msg["type"].as_str().unwrap_or("") {
             "init" => {
                 if let Err((code, message)) = self.build(&msg) {
                     eprintln!("uikit-native:{code}: {message}");
