@@ -13,5 +13,7 @@ __pycache__/
 native/target/
 # what the user arranged in the catalog (App.keep)
 catalog/view.json*
+# diagnostics recordings (R14.17)
+uikit-diagnostics_*.json
 # copies made by tools/collect_gaps.py
 FRAMEWORK-GAPS-*.md

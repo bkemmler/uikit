@@ -2812,7 +2812,8 @@ fn pump(mut ws: WebSocket<TcpStream>, rx: Receiver<String>, tx: Sender<Option<St
                 }
             }
         }
-        // shortcut: waits up to 50 ms for incoming data before it sends again, upgrade if sends must leave faster
+        // shortcut: waits up to 5 ms for incoming data before it sends again (200 wake-ups per second when idle),
+        // upgrade to separate sending and receiving if either matters
         match ws.read() {
             Ok(Message::Close(_)) => return gone(),
             Ok(msg) if msg.is_text() => {
@@ -2907,7 +2908,7 @@ fn main() {
     }
     rt.title = rt.txt(&rt.nodes[0].el["title"]);
 
-    if let Err(e) = ws.get_ref().set_read_timeout(Some(Duration::from_millis(50))) {
+    if let Err(e) = ws.get_ref().set_read_timeout(Some(Duration::from_millis(5))) {
         die(1, &format!("socket: {e}"));
     }
     // the socket thread starts at once (it sends the first rows requests) and gets the
