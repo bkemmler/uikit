@@ -10,9 +10,11 @@ publish = false
 # wgpu. glow is the smaller renderer; accesskit keeps the window readable by screen readers.
 eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "clipboard", "accesskit"] }
 egui_extras = { version = "0.38", default-features = false, features = ["datepicker"] }
-# input kind "date": egui_extras' date picker works on jiff dates (R3.55); same version and
-# features as egui_extras pulls in, so nothing new beyond jiff itself comes into the tree
-jiff = { version = "1", default-features = false, features = ["std", "tz-system"] }
+# input kind "date": egui_extras' date picker works on jiff dates (R3.55); same version as
+# egui_extras pulls in. tzdb-zoneinfo reads the system's time zone files (no further crate): without
+# it a set TZ variable is not understood and "today" is the UTC day (R14.20).
+# shortcut: Windows has no such files, add tzdb-bundle-platform when the program is used there
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 # eframe turns winit's defaults off; they hold the Wayland title bar (client-side decorations)
 # and loading libwayland at run time. Same version range as eframe 0.38 uses.
 winit = "0.30.13"

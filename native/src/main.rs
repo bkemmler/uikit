@@ -3407,7 +3407,7 @@ mod tests {
         assert!(h.state().text[&1].contains('x'), "the text stays for correcting");
     }
 
-    /// Saved files carry the local date; without a time zone jiff would count the days in UTC.
+    /// R14.20: saved files carry the local date; without a time zone jiff counts the days in UTC.
     #[test]
     fn local_time_zone_is_known() {
         jiff::tz::TimeZone::try_system().expect("system time zone");
