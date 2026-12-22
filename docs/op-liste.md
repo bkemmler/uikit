@@ -70,4 +70,3 @@ Flächen und Überlagerungen kommen nie (R1.2).
 | OP34 | `geometry` beim Verbinden | R5.17 |
 | OP35 | Fenster mit `on_close` und `hidden` | R3.47 |
 | OP36 | Notbremse nach 10 s beim Abbrechen eines Skripts | R13.5 |
-| OP38 | Drucken aus Chrome oder Edge und einmal auf Papier | R14.5 |
