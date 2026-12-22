@@ -41,8 +41,6 @@ Flächen und Überlagerungen kommen nie (R1.2).
 
 | Nr. | Thema | Beschreibung | Nächster Schritt | Wartet auf |
 |---|---|---|---|---|
-| OP20 | Verlorener Klick durch die Anwendung | Blendet die Anwendung zwischen Drücken und Loslassen der Maustaste etwas ein oder aus (z. B. `visible` nach einem `on_change`), kann der Button wegrutschen. Feldmeldungen und Tabellen warten schon, andere Änderungen nicht | alle Änderungen bis zum Loslassen zurückhalten, mit Klick-Test | Entscheidung |
-| OP21 | Tabelle mit `grow` im Dialog ohne `height` | Sie fällt auf die Höhe null zusammen. Umweg: `height` am Dialog | Prüfung meldet es oder Mindesthöhe | – |
 | OP22 | Sperre je Zelle | `edit` gilt für die ganze Spalte, einzelne Zeilen lehnt die Anwendung ab | z. B. Zeilenfeld, das die Zelle sperrt | Projekt |
 | OP23 | Mehrere Zeilen zugleich bearbeiten, Einfügen aus Excel, Auswahlliste/Zahl/Datum in der Zelle | bewusst nicht in R14.3 | – | Projekt |
 

@@ -165,7 +165,7 @@ Additions of package E3 (2026-12-20):
 | Property | Where | Meaning | Native |
 |---|---|---|---|
 | `width` | dialog | Width in pixels (at least 200), never wider than the window. Without it the default width (web about 31rem). | yes |
-| `height` | dialog | Height in pixels (at least 150) including the title, never higher than the window. The content scrolls in it; children with `grow` fill it. Without it as high as the content. | yes |
+| `height` | dialog | Height in pixels (at least 150) including the title, never higher than the window. The content scrolls in it; children with `grow` fill it. Without it the dialog is as high as its content: `grow` then shares no height, a table stays 240 px high. | yes |
 | `rows` | input | Visible lines (1–30) of a `kind: "multiline"` input; the check refuses it on other inputs. The field does not grow with its text. | yes |
 
 Additions of package E4 (2026-12-20):

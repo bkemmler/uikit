@@ -98,6 +98,16 @@ fn in_split(n: usize, nodes: &[Node]) -> bool {
     nodes.iter().any(|p| p.el["type"] == "split" && p.kids.contains(&n))
 }
 
+/// Whether element `n` is in a dialog without `height`, where there is no height to share: `grow` then
+/// has no effect downwards, as in the web (R14.11). A split in between has a height of its own.
+fn loose(n: usize, nodes: &[Node]) -> bool {
+    match nodes.iter().position(|p| p.kids.contains(&n)) {
+        Some(p) if nodes[p].el["type"] == "dialog" => nodes[p].el["height"].is_null(),
+        Some(p) => nodes[p].el["type"] != "split" && loose(p, nodes),
+        None => false,
+    }
+}
+
 fn flatten(el: &J, scope: usize, out: &mut Vec<Node>) -> usize {
     let n = out.len();
     let mut own = el.clone();
@@ -155,6 +165,12 @@ fn align(el: &J) -> Option<egui::Align> {
 /// `width` or `height` of a dialog (R3.51, R3.57), kept inside a window `room` wide or high (minus the modal's margin).
 fn dialog_size(el: &J, key: &str, room: f32) -> Option<f32> {
     el[key].as_f64().map(|w| (w as f32).min(room - 32.0).max(0.0))
+}
+
+/// Messages that do not wait for the mouse button (`receive`): table rows, needed while a scrollbar is
+/// dragged, and the end of the program.
+fn at_once(text: &str) -> bool {
+    serde_json::from_str::<J>(text).is_ok_and(|m| matches!(m["type"].as_str(), Some("rows" | "close" | "error")))
 }
 
 fn row_key(el: &J) -> &str {
@@ -719,6 +735,8 @@ struct Rt {
     focus: Option<usize>,
     editing: Option<Edit>,
     toast: Option<(String, String, Option<Instant>)>,
+    /// Messages that came while a mouse button was down, in order (R14.10).
+    held: Vec<String>,
     quit: bool,
     code: Rc<std::cell::Cell<i32>>,
 }
@@ -762,6 +780,7 @@ impl Rt {
             focus: None,
             editing: None,
             toast: None,
+            held: Vec::new(),
             quit: false,
             code,
         }
@@ -785,6 +804,10 @@ impl Rt {
             return false;
         }
         rules::apply_patch(&mut self.state, &[json!({"path": path, "value": value})]);
+        if !self.held.is_empty() {
+            // once more after the held messages: they are older than this value and must not undo it
+            self.held.push(json!({"type": "patch", "ops": [{"path": path, "value": value}]}).to_string());
+        }
         self.send(json!({"type": "change", "path": path, "value": value}));
         true
     }
@@ -1178,6 +1201,31 @@ impl Rt {
         self.editing = self.editing.take().filter(|e| keep(&e.table));
     }
 
+    /// Takes in what the application sent. While a mouse button is down, and in the frame of its release,
+    /// nothing may move: the button would slip away from under the pointer and the click be lost (R14.10).
+    fn receive(&mut self, ctx: &egui::Context) {
+        let busy = ctx.input(|i| i.pointer.any_down() || i.pointer.any_released());
+        if !busy {
+            for text in std::mem::take(&mut self.held) {
+                self.on_message(&text);
+            }
+        }
+        loop {
+            match self.rx.try_recv() {
+                Ok(Some(text)) if busy && !at_once(&text) => self.held.push(text),
+                Ok(Some(text)) => self.on_message(&text),
+                Ok(None) | Err(TryRecvError::Disconnected) => {
+                    self.quit = true;
+                    break;
+                }
+                Err(TryRecvError::Empty) => break,
+            }
+        }
+        if !self.held.is_empty() && !ctx.input(|i| i.pointer.any_down()) {
+            ctx.request_repaint();
+        }
+    }
+
     /// A message of the application.
     fn on_message(&mut self, text: &str) {
         let Ok(msg) = serde_json::from_str::<J>(text) else {
@@ -1552,7 +1600,7 @@ impl Rt {
             "end" => egui::Align::Max,
             _ => egui::Align::Min,
         };
-        let grows = kids.iter().any(|&k| self.grows(k, nodes));
+        let grows = kids.iter().any(|&k| self.grows(k, nodes)) && (horizontal || !loose(kids[0], nodes));
         let layout = if horizontal {
             // shortcut: only a row without growing children wraps as in the web; one with them takes the rest instead
             egui::Layout::left_to_right(cross).with_main_wrap(!grows)
@@ -1670,7 +1718,7 @@ impl Rt {
         let width = ui.available_width();
         // a split that does not grow is 200 px high, as `min-height` in web/uikit.css; one in a split
         // pane fills it, as `.uk-pane > *` does (TaxMe G18)
-        let height = if self.grows(n, nodes) || in_split(n, nodes) { ui.available_height() } else { 200.0 };
+        let height = if self.grows(n, nodes) && !loose(n, nodes) || in_split(n, nodes) { ui.available_height() } else { 200.0 };
         let length = if vertical { height } else { width };
         let along = (length - DIVIDER).max(0.0);
         let sizes = [along * ratio, along * (1.0 - ratio)];
@@ -1976,8 +2024,8 @@ impl Rt {
         }
         let tab = &nodes[node.kids[pick.unwrap_or(shown)]];
         ui.push_id(("tab", pick.unwrap_or(shown)), |ui| {
-            if el.get("_index").is_some() {
-                // in a repeat entry as tall as its content, no own scrollbar (R3.56)
+            if el.get("_index").is_some() || loose(n, nodes) {
+                // in a repeat entry (R3.56) or a dialog without height as tall as its content, no own scrollbar
                 let gap = self.space("m");
                 self.flex(ui, &tab.kids, false, gap, None, nodes);
             } else {
@@ -2018,7 +2066,7 @@ impl Rt {
         let body = if fit {
             rows.len().max(1) as f32 * (row_height + ui.spacing().item_spacing.y)
         } else {
-            (if self.grows(n, nodes) { ui.available_height() } else { 240.0 } - header).max(row_height)
+            (if self.grows(n, nodes) && !loose(n, nodes) { ui.available_height() } else { 240.0 } - header).max(row_height)
         };
         // a page key moves one row less than fit, as in the web
         self.pages.insert(n, ((body / row_height) as i64 - 1).max(1));
@@ -2341,16 +2389,7 @@ fn cell(ui: &mut egui::Ui, column: &J, title: &str, data: &J, palette: &J, edit:
 impl eframe::App for Rt {
     // runs before every frame, also while the window is hidden: messages are taken in here
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        loop {
-            match self.rx.try_recv() {
-                Ok(Some(text)) => self.on_message(&text),
-                Ok(None) | Err(TryRecvError::Disconnected) => {
-                    self.quit = true;
-                    break;
-                }
-                Err(TryRecvError::Empty) => break,
-            }
-        }
+        self.receive(ctx);
         if self.quit {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
@@ -3003,6 +3042,7 @@ mod tests {
         let builder = Harness::builder().with_size(egui::vec2(900.0, 600.0)).with_max_steps(30).allow_missing_glyphs();
         let mut h = builder.with_context_setup(|ctx| ctx.set_fonts(fonts())).build_ui_state(
             |ui: &mut egui::Ui, rt: &mut Rt| {
+                rt.receive(ui.ctx());
                 rt.style(ui.ctx());
                 rt.page(ui);
             },
@@ -3074,6 +3114,54 @@ mod tests {
         click_on(&mut h, "Save");
         // the value before the event, and the event although the button moved up
         assert_eq!(told(&sent), [json!(["change", "n", "x"]), json!(["save", null])]);
+    }
+
+    /// R14.10: what the application changes while the mouse button is down shows after the click.
+    #[test]
+    fn click_arrives_though_the_window_changes_while_the_button_is_down() {
+        let (mut h, sent) = shown(
+            json!([{"type": "text", "text": "more", "style": "heading", "visible": "{more}"},
+                {"type": "checkbox", "label": "Done", "value": "{done}"}]),
+            json!({"more": false, "done": false}),
+        );
+        let (app, rx) = channel();
+        h.state_mut().rx = rx;
+        let at = seen(&h, "Done").rect().center();
+        h.hover_at(at);
+        h.drag_at(at);
+        h.step();
+        // `done` is older than the click and must not undo it
+        let ops = json!([{"path": "more", "value": true}, {"path": "done", "value": false}]);
+        app.send(Some(json!({"type": "patch", "ops": ops}).to_string())).unwrap();
+        h.step(); // only one: egui takes a press of 0.8 s for no click
+        assert!(h.query_by_value("more").or_else(|| h.query_by_label("more")).is_none(), "waits for the release");
+        h.drop_at(at);
+        h.run();
+        assert_eq!(told(&sent), [json!(["change", "done", true])]);
+        seen(&h, "more");
+        assert_eq!(h.state().state["done"], true);
+    }
+
+    /// R14.11: without `height` a dialog is as high as its content, `grow` or not.
+    #[test]
+    fn growing_table_in_a_dialog_without_height() {
+        let (mut table, state) = parts();
+        table["grow"] = json!(1);
+        for content in [
+            table.clone(),
+            json!({"type": "column", "grow": 1, "children": [table.clone()]}),
+            json!({"type": "tabs", "grow": 1, "children": [{"type": "tab", "title": "T", "children": [table.clone()]}]}),
+            json!({"type": "split", "grow": 1, "children": [table.clone(), {"type": "text", "text": "x"}]}),
+        ] {
+            let (mut h, sent) = shown(
+                json!([{"type": "dialog", "title": "Parts", "open": "{open}", "width": 800, "children": [content.clone(), {"type": "button", "text": "After", "on_click": "after"}]}]),
+                state.clone(),
+            );
+            let space = seen(&h, "After").rect().top() - seen(&h, "Bolt").rect().bottom();
+            assert!((100.0..300.0).contains(&space), "{space} px below the first row: {content}");
+            click_on(&mut h, "After");
+            assert_eq!(told(&sent), [json!(["after", null])]);
+        }
     }
 
     #[test]

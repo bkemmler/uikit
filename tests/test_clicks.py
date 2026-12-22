@@ -119,9 +119,48 @@ class ClickTest(unittest.TestCase):
         self.assertEqual(self.app.state, {})
         self.assertEqual(self.ff.js("return document.querySelector(arguments[0]).value", uk("pin", "wa-input")), "")
 
+    def press_then(self, css, meanwhile):
+        """Mouse button down on css, meanwhile(), button up at the same place."""
+        def act(*actions):
+            self.ff.call("WebDriver:PerformActions", {"actions": [
+                {"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"}, "actions": list(actions)}]})
+        act({"type": "pointerMove", "x": 0, "y": 0, "origin": self.ff.find(css)}, {"type": "pointerDown", "button": 0})
+        meanwhile()
+        act({"type": "pointerUp", "button": 0})
+        self.ff.call("WebDriver:ReleaseActions", {})
+
+    def test_click_arrives_though_the_window_changes_while_the_button_is_down(self):
+        self.show([
+            {"type": "input", "id": "name", "label": "Name", "value": "{name}", "on_change": "name"},
+            {"type": "text", "id": "own", "text": "own\nstate", "style": "heading", "visible": "{name}"},
+            {"type": "column", "id": "more", "visible": "{more}", "children": [{"type": "input", "id": "new", "value": "{new}"}]},
+            {"type": "repeat", "items": "{list}", "children": [{"type": "text", "text": "{.t}", "style": "heading"}]},
+            {"type": "button", "id": "go", "text": "Go", "on_click": "go"},
+        ], {"name": "", "more": False, "new": "", "list": []})
+
+        @self.app.on("name")
+        def name(data):
+            self.app.set("more", True)
+            self.app.set("list", [{"t": "a"}, {"t": "b"}])
+            self.app.focus("new")
+
+        def meanwhile():
+            self.state("more", True)
+            time.sleep(0.3)  # the page has the changes by now and must not show them
+            self.assertFalse(self.ff.visible(uk("more")))
+
+        self.ff.click(uk("name", "wa-input"))
+        self.ff.type("Ada")
+        self.press_then(uk("go"), meanwhile)
+        self.expect(("go", {}))
+        for shown in ("own", "more"):
+            until(lambda: self.ff.visible(uk(shown)), f"{shown} appears after the click")
+        self.assertIn("ab", self.ff.text("#app"))
+        until(lambda: self.ff.js("return document.activeElement?.closest('[data-uk]')?.dataset.uk") == "new", "the focus")
+
     # ---- table ----
 
-    TABLE = {"type": "table", "id": "t", "grow": 1, "rows": "{rows}", "selected": "{sel}", "on_select": "select",
+    TABLE ={"type": "table", "id": "t", "grow": 1, "rows": "{rows}", "selected": "{sel}", "on_select": "select",
              "on_activate": "open", "on_sort": "sort",
              "context_menu": [{"text": "Ping", "on_click": "ping"}],
              "columns": [{"key": "name", "title": "Name", "sortable": True}, {"key": "n", "title": "N"}]}
@@ -370,8 +409,6 @@ class ClickTest(unittest.TestCase):
         self.ff.press("Escape")
         self.expect(("closed", {}))
 
-    # ---- dialog ----
-
     # ---- printing (R14.5) ----
 
     PRINT = {"type": "table", "id": "t", "grow": 1, "rows": "{rows}", "on_edit": "edit", "columns": [
@@ -446,6 +483,31 @@ class ClickTest(unittest.TestCase):
         self.ff.click(uk("tree", ".tabulator-data-tree-control"))
         until(lambda: "kid" in self.ff.texts(uk("tree", ".tabulator-row"))[-1], "the level is open")
         self.assertRegex("\n".join(self.ff.print_pages()), r"root\n+ +kid")
+
+    # ---- dialog ----
+
+    def test_growing_table_in_a_dialog_without_height(self):
+        def table(id):
+            return {**self.TABLE, "id": id}
+        contents = {
+            "alone": table("t"),
+            "column": {"type": "column", "grow": 1, "children": [table("t")]},
+            "card": {"type": "column", "grow": 1, "title": "Card", "children": [table("t")]},
+            "tabs": {"type": "tabs", "grow": 1, "children": [{"type": "tab", "title": "T", "children": [table("t")]}]},
+            "plain tabs": {"type": "tabs", "children": [{"type": "tab", "title": "T", "children": [table("t")]}]},
+            "split": {"type": "split", "grow": 1, "children": [table("t"), {"type": "text", "text": "x"}]},
+        }
+        for name, content in contents.items():
+            with self.subTest(name):
+                self.show([{"type": "dialog", "id": "d", "title": "D", "open": "{open}", "children": [
+                    content, {"type": "button", "id": "after", "text": "Close", "on_click": "x"}]}],
+                    {"open": True, "rows": self.ROWS, "sel": None})
+                until(lambda: self.ff.visible(uk("after")), "the dialog")
+                size = "return document.querySelector(arguments[0]).getBoundingClientRect()[arguments[1]]"
+                self.assertGreaterEqual(self.ff.js(size, uk("t"), "height"), 150)
+                self.assertLessEqual(self.ff.js(size, uk("t"), "bottom"), self.ff.js(size, uk("after"), "top"))
+                self.ff.click(cell(1, "name"))
+                self.expect(("select", {"row_key": 2}))
 
     def test_dialog_escape_and_its_own_shortcuts(self):
         self.show([

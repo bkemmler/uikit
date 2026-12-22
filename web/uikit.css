@@ -112,6 +112,10 @@ wa-split-panel { min-height: 200px; --min: 10%; --max: 90%; }
 wa-dialog.uk-high::part(dialog) { height: var(--uk-height); } /* wa-dialog keeps it within the window */
 wa-dialog.uk-high::part(body) { min-height: 0; display: flex; flex-direction: column; }
 wa-dialog.uk-high > .uk-column { flex: 1 0 auto; }
+/* without one there is no space to share: grow would make a table 0 high, so everything is as high as its content (R14.11) */
+wa-dialog:not(.uk-high) :is(.uk-column, .uk-card, .uk-pane) > * { flex-basis: auto !important; } /* over the inline style of grow */
+wa-dialog:not(.uk-high) wa-tab-group::part(base), wa-dialog:not(.uk-high) wa-tab-group::part(body),
+wa-dialog:not(.uk-high) wa-tab-panel[active], wa-dialog:not(.uk-high) wa-tab-panel::part(base), wa-dialog:not(.uk-high) .uk-tabbody { flex: none; }
 
 /* --- table (Tabulator, recoloured from the theme) ---------------------- */
 .uk-table { height: 240px; outline-offset: 2px; }

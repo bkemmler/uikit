@@ -85,11 +85,12 @@ function handle(msg) {
     case 'rows':
       return ctx?.tables[msg.id]?.(msg);
     case 'notify':
-      return notify(msg);
-    case 'focus': {
-      const node = document.querySelector(`[data-uk="${CSS.escape(String(msg.id))}"]`);
-      return (node && (controls.get(node) ?? node))?.focus?.();
-    }
+      return onRelease(() => notify(msg));
+    case 'focus':
+      return onRelease(() => { // the element may be one that a held change shows
+        const node = document.querySelector(`[data-uk="${CSS.escape(String(msg.id))}"]`);
+        (node && (controls.get(node) ?? node))?.focus?.();
+      });
     case 'download': {
       // only links to this server: the message must not be able to send the browser elsewhere
       const url = new URL(String(msg.url), location.href);
@@ -229,10 +230,13 @@ function watch(deps, fn) {
   fn();
 }
 
+// The state is up to date at once, only the drawing waits for the mouse button (R14.10).
 function refresh(changed) {
-  for (const w of [...ctx.watchers]) {
-    if (changed.some((c) => w.deps.some((d) => core.affects(c, d)))) w.fn();
-  }
+  onRelease(() => {
+    for (const w of [...ctx.watchers]) {
+      if (changed.some((c) => w.deps.some((d) => core.affects(c, d)))) w.fn();
+    }
+  });
 }
 
 const T = (str) => core.text(String(str), ctx.i18n, ctx.state);
@@ -297,7 +301,8 @@ function h(tag, cls, props) {
 }
 
 // While a mouse button is down nothing may move: a message that appears or goes when a field
-// loses the focus would pull the button away from under the pointer, and the click would be lost.
+// loses the focus, or a change by the application, would pull the button away from under the
+// pointer, and the click would be lost.
 let held = null; // functions waiting for the release
 document.addEventListener('pointerdown', (e) => { if (e.button === 0) held ??= []; }, true);
 for (const type of ['pointerup', 'pointercancel', 'pointermove']) {
@@ -306,7 +311,7 @@ for (const type of ['pointerup', 'pointercancel', 'pointermove']) {
     if (!held || (type === 'pointermove' && e.buttons)) return;
     const waiting = held;
     held = null;
-    setTimeout(() => waiting.forEach((f) => f())); // after the click
+    waiting.forEach((f) => setTimeout(f)); // after the click; one by one, so an error stops only its own
   }, true);
 }
 const onRelease = (f) => (held ? held.push(f) : f());
@@ -616,11 +621,11 @@ const ELEMENTS = {
     const wrap = h('div', 'uk-field');
     wrap.append(ctl, error);
     controls.set(wrap, ctl);
-    bindText(el.error, (v) => onRelease(() => {
+    bindText(el.error, (v) => {
       error.hidden = !v;
       error.textContent = v;
       wrap.classList.toggle('uk-invalid', !!v);
-    }));
+    });
     return wrap;
   },
 
