@@ -122,7 +122,7 @@ function build(init) {
     return stop(`${MSG.error}: template format ${init.template?.uikit}`);
   }
   ctx?.cleanup.forEach((f) => f());
-  ctx = { init, state: init.state, i18n: init.i18n ?? {}, watchers: [], tables: {}, navs: {}, cleanup: [], after: [], dialogs: [] };
+  ctx = { init, state: init.state, i18n: init.i18n ?? {}, watchers: [], tables: {}, navs: {}, cleanup: [], after: [], dialogs: [], charts: new Set(), prints: new Set() };
   applyTheme(init.theme, init.mode);
   document.documentElement.lang = init.lang || 'en';
   app.replaceChildren(render(init.template.root, null));
@@ -131,8 +131,26 @@ function build(init) {
   return undefined;
 }
 
-// The system colour scheme changed: rebuild with the same data (charts take colours at build time).
-darkQuery.addEventListener('change', () => ctx?.init.mode === 'system' && build(ctx.init));
+// A chart is a drawing: it does not follow the CSS variables, so it is drawn again.
+function recolor(mode) {
+  applyTheme(ctx.init.theme, mode);
+  ctx.charts.forEach((draw) => draw());
+}
+darkQuery.addEventListener('change', () => ctx?.init.mode === 'system' && recolor('system'));
+
+// Printing (Ctrl+P, R14.5): always light, and tables as plain HTML tables with all their rows,
+// because Tabulator only has the visible ones in the document. The rest is @media print in uikit.css.
+let printed = [];
+window.addEventListener('beforeprint', () => {
+  if (!ctx) return;
+  recolor('light');
+  printed.forEach((node) => node.remove()); // in case a browser left out the last afterprint
+  printed = [...ctx.prints].map((show) => show()).filter(Boolean);
+});
+window.addEventListener('afterprint', () => {
+  printed.splice(0).forEach((node) => node.remove());
+  if (ctx) recolor(ctx.init.mode);
+});
 
 function applyTheme(theme, mode) {
   const dark = mode === 'dark' || (mode !== 'light' && darkQuery.matches);
@@ -642,6 +660,7 @@ const ELEMENTS = {
     let ready = false;
     let selected = null;
     let pending = null; // open rows_request: { offset, resolve }
+    let total = 0; // rows of a paged table, loaded or not
     let lastSort = JSON.stringify({ key: null, dir: 'none' });
 
     const list = () => tab.getRows(el.tree ? 'display' : 'active'); // display: with the open child rows
@@ -798,10 +817,54 @@ const ELEMENTS = {
         } else if (pending?.offset === msg.offset) {
           const { resolve } = pending;
           pending = null;
+          total = msg.total;
           resolve({ last_page: Math.max(1, Math.ceil(msg.total / size)), data: msg.rows });
         }
       };
     }
+
+    // The table for the printer, put behind the one on the screen. Nodes only, no value becomes HTML.
+    const print = () => {
+      if (!ready || !node.checkVisibility()) return undefined; // hidden or in another tab
+      const cols = el.columns.filter((c) => c.visible === undefined || core.cond(c.visible, ctx.state));
+      const line = (tag, fill) => {
+        const tr = h('tr');
+        tr.append(...cols.map((c) => {
+          const td = h(tag);
+          td.style.textAlign = align[c.align] ?? 'left';
+          td.append(fill(c));
+          if (/\S{25}/.test(td.textContent)) td.className = 'uk-long'; // a path or key that must not widen the page
+          return td;
+        }));
+        return tr;
+      };
+      const depth = (row) => { const up = row.getTreeParent(); return up ? depth(up) + 1 : 0; };
+      const all = list();
+      const thead = h('thead');
+      thead.append(line('th', (c) => T(c.title)));
+      const tbody = h('tbody');
+      tbody.append(...all.map((row) => {
+        const data = row.getData();
+        const tr = line('td', (c) => {
+          const v = data[c.key];
+          if (c.edit === 'checkbox') return v ? '☑' : '☐';
+          return c.badges ? badgeCell(c.badges)({ getValue: () => v }) : String(v ?? '');
+        });
+        if (el.tree && tr.firstChild) tr.firstChild.style.paddingInlineStart = `${depth(row) * 1.5 + 0.25}rem`;
+        return tr;
+      }));
+      const table = h('table');
+      table.append(thead, tbody);
+      const box = h('div', 'uk-print');
+      box.style.flex = node.style.flex;
+      box.append(table);
+      if (el.paged && all.length < total) {
+        const n = (v) => v.toLocaleString(document.documentElement.lang);
+        box.append(h('p', '', { textContent: `${n(all.length)} / ${n(total)}` }));
+      }
+      node.after(box);
+      return box;
+    };
 
     // R3.56: in a repeat entry the table is as tall as its rows, without its own scrollbar.
     // shortcut: no height property, add one when a long table in an entry needs it.
@@ -863,7 +926,9 @@ const ELEMENTS = {
       const resized = new ResizeObserver(() => hold(redraw));
       resized.observe(node);
       let done = false;
-      const off = () => { if (!done) { done = true; ready = false; editing = null; resized.disconnect(); tab.destroy(); } };
+      const { prints } = ctx;
+      prints.add(print);
+      const off = () => { if (!done) { done = true; ready = false; editing = null; prints.delete(print); resized.disconnect(); tab.destroy(); } };
       ctx.cleanup.push(off);
       drops?.push(off);
     });
@@ -1026,10 +1091,10 @@ const ELEMENTS = {
     const canvas = h('canvas');
     canvas.setAttribute('role', 'img');
     node.append(canvas);
-    const c = ctx.colors;
-    const palette = [c.primary, c.danger, c.success, c.warning];
     const pie = el.kind === 'pie';
     const data = () => {
+      const c = ctx.colors;
+      const palette = [c.primary, c.danger, c.success, c.warning];
       const list = read(el.data) ?? [];
       return {
         labels: list.map((r) => r[el.x]),
@@ -1042,33 +1107,36 @@ const ELEMENTS = {
         })),
       };
     };
-    const axis = { ticks: { color: c.text_muted }, grid: { color: c.border } };
-    // y_labels: the axis shows exactly the named values, with their text instead of the number.
-    const yAxis = !el.y_labels ? axis : {
-      ...axis,
-      afterBuildTicks: (scale) => { scale.ticks = Object.keys(el.y_labels).map((v) => ({ value: Number(v) })); },
-      ticks: { ...axis.ticks, callback: (v) => T(el.y_labels[v] ?? '') },
+    const options = () => {
+      const c = ctx.colors;
+      const axis = { ticks: { color: c.text_muted }, grid: { color: c.border } };
+      // y_labels: the axis shows exactly the named values, with their text instead of the number.
+      const yAxis = !el.y_labels ? axis : {
+        ...axis,
+        afterBuildTicks: (scale) => { scale.ticks = Object.keys(el.y_labels).map((v) => ({ value: Number(v) })); },
+        ticks: { ...axis.ticks, callback: (v) => T(el.y_labels[v] ?? '') },
+      };
+      return {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        scales: pie ? {} : { x: axis, y: yAxis },
+        plugins: { legend: { labels: { color: c.text } } },
+      };
     };
     let chart;
-    ctx.after.push(() => {
-      chart = new Chart(canvas, {
-        type: el.kind,
-        data: data(),
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          animation: false,
-          scales: pie ? {} : { x: axis, y: yAxis },
-          plugins: { legend: { labels: { color: c.text } } },
-        },
-      });
-      ctx.cleanup.push(() => chart.destroy());
-    });
-    watch([core.bindingPath(el.data)], () => {
+    const draw = () => {
       if (!chart) return;
+      chart.options = options();
       chart.data = data();
       chart.update();
+    };
+    ctx.after.push(() => {
+      chart = new Chart(canvas, { type: el.kind, data: data(), options: options() });
+      ctx.charts.add(draw);
+      ctx.cleanup.push(() => chart.destroy());
     });
+    watch([core.bindingPath(el.data)], draw);
     return node;
   },
 

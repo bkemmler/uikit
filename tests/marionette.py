@@ -1,5 +1,6 @@
 """Drives a headless Firefox over Marionette, its built-in remote control. Standard library only.
 Used by tests/test_clicks.py and tools/readme_screenshots.py."""
+import base64
 import json
 import shutil
 import socket
@@ -106,6 +107,12 @@ class Marionette:
 
     def js(self, script, *args):
         return self.call("WebDriver:ExecuteScript", {"script": script, "args": list(args)})["value"]
+
+    def print_pages(self):
+        """Prints the page like Ctrl+P and returns the text of each sheet (needs pdftotext)."""
+        pdf = base64.b64decode(self.call("WebDriver:Print", {"background": True})["value"])
+        out = subprocess.run(["pdftotext", "-layout", "-", "-"], input=pdf, capture_output=True, check=True).stdout
+        return out.decode("utf-8").split("\f")[:-1]
 
     def text(self, css):
         return self.js("return document.querySelector(arguments[0])?.textContent ?? null", css)

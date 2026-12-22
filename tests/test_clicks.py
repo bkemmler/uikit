@@ -3,6 +3,7 @@ against the application's state and the events it receives. Skipped without Fire
 Run: python3 -m unittest discover -s tests -p 'test_clicks.py'"""
 import json
 import re
+import shutil
 import socket
 import sys
 import threading
@@ -17,6 +18,8 @@ sys.path[:0] = [str(ROOT / "python"), str(ROOT / "tests")]
 
 from marionette import FIREFOX, Marionette, until  # noqa: E402
 from uikit import App  # noqa: E402
+
+PDFTOTEXT = shutil.which("pdftotext")
 
 
 def uk(id, inner=""):
@@ -44,10 +47,10 @@ class ClickTest(unittest.TestCase):
         if errors:
             raise AssertionError("errors in the page's console:\n" + "\n".join(errors))
 
-    def show(self, children, state=None, setup=None, **window):
+    def show(self, children, state=None, setup=None, mode="light", **window):
         """Starts an App with these elements and opens it; self.events collects (name, data)."""
         doc = {"uikit": 1, "root": {"type": "window", "title": "t", "children": children, **window}}
-        self.app = app = App(ROOT / "tests" / "clicks.ui.json", doc=doc, state=state or {}, lang="en", mode="light")
+        self.app = app = App(ROOT / "tests" / "clicks.ui.json", doc=doc, state=state or {}, lang="en", mode=mode)
         self.events = []
         app.on("*")(lambda name, data: self.events.append((name, data)))
         if setup:
@@ -367,6 +370,81 @@ class ClickTest(unittest.TestCase):
         self.expect(("closed", {}))
 
     # ---- dialog ----
+
+    # ---- printing (R14.5) ----
+
+    PRINT = {"type": "table", "id": "t", "grow": 1, "rows": "{rows}", "on_edit": "edit", "columns": [
+        {"key": "name", "title": "Task"}, {"key": "state", "title": "State", "badges": {"late": "danger"}},
+        {"key": "done", "title": "Done", "edit": "checkbox"}, {"key": "secret", "title": "Hidden", "visible": "{all}"}]}
+
+    @staticmethod
+    def print_rows(count):
+        return [{"id": i, "name": f"<b>task {i}</b>", "state": "late", "done": True, "secret": "s"} for i in range(1, count + 1)]
+
+    @unittest.skipUnless(PDFTOTEXT, "pdftotext not installed (poppler-utils)")
+    def test_print_long_table_light_and_only_the_open_tab(self):
+        self.show([
+            {"type": "menu", "items": [{"text": "MenuText", "on_click": "x"}]},
+            {"type": "tabs", "grow": 1, "children": [
+                {"type": "tab", "title": "FirstTab", "children": [
+                    {"type": "input", "id": "i", "label": "Name", "value": "{name}"},
+                    {"type": "button", "id": "b", "text": "ButtonText", "on_click": "x"},
+                    {"type": "chart", "id": "c", "kind": "bar", "x": "x", "y": [{"key": "y", "label": "Y"}], "data": "{pts}"},
+                    self.PRINT]},
+                {"type": "tab", "title": "SecondTab", "children": [{"type": "text", "text": "OtherText"}, {**self.PRINT, "id": "u"}]}]},
+            {"type": "statusbar", "children": [{"type": "text", "text": "StatusText"}]},
+        ], {"rows": self.print_rows(150), "all": False, "name": "Ada", "pts": [{"x": "a", "y": 1}]}, mode="dark")
+        self.ff.find(uk("t", ".tabulator-row"))
+        look = "[document.documentElement.classList.contains('wa-dark'), document.querySelector('canvas').toDataURL()]"
+        before = self.ff.js(f"return {look}")
+        self.ff.js(f"addEventListener('beforeprint', () => {{ document.body.dataset.seen = JSON.stringify({look}); }}, {{ once: true }})")
+        pages = self.ff.print_pages()
+        during = json.loads(self.ff.js("return document.body.dataset.seen"))
+        self.assertEqual((before[0], during[0]), (True, False))
+        self.assertNotEqual(before[1], during[1], "the chart is drawn in the light colours")
+        self.assertEqual(self.ff.js(f"return {look}"), before, "dark again")
+        self.assertEqual(self.ff.js("return document.querySelectorAll('.uk-print').length"), 0)
+        self.assertIn(len(pages), range(3, 8))
+        text = "\n".join(pages)
+        self.assertEqual(re.findall(r"<b>task (\d+)</b> +late +☑", text), [str(i) for i in range(1, 151)])
+        for page in pages:
+            self.assertRegex(page, r"Task +State +Done")
+        for shown in ("FirstTab", "Ada"):
+            self.assertIn(shown, text)
+        for hidden in ("MenuText", "ButtonText", "StatusText", "SecondTab", "OtherText", "Hidden"):
+            self.assertNotIn(hidden, text)
+
+    @unittest.skipUnless(PDFTOTEXT, "pdftotext not installed (poppler-utils)")
+    def test_print_an_open_dialog_alone_in_full_length(self):
+        self.show([{"type": "text", "text": "Behind"},
+                   {"type": "dialog", "id": "d", "title": "DialogTitle", "open": "{open}", "height": 400, "children": [
+                       {"type": "input", "id": "i", "kind": "multiline", "rows": 2, "value": "{long}"}, self.PRINT]}],
+                  {"rows": self.print_rows(100), "all": False, "open": True, "long": "line\n" * 20 + "lastline"})
+        self.ff.find(uk("t", ".tabulator-row"))
+        text = "\n".join(self.ff.print_pages())
+        for shown in ("DialogTitle", "lastline", "<b>task 100</b>"):
+            self.assertIn(shown, text)
+        self.assertNotIn("Behind", text)
+        self.assertTrue(self.ff.visible(uk("t", ".tabulator-row")), "the dialog is still there")
+
+    @unittest.skipUnless(PDFTOTEXT, "pdftotext not installed (poppler-utils)")
+    def test_print_split_tree_levels_and_the_note_of_a_paged_table(self):
+        tree = {"type": "table", "id": "tree", "tree": True, "rows": "{tree}", "columns": [{"key": "name", "title": "Tree"}]}
+        paged = {"type": "table", "id": "p", "paged": True, "columns": [{"key": "name", "title": "Paged"}]}
+
+        def setup(app):
+            @app.rows("p")
+            def rows(offset, count, sort):
+                return 100000, [{"id": i, "name": f"paged {i}"} for i in range(offset, offset + count)]
+        self.show([{"type": "split", "grow": 1, "children": [tree, paged]}],
+                  {"tree": [{"id": 1, "name": "root", "children": [{"id": 2, "name": "kid"}]}]}, setup)
+        self.ff.find(uk("p", ".tabulator-row"))
+        text = "\n".join(self.ff.print_pages())
+        self.assertRegex(text, r"(?s)root.*Paged.*paged 99\n.*\d00 / 100,000")  # one below the other
+        self.assertNotIn("kid", text)
+        self.ff.click(uk("tree", ".tabulator-data-tree-control"))
+        until(lambda: "kid" in self.ff.texts(uk("tree", ".tabulator-row"))[-1], "the level is open")
+        self.assertRegex("\n".join(self.ff.print_pages()), r"root\n+ +kid")
 
     def test_dialog_escape_and_its_own_shortcuts(self):
         self.show([

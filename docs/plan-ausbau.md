@@ -213,7 +213,7 @@ Größengrenze je Nachricht, Schreibschutz über `may_write` (inklusive P0), Dow
 1. `@media print` in `web/uikit.css`: Höhen und Überlauf freigeben; Menü, Werkzeugleiste, Statusleiste und Meldungen ausblenden;
    Karten nicht über den Seitenumbruch teilen; helle Farben.
 2. Tabulator-Option `printAsHtml`, damit alle geladenen Zeilen gedruckt werden, nicht nur die sichtbaren. Von einer seitenweise
-   geladenen Tabelle fehlt alles, was noch nicht geladen ist.
+   geladenen Tabelle fehlt alles, was noch nicht geladen ist. *Beim Bau ersetzt durch eine eigene Drucktabelle, siehe R14.5.*
 3. Test: Firefox druckt über die Fernsteuerung in ein PDF, geprüft wird die Seitenzahl.
 
 Ausgelöst wird der Druck mit Strg+P. Ein eigener Druckknopf (`app.print()`) kommt erst, wenn ihn ein Projekt braucht.

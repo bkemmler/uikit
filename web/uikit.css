@@ -169,3 +169,43 @@ wa-dialog.uk-high > .uk-column { flex: 1 0 auto; }
 .uk-card > :last-child { flex: 1 1 auto; min-height: 0; }
 .uk-image { display: block; max-width: 100%; }
 .uk-embed { width: 100%; border: 1px solid var(--uk-border); border-radius: var(--uk-radius); background: var(--uk-surface); box-sizing: border-box; }
+
+/* --- printing (R14.5) ------------------------------------------------- */
+/* uikit.js sets the light colours and builds .uk-print, the table with all its rows */
+.uk-print { display: none; }
+@media print {
+  /* nothing scrolls or fills a height: everything is as long as its content */
+  html, body, #app, .uk-window, .uk-pane { height: auto; overflow: visible; }
+  body { background: #fff; print-color-adjust: exact; }
+  .uk-body, wa-tab-group::part(body), wa-dialog::part(body) { overflow: visible; }
+  /* blocks with margins: browsers break nested flex columns badly (Firefox adds dozens of empty pages) */
+  .uk-window, .uk-column, .uk-card, .uk-pane, wa-split-panel, wa-tab-group, wa-tab-group::part(base), wa-tab-group::part(body),
+  wa-tab-panel[active], wa-tab-panel::part(base), wa-dialog[open]::part(dialog), wa-dialog::part(body) { display: block; }
+  .uk-column.uk-gap-s > * + *, .uk-card > * + * { margin-top: var(--uk-s); }
+  .uk-column.uk-gap-m > * + *, .uk-pane + .uk-pane { margin-top: var(--uk-m); }
+  .uk-column.uk-gap-l > * + * { margin-top: var(--uk-l); }
+
+  .uk-menu, .uk-toolbar, .uk-statusbar, #toasts, #overlay, wa-button, .uk-suggest, .uk-table,
+  wa-tab:not([active]), wa-split-panel::part(divider) { display: none !important; }
+
+  /* an open dialog alone; of several the one that has the keyboard */
+  body:has(wa-dialog[open]) .uk-window > :not(wa-dialog), wa-dialog[open] ~ wa-dialog[open] { display: none !important; }
+  wa-dialog::part(dialog) { position: absolute; inset: 0 0 auto 0; width: auto; max-width: none; height: auto; max-height: none;
+    margin: 0; overflow: visible; box-shadow: none; }
+  wa-dialog::part(header-actions) { display: none; }
+  wa-dialog { --backdrop-color: transparent; }
+
+  .uk-print { display: block; }
+  .uk-row:has(.uk-print) { align-items: flex-start !important; } /* centred, the shorter table would start pages later */
+  .uk-print table { width: 100%; border-collapse: collapse; }
+  .uk-print th, .uk-print td { padding: 0.15rem 0.25rem; border: 1px solid var(--uk-border); vertical-align: top; }
+  .uk-print .uk-long { overflow-wrap: anywhere; } /* not everywhere: narrow columns would break within words */
+  .uk-print th { background: var(--uk-surface-alt); }
+  .uk-print p { margin: var(--uk-s) 0 0; color: var(--uk-muted); }
+  .uk-badges { flex-wrap: wrap; }
+  .uk-print tr, .uk-stat, .uk-chart, .uk-image, .uk-field { break-inside: avoid; }
+  .uk-text-heading, .uk-text-subheading, .uk-card-title { break-after: avoid; }
+  .uk-chart { height: auto; }
+  .uk-chart canvas { max-width: 100%; height: auto !important; }
+  wa-textarea::part(textarea) { height: auto; field-sizing: content; }
+}

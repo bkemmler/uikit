@@ -665,6 +665,27 @@ lose the focus and the text not yet taken over. `{.x}` works in template strings
 `@key` translations. Table cells show one line; longer text is cut off (web and native).
 A table in a `repeat` entry has no height property: a long list makes the entry long.
 
+### Printing
+
+The browser's own print command (Ctrl+P, also "Save as PDF") prints the whole content of the window
+over as many pages as needed. There is nothing to switch on and no print button in the library.
+
+- Printed: the open tab, always in light colours (charts too), `split` areas one below the other.
+  Left out: menu, toolbar, status bar, messages and buttons. While a dialog is open, only the dialog
+  is printed, in full length.
+- Tables take the page width, long texts wrap and the header repeats on every page. A tree table
+  prints the expanded levels only. The selected row is not marked.
+- A paged table prints the rows loaded so far; if some are missing, a line such as "200 / 100.000"
+  below the table says so.
+- `embed` prints as the browser delivers it, usually only the visible part. A table with very many
+  columns needs landscape or "fit to page width". A heading can end up alone at the bottom of a
+  page.
+- Tested automatically with Firefox only.
+
+For real reports (all records, page numbers, letterhead) the application creates the file itself and
+hands it out with `download`, in the native program with `choose_file(mode="save")`. The native
+program cannot print its window.
+
 ## Designer (stage 1)
 
 Text editor (Monaco, the editor of VS Code) with completion, hover help and error marks from
@@ -831,7 +852,7 @@ problem locator of the designer (Node 20 or newer). Where Firefox is installed, 
 command also loads the catalog in a headless Firefox and fails on any error in the page's
 console (`tests/test_browser.py`), and operates small templates with real mouse and key presses
 (`tests/test_clicks.py`: inputs, table and its cells, dialog, nested `repeat`, lost connection, the
-Content-Security-Policy from "Go library"). It drives
+Content-Security-Policy from "Go library", printing). It drives
 Firefox over its built-in remote control (`tests/marionette.py`), nothing has to be installed for
-that. `designer/web/designer.js` has no automated test. The native program has its own unit tests
+that; only the print tests need `pdftotext` (package `poppler-utils`) and are skipped without it. `designer/web/designer.js` has no automated test. The native program has its own unit tests
 (`cargo test`, see above).
