@@ -1100,8 +1100,12 @@ impl Rt {
         if self.shown.get(&n) == Some(&text) {
             return;
         }
-        let value = rules::typed(el, &text);
-        self.shown.insert(n, text);
+        let (value, shown) = match rules::typed(el, &text) {
+            // not a number: the application gets null as from the web, the field keeps the text and its message
+            J::String(_) if el["kind"] == "number" => (J::Null, String::new()),
+            value => (value, text),
+        };
+        self.shown.insert(n, shown);
         let changed = self.change(&path, value.clone());
         self.check(n, el);
         if changed {
@@ -3379,6 +3383,34 @@ mod tests {
         click_on(&mut h, "Save");
         // the value before the event, and the event although the button moved up
         assert_eq!(told(&sent), [json!(["change", "n", "x"]), json!(["save", null])]);
+    }
+
+    /// R14.19: the application never gets text from a number field.
+    #[test]
+    fn number_field_sends_a_number_or_null() {
+        let (mut h, sent) = shown(
+            json!([{"type": "input", "id": "a", "label": "Amount", "value": "{a}", "kind": "number", "message": "no number"},
+                {"type": "button", "text": "Save", "on_click": "save", "validate": true}]),
+            json!({"a": null}),
+        );
+        h.get_by_role(egui::Role::TextInput).click();
+        h.run();
+        type_in(&mut h, "12,5");
+        click_on(&mut h, "Save");
+        assert_eq!(told(&sent), [json!(["change", "a", 12.5]), json!(["save", null])]);
+        h.get_by_role(egui::Role::TextInput).click();
+        h.run();
+        type_in(&mut h, "x");
+        click_on(&mut h, "Save");
+        assert_eq!(told(&sent), [json!(["change", "a", null])], "null, and no save");
+        seen(&h, "no number");
+        assert!(h.state().text[&1].contains('x'), "the text stays for correcting");
+    }
+
+    /// Saved files carry the local date; without a time zone jiff would count the days in UTC.
+    #[test]
+    fn local_time_zone_is_known() {
+        jiff::tz::TimeZone::try_system().expect("system time zone");
     }
 
     /// R14.10: what the application changes while the mouse button is down shows after the click.

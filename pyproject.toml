@@ -7,7 +7,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "uikit"
-version = "0.12.1"  # same as native/Cargo.toml and web/diagnostics.js; raised by hand when a package is done
+version = "0.12.2"  # same as native/Cargo.toml and web/diagnostics.js; raised by hand when a package is done
 description = "Universal UI framework: JSON template, Python application, web and native renderer"
 readme = "README.md"
 requires-python = ">=3.9"

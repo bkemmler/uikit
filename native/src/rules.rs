@@ -156,8 +156,8 @@ pub fn cond(c: Option<&J>, state: &J) -> bool {
     }
 }
 
-/// Text of an input field -> value for the state. A number field that does not hold a number
-/// gives the text itself, which `valid` refuses.
+/// Text of an input field -> its value; numbers with a decimal point or comma. A number field that
+/// does not hold a number gives the text itself, which `valid` refuses and which is never sent.
 pub fn typed(el: &J, s: &str) -> J {
     if el["kind"] != "number" {
         return J::String(s.to_string());
@@ -168,7 +168,7 @@ pub fn typed(el: &J, s: &str) -> J {
     } else if let Ok(i) = t.parse::<i64>() {
         J::from(i)
     } else {
-        match t.parse::<f64>() {
+        match t.replace(',', ".").parse::<f64>() {
             Ok(f) if f.is_finite() => J::from(f),
             _ => J::String(s.to_string()),
         }
@@ -432,6 +432,8 @@ mod tests {
         let number = json!({"kind": "number", "min": 1, "max": 10, "required": true});
         assert_eq!(typed(&number, "7"), json!(7));
         assert_eq!(typed(&number, "2.5"), json!(2.5));
+        assert_eq!(typed(&number, "2,5"), json!(2.5));
+        assert_eq!(typed(&number, "1.240,50"), json!("1.240,50"));
         assert_eq!(typed(&number, ""), J::Null);
         assert_eq!(typed(&number, "abc"), json!("abc"));
         assert!(valid(&number, &json!(7)));

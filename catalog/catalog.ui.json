@@ -379,7 +379,7 @@
           { "type": "input", "label": "@contacts.amount", "value": "{edit.amount}", "kind": "number", "align": "end" },
           { "type": "row", "gap": "s", "children": [
             { "type": "button", "text": "@btn.cancel", "on_click": "contacts.edit_cancel" },
-            { "type": "button", "text": "@btn.save", "variant": "primary", "on_click": "contacts.edit_save", "default": true }
+            { "type": "button", "text": "@btn.save", "variant": "primary", "on_click": "contacts.edit_save", "default": true, "validate": true }
           ] }
         ]
       },
