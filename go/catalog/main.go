@@ -51,7 +51,7 @@ func run(noBrowser bool, port int) error {
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return fmt.Errorf("catalog/state.json: %w", err)
 	}
-	app, err := uikit.New(uikit.Options{Template: files, Path: "catalog.ui.json", State: state, Port: port, NoBrowser: noBrowser})
+	app, err := uikit.New(uikit.Options{Template: files, Path: "catalog.ui.json", State: state, Port: port, NoBrowser: noBrowser, Icon: "icon.png"})
 	if err != nil {
 		return err
 	}
@@ -90,6 +90,12 @@ func register(app *uikit.App, initialForm any) {
 	app.On("lang.de", func(uikit.Event) { app.SetLang("de") })
 	app.On("lang.en", func(uikit.Event) { app.SetLang("en") })
 	app.On("demo.notify", func(uikit.Event) { app.Notify("info", "@msg.hello") })
+	app.On("demo.desktop", func(uikit.Event) { app.NotifyDesktop("info", "@msg.hello", "") })
+	app.On("view.toggle_keys", func(uikit.Event) { app.Set("ui.single_keys", app.Get("ui.single_keys") != true) })
+	app.On("key.search", func(uikit.Event) {
+		app.Set("ui.tab", 1)
+		app.Focus("find")
+	})
 
 	app.On("data.reload", func(uikit.Event) {
 		devices := list("devices")

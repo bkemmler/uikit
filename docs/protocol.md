@@ -258,6 +258,10 @@ Short message (toast). Not part of the template, because it has no place in the 
 `level`: `info`, `success`, `warning`, `error`. `timeout` in seconds, `0` = until dismissed;
 default 4, errors default to 0. `text` may be an `@key`.
 
+Optional: `"desktop": true` asks for a message of the desktop instead of the toast, and `event` names the
+event (without `source` and `data`) a click on it sends. A renderer that cannot show one shows the toast and
+ignores `event`; at present only the native renderer on Linux can. The text goes into no log.
+
 ### focus
 
 Moves the keyboard focus to the element with this `id`. The native renderer handles inputs only.

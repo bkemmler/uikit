@@ -121,6 +121,87 @@ class ClickTest(unittest.TestCase):
         self.assertEqual(self.app.state, {})
         self.assertEqual(self.ff.js("return document.querySelector(arguments[0]).value", uk("pin", "wa-input")), "")
 
+    def test_multiline_input_submits(self):
+        """R14.32"""
+        self.show([
+            {"type": "input", "id": "note", "label": "Note", "kind": "multiline", "value": "{note}", "required": True,
+             "on_submit": "send", "enter_submits": "{chat}"},
+            {"type": "input", "id": "plain", "label": "Plain", "kind": "multiline", "value": "{plain}"},
+            {"type": "button", "id": "go", "text": "Go", "on_click": "go", "default": True, "shortcut": "Ctrl+Enter"},
+        ], {"note": "", "plain": "", "chat": False})
+        self.app.on("send")(lambda data: self.events.append(("send", self.app.get("note"))))
+        self.ff.click(uk("note", "wa-textarea"))
+        self.ff.press("Ctrl+Enter")
+        until(lambda: self.ff.visible(uk("note", ".uk-error")), "an empty required field sends nothing")
+        self.ff.type("a")
+        self.ff.press("Enter")
+        self.ff.type("b")
+        self.ff.press("Ctrl+Enter")
+        self.expect(("send", "a\nb"))  # the field, not the button with the same shortcut
+        self.app.set("chat", True)
+        self.ff.press("Shift+Enter")
+        self.ff.type("c")
+        self.ff.press("Enter")
+        self.expect(("send", "a\nb\nc"))
+        self.ff.click(uk("plain", "wa-textarea"))
+        self.ff.type("x")
+        self.ff.press("Enter")
+        self.ff.type("y")
+        self.ff.press("Ctrl+Enter")
+        self.expect(("go", {}))  # without on_submit the shortcut works as before
+        self.ff.click(uk("note", "wa-textarea"))
+        self.state("plain", "x\ny")
+
+    def test_single_keys_rest_while_the_user_types(self):
+        """R14.34"""
+        self.show([
+            {"type": "input", "id": "name", "label": "Name", "value": "{name}"},
+            {"type": "select", "id": "size", "value": "{size}", "options": [{"value": "n", "label": "N"}, {"value": "o", "label": "O"}]},
+            {"type": "checkbox", "id": "ok", "label": "OK", "value": "{ok}"},
+            {"type": "button", "id": "go", "text": "Go", "on_click": "go"},
+            {"type": "dialog", "id": "dlg", "title": "D", "open": "{dlg}", "on_close": "closed", "keys": [{"key": "7", "on_key": "seven"}],
+             "children": [{"type": "text", "text": "x"}]},
+        ], {"name": "", "size": "n", "ok": False, "on": True, "dlg": False},
+            keys=[{"key": "N", "on_key": "new", "enabled": "{on}"}, {"key": "/", "on_key": "search"}])
+        self.ff.click(uk("ok"))  # a checkbox takes no text
+        self.ff.press("N")
+        self.expect(("new", {}))
+        self.ff.press("/")
+        self.expect(("search", {}))
+        self.ff.js("document.body.dispatchEvent(new KeyboardEvent('keydown', "  # German keyboard; Marionette types US
+                   "{ key: '/', code: 'Digit7', shiftKey: true, bubbles: true, composed: true }))")
+        self.expect(("search", {}))
+        self.ff.press("Shift+N")  # another key
+        self.ff.click(uk("name", "wa-input"))
+        self.ff.type("n/")
+        self.ff.click(uk("size"))
+        self.state("name", "n/")
+        for _ in "ab":  # first with the list open, then closed: there a letter opens it again
+            self.ff.press("N")
+            self.ff.press("Escape")
+            until(lambda: not self.ff.visible("wa-option"), "the list is closed")
+        self.ff.click(uk("go"))
+        self.expect(("go", {}))  # nothing from the field or the select
+        self.app.set("on", False)
+        self.app.set("dlg", True)
+        self.ff.find("wa-dialog")
+        self.ff.press("N")
+        self.ff.press("7")
+        self.expect(("seven", {}))
+
+    def test_icon_is_a_real_picture_for_the_browser(self):
+        """R14.33"""
+        doc = {"uikit": 1, "root": {"type": "window", "title": "t", "children": [{"type": "text", "text": "x"}]}}
+        self.app = app = App(ROOT / "tests" / "clicks.ui.json", doc=doc, icon=ROOT / "catalog" / "icon.png")
+        app.start()
+        self.addCleanup(app.close)
+        self.ff.open(app)
+        size = self.ff.js("""
+            const img = new Image();
+            img.src = document.querySelector('link[rel=icon]').href;
+            return img.decode().then(() => img.naturalWidth);""")
+        self.assertEqual(size, 512)
+
     def press_then(self, css, meanwhile):
         """Mouse button down on css, meanwhile(), button up at the same place."""
         def act(*actions):
@@ -1106,7 +1187,7 @@ class ClickTest(unittest.TestCase):
     # every word that may be in the file, apart from "<browser> <number>"
     DIAG_WORDS = set("""uikit renderer browser os window build tables inputs entries script connected init built shown elements
         table rows columns input type longest_ms t kind element no drawn_ms answer_ms kb ms code error file line
-        web Linux 0.16.0 action message rows_request connection_lost text button entry submit select patch notify
+        web Linux 0.17.0 action message rows_request connection_lost text button entry submit select patch notify
         TypeError other uikit bad_message""".split())
 
     def diagnostics(self):

@@ -190,6 +190,13 @@ test('keyMatch: modifiers exact, Ctrl is Cmd on macOS, layout letters, Option fa
   assert.equal(core.keyMatch('Alt+Shift+ArrowUp', ev('ArrowUp', { altKey: true, shiftKey: true }), false), true);
   assert.equal(core.keyMatch('Alt+1', ev('¡', { altKey: true }, 'Digit1'), true), true);
   assert.equal(core.keyMatch('Ctrl+Tab', ev('Tab', { ctrlKey: true }), false), true);
+  // single keys; "/" is Shift+7 on a German keyboard, where the key position Slash is "-"
+  assert.equal(core.keyMatch('X', ev('x'), false), true);
+  assert.equal(core.keyMatch('X', ev('X', { shiftKey: true }), false), false);
+  assert.equal(core.keyMatch('X', ev('x', { ctrlKey: true }), false), false);
+  assert.equal(core.keyMatch('/', ev('/', { shiftKey: true }, 'Digit7'), false), true);
+  assert.equal(core.keyMatch('/', ev('/', { ctrlKey: true }, 'Slash'), false), false);
+  assert.equal(core.keyMatch('/', ev('-', {}, 'Slash'), false), false);
 });
 
 test('markdown: blocks, inline marks, and only http(s) links', () => {

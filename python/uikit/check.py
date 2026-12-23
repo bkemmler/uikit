@@ -265,6 +265,8 @@ def check_template(doc: dict[str, Any], base_dir: Path, schema: dict[str, Any], 
             errs.append(f"{path}: an input needs value (or secret: true)")
         if kind == "input" and "rows" in el and el.get("kind") != "multiline":
             errs.append(f"{path}: rows needs kind multiline")
+        if "enter_submits" in el and (el.get("kind") != "multiline" or "on_submit" not in el):
+            errs.append(f"{path}: enter_submits needs kind multiline and on_submit")
         for value in el.get("y_labels", {}) if kind == "chart" else ():
             try:
                 float(value)
@@ -276,6 +278,9 @@ def check_template(doc: dict[str, Any], base_dir: Path, schema: dict[str, Any], 
                 errs.append(f"{path}: shortcut {s} is used more than once")
             for s in sorted(set(found) & BROWSER_KEYS):
                 errs.append(f"warning: {path}: {s} does not arrive in the web, the browser keeps it")
+            for k in el.get("keys", []):
+                if len(k["key"]) == 1 and "enabled" not in k:
+                    errs.append(f"warning: {path}: key {k['key']} has no enabled, users cannot switch it off (WCAG 2.1.4)")
         if kind == "dialog" and any(k["key"] == "Escape" for k in el.get("keys", [])):
             errs.append(f"{path}: Escape closes the dialog and cannot be one of its keys")
         if kind == "button" and not el.keys() & {"on_click", "csv", "diagnostics"}:
@@ -297,7 +302,7 @@ def check_template(doc: dict[str, Any], base_dir: Path, schema: dict[str, Any], 
     texts = [v for k, v in walk(doc["root"]) if isinstance(v, str) and k not in ("pattern", "view")]
     paths = set()
     for k, v in walk(doc["root"]):
-        if isinstance(v, dict) and k in ("visible", "enabled", "active", "checked") and not v["path"].startswith("."):
+        if isinstance(v, dict) and k in ("visible", "enabled", "active", "checked", "enter_submits") and not v["path"].startswith("."):
             paths.add(v["path"])
 
     keys = sorted({t[1:] for t in texts if t.startswith("@")})

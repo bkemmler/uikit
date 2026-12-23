@@ -161,13 +161,26 @@ class BrokenTemplates(unittest.TestCase):
         self.assertProblem(d, "root: shortcut F1 is used more than once")
         self.assertProblem(d, "Escape closes the dialog")
         self.assertProblem(d, "navigates 'uptime' is not the id of a table")
-        for bad in ("Tab", "Shift+Tab", "Q", "Up", "ArrowUp+Ctrl"):
+        d = broken()
+        d["root"]["keys"] = [{"key": "X", "on_key": "k", "enabled": True}, {"key": "/", "on_key": "k"}]
+        self.assertEqual(check(d), ["warning: root: key / has no enabled, users cannot switch it off (WCAG 2.1.4)"])
+        for bad in ("Tab", "Shift+Tab", "q", "Shift+A", "Ctrl+/", "Up", "ArrowUp+Ctrl"):
             d = broken()
             d["root"]["keys"] = [{"key": bad, "on_key": "k"}]
             self.assertProblem(d, "key: ")
         d = broken()
         d["root"]["children"].append({"type": "row", "children": [{"type": "tray", "icon": "data:image/png;base64,AA"}]})
         self.assertProblem(d, "tray is only allowed directly inside the window")
+
+    def test_enter_submits(self):
+        d = broken()
+        field = {"type": "input", "kind": "multiline", "value": "{form.name}", "on_submit": "x", "enter_submits": True}
+        d["root"]["children"].append(field)
+        self.assertEqual(check(d), [])
+        field["enter_submits"] = {"path": "ui.nope", "eq": 1}
+        self.assertProblem(d, "ui.nope", state=STATE)
+        del field["on_submit"]
+        self.assertProblem(d, "enter_submits needs kind multiline and on_submit")
 
     def test_secret_input(self):
         d = broken()

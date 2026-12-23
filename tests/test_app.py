@@ -82,6 +82,67 @@ class Client:
         self.sock.close()
 
 
+def png(path, width, height):
+    path.write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + struct.pack(">II", width, height))
+    return path
+
+
+class IconTest(unittest.TestCase):
+    """R14.33"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.icon = png(Path(self.tmp.name) / "icon.png", 512, 512)
+
+    def get(self, app, path, **headers):
+        conn = http.client.HTTPConnection("127.0.0.1", app.port, timeout=5)
+        conn.request("GET", path, headers={k.replace("_", "-"): v for k, v in headers.items()})
+        resp = conn.getresponse()
+        body = resp.read()
+        conn.close()
+        return resp.status, resp.getheader("Content-Type"), body
+
+    def app(self, **options):
+        app = App(CATALOG / "catalog.ui.json", state=copy.deepcopy(STATE), **options)
+        app.start()
+        self.addCleanup(app.close)
+        return app
+
+    def test_wrong_icons_are_refused(self):
+        folder = Path(self.tmp.name)
+        (folder / "text.png").write_text("GIF89a")
+        for bad in (png(folder / "small.png", 256, 256), png(folder / "wide.png", 1024, 512), folder / "text.png"):
+            with self.assertRaisesRegex(ValueError, "icon"):
+                App(CATALOG / "catalog.ui.json", icon=bad)
+
+    def test_with_token_only_the_tab_icon(self):
+        app = self.app(icon=self.icon)
+        self.assertEqual(self.get(app, "/icon.png"), (200, "image/png", self.icon.read_bytes()))
+        page = self.get(app, "/")[2]
+        self.assertIn(b'rel="icon"', page)
+        self.assertNotIn(b"manifest", page)
+        self.assertEqual(self.get(app, "/manifest.webmanifest")[0], 404)
+
+    def test_behind_a_proxy_it_can_be_installed(self):
+        app = self.app(icon=self.icon, user_header="Remote-User")
+        self.assertEqual(self.get(app, "/manifest.webmanifest")[0], 401)
+        self.assertEqual(self.get(app, "/icon.png")[0], 200)  # phones fetch it without cookies
+        self.assertIn(b'rel="manifest"', self.get(app, "/", Remote_User="anna")[2])
+        app.template = copy.deepcopy(app.template)
+        app.template["root"]["title"] = "Files \u2013 {status.message}"
+        status, kind, body = self.get(app, "/manifest.webmanifest", Remote_User="anna")
+        manifest = json.loads(body)
+        self.assertEqual((status, kind), (200, "application/manifest+json"))
+        self.assertEqual((manifest["name"], manifest["theme_color"], manifest["icons"][0]["sizes"]),
+                         ("Files", app.theme["light"]["primary"], "512x512"))
+
+    def test_without_icon_everything_stays(self):
+        app = self.app(user_header="Remote-User")
+        self.assertEqual(self.get(app, "/", Remote_User="anna")[2], (ROOT / "web" / "index.html").read_bytes())
+        self.assertEqual(self.get(app, "/manifest.webmanifest", Remote_User="anna")[0], 404)
+
+
 class AppTest(unittest.TestCase):
     def setUp(self):
         self.app = App(CATALOG / "catalog.ui.json", state=copy.deepcopy(STATE))
@@ -223,6 +284,8 @@ class AppTest(unittest.TestCase):
         c, _ = self.connected()
         self.app.notify("@msg.hello", "success", timeout=2)
         self.assertEqual(c.recv(), {"type": "notify", "level": "success", "text": "@msg.hello", "timeout": 2})
+        self.app.notify("done", desktop=True, event="show")
+        self.assertEqual(c.recv(), {"type": "notify", "level": "info", "text": "done", "desktop": True, "event": "show"})
         self.app.set_lang("de")
         self.assertEqual(c.recv()["lang"], "de")
         self.app.refresh_rows("log")
@@ -320,6 +383,14 @@ class AppTest(unittest.TestCase):
         self.assertEqual({client for name, client in seen if name != "uikit.connect"}, {seen[-1][1]})
         self.assertIn(seen[-1][1], ids)
         self.assertEqual(seen[-1][0], "uikit.disconnect")
+
+    def test_a_window_that_connects_right_now_is_not_missed(self):
+        real, held = self.app._user_conns, []
+        self.app._user_conns = lambda user=None: held.append(self.app._lock._is_owned()) or real(user)
+        self.app.notify("x")
+        self.app.refresh_rows("log")
+        self.app.set_lang("en")
+        self.assertEqual(held, [True] * 3)
 
     # ---- direct links (R14.28) ----
 

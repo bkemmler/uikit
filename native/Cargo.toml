@@ -1,6 +1,6 @@
 [package]
 name = "uikit-native"
-version = "0.16.0"
+version = "0.17.0"
 edition = "2021"
 description = "uikit native display program (egui, REQUIREMENTS.md R12): shows a uikit template in a native window"
 publish = false
@@ -37,3 +37,5 @@ x11rb = "0.13"
 # tray element: StatusNotifierItem over D-Bus (R3.48). async-io instead of the default tokio: zbus
 # already runs on it through accesskit, so no second runtime comes into the tree.
 ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
+# notify with desktop: the notification service over D-Bus (R14.35); already in the tree through accesskit, ksni and rfd
+zbus = "5"

@@ -72,6 +72,17 @@ def _link_params(params):
     return params
 
 
+def _read_icon(path):
+    """(bytes, width) of the icon of an application; ValueError if browsers would not install it."""
+    data = Path(path).read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR" or len(data) < 24:
+        raise ValueError(f"icon {path}: not a PNG file")
+    width, height = struct.unpack(">II", data[16:24])
+    if width != height or width < 512:
+        raise ValueError(f"icon {path}: must be square and at least 512 x 512, not {width} x {height}")
+    return data, width
+
+
 def _is_me(path):
     """me.* is the state of one user (login option or user_header), the rest is shared."""
     return path == "me" or path.startswith("me.")
@@ -332,6 +343,9 @@ class App:
               proxy reaches the port, so host must be local unless trust_proxy=True.
     tls       (certificate file, key file): serve https/wss instead of http/ws
     session_idle  seconds without activity after which a login ends (default 8 hours)
+    icon      PNG file, square, at least 512 x 512: the icon of the browser tab. Without access token
+              (users, user_header or token=False) the browser can also install the application, over
+              https or on localhost. Web only; everybody who reaches the port can read the icon.
 
     With users or user_header every user has an own state under "me" (me.filter, me.role):
     state["me"] holds the defaults each user starts with. Without them "me" is a normal path.
@@ -342,7 +356,7 @@ class App:
                  token: bool = True, renderer: str = "web", doc: dict[str, Any] | None = None,
                  users: StrPath | Callable[[str, str], bool] | None = None,
                  tls: tuple[StrPath, StrPath] | None = None, session_idle: float = 8 * 3600,
-                 user_header: str | None = None, trust_proxy: bool = False) -> None:
+                 user_header: str | None = None, trust_proxy: bool = False, icon: StrPath | None = None) -> None:
         if renderer not in ("web", "native"):
             raise ValueError(f"renderer must be 'web' or 'native', not {renderer!r}")
         if renderer == "native" and (users or tls or user_header):
@@ -362,6 +376,7 @@ class App:
         self.mode, self.lang = mode, lang
         self.host, self.port = host, port
         self.tls = tls
+        self._icon = _read_icon(icon) if icon else None
         self.login = auth.Login(users, session_idle) if users else None
         self._local = threading.local()
         if self.login:
@@ -441,7 +456,8 @@ class App:
             self.lang = lang
         else:
             self._langs[user] = lang
-        self._reinit(self._user_conns())
+        with self._lock:
+            self._reinit(self._user_conns())
 
     def set_mode(self, mode: str) -> None:
         if mode not in ("light", "dark", "system"):
@@ -590,13 +606,22 @@ class App:
             os.replace(temp, kept.file)  # whole or not at all
             kept.text = text
 
-    def notify(self, text: str, level: str = "info", timeout: float | None = None) -> None:
+    def notify(self, text: str, level: str = "info", timeout: float | None = None,
+               desktop: bool = False, event: str | None = None) -> None:
         """Show a short message (toast): inside a handler to the user who caused it (all
-        windows without login), otherwise in all renderers."""
+        windows without login), otherwise in all renderers.
+        desktop: as a message of the desktop instead, also while the window is hidden; a click on
+        it sends event (without data). Native program on Linux only, elsewhere it stays a toast.
+        The desktop may keep the text in its history and show it on the lock screen."""
         msg = {"type": "notify", "level": level, "text": text}
         if timeout is not None:
             msg["timeout"] = timeout
-        self._broadcast(msg, conns=self._user_conns())
+        if desktop:
+            msg["desktop"] = True
+            if event:
+                msg["event"] = event
+        with self._lock:  # a window that connects right now must not be missed
+            self._broadcast(msg, conns=self._user_conns())
 
     def link(self, /, **params: str) -> None:
         """Show these values in the address of the browser, /?view=tasks&task=123, as a new
@@ -637,8 +662,9 @@ class App:
     def refresh_rows(self, table_id: str) -> None:
         """Tell renderers that the rows of a paged table changed; they request them again.
         Inside a handler only those of the user who caused it (all without login)."""
-        self._broadcast({"type": "rows", "id": table_id, "reset": True, "offset": 0, "total": 0, "rows": []},
-                        conns=self._user_conns())
+        with self._lock:
+            self._broadcast({"type": "rows", "id": table_id, "reset": True, "offset": 0, "total": 0, "rows": []},
+                            conns=self._user_conns())
 
     def _targets(self):
         """Inside a handler: the connection that caused it; otherwise all connections."""
@@ -1027,6 +1053,35 @@ class App:
 
     # ---- server ---------------------------------------------------------------------
 
+    def _title(self, lang):
+        """The window title for pages outside the window; its {placeholders} stay as they are."""
+        title = str(self.template["root"].get("title", "uikit"))
+        if title.startswith("@"):
+            texts = self.i18n.get(lang) or self.i18n.get(self.template.get("default_lang"), {})
+            title = texts.get(title[1:], title[1:])
+        return title
+
+    def _index(self, page):
+        """index.html with the icon. Never a manifest next to an access token: the installed
+        application would start without it."""
+        if not self._icon:
+            return page
+        links = '  <link rel="icon" type="image/png" href="icon.png">\n'
+        if not self.token:
+            links += ('  <link rel="apple-touch-icon" href="icon.png">\n'
+                      '  <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">\n')
+        return page.replace(b"</head>", links.encode() + b"</head>", 1)
+
+    def _manifest(self, lang):
+        colors = self.theme["dark" if self.mode == "dark" else "light"]
+        size = self._icon[1]
+        return json.dumps({
+            "name": re.sub(r"\{[^{}]*\}", "", self._title(lang)).strip(" -–—|:") or "uikit",
+            "start_url": "/", "scope": "/", "display": "standalone",
+            "background_color": colors["background"], "theme_color": colors["primary"],
+            "icons": [{"src": "icon.png", "sizes": f"{size}x{size}", "type": "image/png"}],
+        }).encode()
+
     def start(self) -> str:
         """Start listening in a background thread; returns the URL (without token)."""
         app = self
@@ -1064,12 +1119,12 @@ class App:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def page_lang(self):
+                return app.lang or ("de" if self.headers.get("Accept-Language", "").lower().startswith("de") else "en")
+
             def login_page(self, status=200, problem=None):
-                lang = app.lang or ("de" if self.headers.get("Accept-Language", "").lower().startswith("de") else "en")
-                title = str(app.template["root"].get("title", "uikit"))
-                if title.startswith("@"):
-                    title = app.i18n.get(lang, {}).get(title[1:], title[1:])
-                self.reply(status, auth.login_page(title, app.theme, app.mode, lang, problem), [
+                lang = self.page_lang()
+                self.reply(status, auth.login_page(app._title(lang), app.theme, app.mode, lang, problem), [
                     ("Content-Type", "text/html; charset=utf-8"),
                     ("Content-Security-Policy",
                      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")])
@@ -1169,6 +1224,8 @@ class App:
                 sid = None
                 if self.own_route("GET", path):  # does its own checks, also for the login
                     return
+                if path == "/icon.png" and app._icon:  # before the login: phones fetch it without cookies
+                    return self.reply(200, app._icon[0], [("Content-Type", "image/png")])
                 if app.login:
                     sid = self.session()
                     known = app.login.user(sid)
@@ -1189,11 +1246,13 @@ class App:
                     return self.websocket(sid, user)
                 if path.startswith("/download/"):
                     return self.download(path[len("/download/"):], sid or user)
+                if path == "/manifest.webmanifest" and app._icon and not app.token:
+                    return self.reply(200, app._manifest(self.page_lang()), [("Content-Type", "application/manifest+json")])
                 rel = "index.html" if path == "/" else path.lstrip("/")
                 file = (WEB_DIR / rel).resolve()
                 if WEB_DIR.resolve() not in file.parents or not file.is_file():
                     return self.send_error(404)
-                body = file.read_bytes()
+                body = app._index(file.read_bytes()) if rel == "index.html" else file.read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", mimetypes.guess_type(file.name)[0] or "application/octet-stream")
                 self.send_header("Content-Length", str(len(body)))

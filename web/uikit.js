@@ -350,6 +350,13 @@ const addKey = (scope, spec, fire) => spec && (scope.shortcuts ??= []).push({ sp
 const addKeys = (el, scope) => el.keys?.forEach((k) => addKey(scope, k.key,
   () => (k.enabled === undefined || core.cond(k.enabled, ctx.state)) && event(el, k.on_key, k.data)));
 
+// Keys without Ctrl/Alt belong to a field that takes text, to a select and to an open menu; and
+// holding one down must not repeat the action.
+const TEXT = 'textarea, select, wa-select, [contenteditable], '
+  + 'input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=button])';
+const keysTaken = (e) => e.repeat || e.isComposing || !!document.querySelector('wa-dropdown[open], wa-select[open]')
+  || e.composedPath().some((n) => n.matches?.(TEXT));
+
 // Shortcuts: while a dialog is open only its own work.
 document.addEventListener('keydown', (e) => {
   if (!ctx?.scope) return;
@@ -358,7 +365,7 @@ document.addEventListener('keydown', (e) => {
   if (typing && e.key === 'Delete' && !e.ctrlKey && !e.metaKey && !e.altKey) return;
   const scope = ctx.dialogs.find((d) => d.open()) ?? ctx.scope;
   const hit = scope.shortcuts?.find((k) => core.keyMatch(k.spec, e, MAC));
-  if (!hit) return;
+  if (!hit || (hit.spec.length === 1 && keysTaken(e))) return;
   e.preventDefault();
   hit.fire();
 });
@@ -786,13 +793,22 @@ const ELEMENTS = {
         if (ctx.navs[el.navigates]?.(e.key)) e.preventDefault();
       });
     }
-    if (!multi && el.kind !== 'color') { // there Enter opens the picker
+    const submit = () => {
+      commit();
+      if (!el.on_submit) scope.submit?.();
+      else if (validate(scope)) event(el, el.on_submit, takeSecrets(scope), { type: 'submit', _no: el._no });
+    };
+    if (multi && el.on_submit) {
       ctl.addEventListener('keydown', (e) => {
-        if (e.key !== 'Enter') return;
-        commit();
-        if (!el.on_submit) scope.submit?.();
-        else if (validate(scope)) event(el, el.on_submit, takeSecrets(scope), { type: 'submit', _no: el._no });
+        const plain = () => el.enter_submits !== undefined && core.keyMatch('Enter', e, MAC)
+          && core.cond(el.enter_submits, ctx.state) && !matchMedia('(pointer: coarse)').matches;
+        if (e.isComposing || !(core.keyMatch('Ctrl+Enter', e, MAC) || plain())) return;
+        e.preventDefault();
+        e.stopPropagation(); // the field wins over a shortcut with the same key
+        if (!e.repeat) submit();
       });
+    } else if (!multi && el.kind !== 'color') { // there Enter opens the picker
+      ctl.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
     }
     return wrap;
   },

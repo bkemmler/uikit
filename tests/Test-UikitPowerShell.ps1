@@ -10,7 +10,8 @@ Exit code 0: all checks passed; 1: at least one failed.
 .EXAMPLE
 pwsh -NoProfile -File tests/Test-UikitPowerShell.ps1
 .NOTES
-Version 0.4.0
+Version 0.5.0
+0.5.0 - icon, NotifyDesktop
 0.4.0 - view: what the user arranged in a table or split
 0.3.0 - long runs: end, failure, cancel, hard stop, Close during a run
 0.2.0 - inputs inside repeat, one and two levels
@@ -223,6 +224,11 @@ try {
     $script:app.Notify('@msg.hello', 'success', 2)
     $msg = Receive-Message $c
     Assert-Equal @($msg['type'], $msg['level'], $msg['text'], $msg['timeout']) @('notify', 'success', '@msg.hello', 2.0) 'Notify reaches the renderer'
+    $script:app.NotifyDesktop('done', 'info', 'show')
+    $msg = Receive-Message $c
+    Assert-Equal @($msg['type'], $msg['text'], $msg['desktop'], $msg['event']) @('notify', 'done', $true, 'show') 'NotifyDesktop reaches the renderer'
+    $script:app.NotifyDesktop('done', 'info', '')
+    Assert-Equal (Receive-Message $c).Contains('event') $false 'without an event a click does nothing'
     $script:app.SetLang('de')
     Assert-Equal (Receive-Message $c)['lang'] 'de' 'SetLang sends init again'
     $script:app.SetMode('dark')
@@ -245,6 +251,29 @@ try {
     Assert-Equal (Connect-Client -Origin 'http://evil.example').State.ToString() 'Closed' 'websocket from another site is refused'
     Assert-Equal (Connect-Client -Origin "http://127.0.0.1:$($script:app.Port)").State.ToString() 'Open' 'websocket from the own page is accepted'
     $script:app.Close()
+
+    # ---- icon -------------------------------------------------------------------------
+    $iconFile = Join-Path $tmp 'uikit_ps_icon.png'
+    $titled = @{ uikit = 1; root = @{ type = 'window'; title = 'Files - {name}'; children = @(@{ type = 'text'; text = 'x' }) } }
+    $setIcon = { param([byte[]]$Size) [System.IO.File]::WriteAllBytes($iconFile, [byte[]](@(137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82) + $Size)) }
+    foreach ($size in @(0, 0, 1, 0, 0, 0, 1, 0), @(0, 0, 4, 0, 0, 0, 2, 0), @(0)) {
+        & $setIcon $size
+        $problem = ''
+        try { $null = New-UikitApp -Template $template -Document $titled -Icon $iconFile } catch { $problem = $_.Exception.Message }
+        Assert-Equal ($problem -like '*icon*') $true "an icon that cannot be installed is refused: $size"
+    }
+    & $setIcon @(0, 0, 2, 0, 0, 0, 2, 0)
+    foreach ($open in $false, $true) {
+        $script:app = New-UikitApp -Template $template -Document $titled -State @{ name = 'x' } -Icon $iconFile -NoToken:$open
+        $null = $script:app.Start()
+        Assert-Equal @((Get-Http '/icon.png').Type, (Get-Http '/manifest.webmanifest').Status) @('image/png', $(if ($open) { 200 } else { 404 })) "icon and manifest, without token: $open"
+        $page = [System.Text.Encoding]::UTF8.GetString($script:app.Index([System.IO.File]::ReadAllBytes((Join-Path $root 'web' 'index.html'))))
+        Assert-Equal @($page.Contains('rel="icon"'), $page.Contains('rel="manifest"')) @($true, $open) "links in the page, without token: $open"
+        $script:app.Close()
+    }
+    $manifest = ConvertFrom-Json -AsHashtable ([System.Text.Encoding]::UTF8.GetString($script:app.Manifest('de-DE,de;q=0.9')))
+    Assert-Equal @($manifest['name'], $manifest['theme_color'], $manifest['icons'][0]['sizes']) @('Files', '#2563eb', '512x512') 'the manifest names title, colour and size'
+    Remove-Item -LiteralPath $iconFile
 
     # ---- templates --------------------------------------------------------------------
     $doc = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $template -Raw) -AsHashtable -DateKind String

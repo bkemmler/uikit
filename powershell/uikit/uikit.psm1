@@ -9,7 +9,8 @@
 #     $app.On('count.up', { param($data, $app) $app.Set('count', $app.Get('count') + 1) })
 #     $app.Run()
 #
-# Version 0.4.0
+# Version 0.5.0
+# 0.5.0 - icon (browser tab, installable without token), NotifyDesktop
 # 0.4.0 - the renderer may write view (column widths, sorting, divider position)
 # 0.3.0 - long runs: StartRun and CancelRun run an unchanged script in its own process
 # 0.2.0 - inputs inside repeat reach the application, also in nested lists
@@ -254,6 +255,8 @@ class UikitApp {
     hidden [System.Net.HttpListener]$Listener
     hidden [object]$ContextTask
     hidden [bool]$Stopped
+    hidden [byte[]]$Icon
+    hidden [long]$IconSize
     hidden [System.Collections.Generic.Dictionary[string, hashtable]]$Runs = [System.Collections.Generic.Dictionary[string, hashtable]]::new()
 
     hidden [void] Log([string]$level, [string]$text) {
@@ -307,9 +310,9 @@ class UikitApp {
         $this.Reinit()
     }
 
-    hidden [string] LangFor([UikitConnection]$conn) {
+    hidden [string] LangFor([string]$wanted) {
         $default = $this.Template['default_lang']
-        foreach ($code in @($this.Lang, $conn.Lang, $default)) {
+        foreach ($code in @($this.Lang, $wanted, $default)) {
             if ($code -and $this.I18n.Contains($code)) { return $code }
         }
         if ($default) { return $default }
@@ -317,7 +320,7 @@ class UikitApp {
     }
 
     hidden [object] InitMessage([UikitConnection]$conn) {
-        $code = $this.LangFor($conn)
+        $code = $this.LangFor($conn.Lang)
         $texts = @{}
         if ($this.I18n.Contains($code)) { $texts = $this.I18n[$code] }
         return [ordered]@{ type = 'init'; protocol = $script:Protocol; template = $this.Template; theme = $this.Theme
@@ -430,6 +433,15 @@ class UikitApp {
     }
     [void] Notify([string]$text, [string]$level, [double]$timeout) {
         $this.Broadcast(@{ type = 'notify'; level = $level; text = $text; timeout = $timeout }, $null)
+    }
+
+    # The same as a message of the desktop, also while the window is hidden; a click on it sends
+    # the event $onClick (without data), '' does nothing. Native program on Linux only, elsewhere a toast.
+    # The desktop may keep the text in its history and show it on the lock screen.
+    [void] NotifyDesktop([string]$text, [string]$level, [string]$onClick) {
+        $msg = @{ type = 'notify'; level = $level; text = $text; desktop = $true }
+        if ($onClick) { $msg['event'] = $onClick }
+        $this.Broadcast($msg, $null)
     }
 
     # Tell renderers that the rows of a paged table changed; they request them again.
@@ -777,6 +789,47 @@ class UikitApp {
         $res.Close()
     }
 
+    # Read the icon; throws if browsers would not install it.
+    hidden [void] LoadIcon([string]$path) {
+        $data = [System.IO.File]::ReadAllBytes($path)
+        if ($data.Length -lt 24 -or [Convert]::ToHexString($data, 0, 8) -ne '89504E470D0A1A0A' -or
+            [System.Text.Encoding]::ASCII.GetString($data, 12, 4) -cne 'IHDR') { throw "icon ${path}: not a PNG file" }
+        $width = [Convert]::ToInt64([Convert]::ToHexString($data, 16, 4), 16)
+        $height = [Convert]::ToInt64([Convert]::ToHexString($data, 20, 4), 16)
+        if ($width -ne $height -or $width -lt 512) { throw "icon ${path}: must be square and at least 512 x 512, not $width x $height" }
+        $this.Icon = $data
+        $this.IconSize = $width
+    }
+
+    # index.html with the icon. Never a manifest next to an access token: the installed
+    # application would start without it.
+    hidden [byte[]] Index([byte[]]$page) {
+        if (-not $this.IconSize) { return $page }
+        $links = "  <link rel=`"icon`" type=`"image/png`" href=`"icon.png`">`n"
+        if (-not $this.Token) {
+            $links += "  <link rel=`"apple-touch-icon`" href=`"icon.png`">`n" +
+                "  <link rel=`"manifest`" href=`"manifest.webmanifest`" crossorigin=`"use-credentials`">`n"
+        }
+        return [System.Text.Encoding]::UTF8.GetBytes([System.Text.Encoding]::UTF8.GetString($page).Replace('</head>', "$links</head>"))
+    }
+
+    hidden [byte[]] Manifest([string]$accept) {
+        $title = [string]$this.Template['root']['title']
+        if ($title.StartsWith('@')) {
+            $title = $title.Substring(1)
+            $code = $this.LangFor(("$accept" -split '[-,;]')[0].ToLowerInvariant())
+            if ($this.I18n.Contains($code) -and $this.I18n[$code].Contains($title)) { $title = $this.I18n[$code][$title] }
+        }
+        $name = ($title -replace '\{[^{}]*\}', '').Trim([char[]]@(' ', '-', '|', ':', [char]0x2013, [char]0x2014))
+        if (-not $name) { $name = 'uikit' }
+        $palette = if ($this.Mode -eq 'dark') { 'dark' } else { 'light' }
+        $colors = $this.Theme[$palette]
+        return [System.Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -Depth 5 -InputObject ([ordered]@{
+                        name = $name; start_url = '/'; scope = '/'; display = 'standalone'
+                        background_color = $colors['background']; theme_color = $colors['primary']
+                        icons = @(@{ src = 'icon.png'; sizes = "$($this.IconSize)x$($this.IconSize)"; type = 'image/png' }) })))
+    }
+
     hidden [void] HandleHttp([System.Net.HttpListenerContext]$ctx) {
         $req = $ctx.Request
         $res = $ctx.Response
@@ -800,6 +853,11 @@ class UikitApp {
                 return
             }
             if ($req.HttpMethod -ne 'GET') { $this.Respond($res, 405, '', $null); return }
+            if ($this.IconSize -and $path -ceq '/icon.png') { $this.Respond($res, 200, 'image/png', $this.Icon); return }
+            if ($this.IconSize -and -not $this.Token -and $path -ceq '/manifest.webmanifest') {
+                $this.Respond($res, 200, 'application/manifest+json', $this.Manifest($req.Headers['Accept-Language']))
+                return
+            }
             # only files below web/ are served
             $webDir = [System.IO.Path]::GetFullPath((Join-Path $script:Root 'web'))
             $rel = [uri]::UnescapeDataString($path).TrimStart('/')
@@ -812,7 +870,9 @@ class UikitApp {
             }
             $type = $script:Mime[[System.IO.Path]::GetExtension($file).ToLowerInvariant()]
             if (-not $type) { $type = 'application/octet-stream' }
-            $this.Respond($res, 200, $type, [System.IO.File]::ReadAllBytes($file))
+            $body = [System.IO.File]::ReadAllBytes($file)
+            if ($rel -ceq 'index.html') { $body = $this.Index($body) }
+            $this.Respond($res, 200, $type, $body)
         } catch {
             $this.Log('WARN', "http request failed: $($_.Exception.Message)")
             try { $res.Abort() } catch { $null = $_ }
@@ -976,6 +1036,8 @@ function New-UikitApp {
       Update(@{ path = value; ... })  set several values in one message
       Remove(path)                    remove a state value
       Notify(text [, level [, timeout]])  short message (toast); level info, success, warning, error
+      NotifyDesktop(text, level, event)  message of the desktop, also while the window is hidden; a
+                                      click sends event ('' = nothing). Native on Linux only, else a toast
       On(name, { param($data, $app) ... })          handler for an event name from the template;
                                                     name '*' catches the rest: { param($name, $data, $app) ... }
       Rows(tableId, { param($offset, $count, $sort) ... })  provider for a paged table; returns
@@ -1020,6 +1082,10 @@ function New-UikitApp {
     Use this template (hashtable) instead of reading the file, e.g. a form built at run time.
     .PARAMETER LogPath
     Log file. Default: none, log lines only go to the console. The access token is never logged.
+    .PARAMETER Icon
+    PNG file, square, at least 512 x 512: the icon of the browser tab. With -NoToken the browser can
+    also install the application, over https or on localhost. Web only; everybody who reaches the
+    port can read the icon.
     .EXAMPLE
     $app = New-UikitApp -Template ./main.ui.json -State @{ count = 0 }
     $app.On('count.up', { param($data, $app) $app.Set('count', $app.Get('count') + 1) })
@@ -1042,9 +1108,11 @@ function New-UikitApp {
         [switch]$NoToken,
         [ValidateSet('web', 'native')][string]$Renderer = 'web',
         [System.Collections.IDictionary]$Document,
-        [string]$LogPath
+        [string]$LogPath,
+        [string]$Icon
     )
     $app = [UikitApp]::new()
+    if ($Icon) { $app.LoadIcon($PSCmdlet.GetUnresolvedProviderPathFromPSPath($Icon)) }
     $app.TemplatePath = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($Template)
     $app.ThemePath = if ($Theme) { $PSCmdlet.GetUnresolvedProviderPathFromPSPath($Theme) }
     else { Join-Path $script:Root 'themes' 'default.theme.json' }

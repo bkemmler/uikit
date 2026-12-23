@@ -10,7 +10,8 @@
     "keys": [
       { "key": "Alt+1", "on_key": "key.slot", "data": { "slot": 1 } },
       { "key": "Alt+2", "on_key": "key.slot", "data": { "slot": 2 } },
-      { "key": "Alt+3", "on_key": "key.slot", "data": { "slot": 3 } }
+      { "key": "Alt+3", "on_key": "key.slot", "data": { "slot": 3 } },
+      { "key": "/", "on_key": "key.search", "enabled": "{ui.single_keys}" }
     ],
     "on_blur": "window.blur",
     "children": [
@@ -43,6 +44,7 @@
             "text": "@menu.view",
             "items": [
               { "text": "@menu.dark", "on_click": "view.toggle_dark", "checked": "{ui.dark}" },
+              { "text": "@menu.single_keys", "on_click": "view.toggle_keys", "checked": "{ui.single_keys}" },
               { "text": "@menu.lang", "items": [
                 { "text": "Deutsch", "on_click": "lang.de" },
                 { "text": "English", "on_click": "lang.en" }
@@ -58,6 +60,7 @@
         "children": [
           { "type": "button", "text": "@btn.reload", "on_click": "data.reload", "shortcut": "F5", "tooltip": "@tip.reload" },
           { "type": "button", "text": "@btn.notify", "on_click": "demo.notify" },
+          { "type": "button", "text": "@btn.desktop", "on_click": "demo.desktop", "tooltip": "@tip.desktop" },
           { "type": "button", "text": "@menu.about", "on_click": "about.open" },
           { "type": "button", "text": "@btn.open_file", "on_click": "file.choose", "tooltip": "@tip.open_file" },
           { "type": "checkbox", "label": "@tabs.show_web", "value": "{ui.show_web}", "tooltip": "@tip.show_web" },
@@ -99,7 +102,7 @@
                   ] },
                   { "type": "select", "id": "site", "label": "@form.site", "value": "{form.site}", "options": "{sites}", "on_focus": "form.site_focus" },
                   { "type": "input", "id": "vendor", "label": "@form.vendor", "value": "{form.vendor}", "placeholder": "@form.vendor_hint", "suggestions": "{vendors}" },
-                  { "type": "input", "id": "notes", "label": "@form.notes", "value": "{form.notes}", "kind": "multiline", "rows": 6,"enabled": "{form.active}" }
+                  { "type": "input", "id": "notes", "label": "@form.notes", "value": "{form.notes}", "kind": "multiline", "rows": 6, "enabled": "{form.active}", "on_submit": "form.notes_sent", "enter_submits": "{form.expert}", "tooltip": "@tip.notes" }
                 ]
               },
               {

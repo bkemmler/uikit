@@ -156,10 +156,23 @@ func (a *App) serveFile(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := fs.ReadFile(assets.FS, "web/"+name)
+	var data []byte
+	var err error
+	switch {
+	case name == "icon.png" && a.icon != nil:
+		data = a.icon
+	case name == "manifest.webmanifest" && a.icon != nil && a.token == "" && (a.allow == nil || a.allow(r)):
+		data = a.manifest(r)
+		w.Header().Set("Content-Type", "application/manifest+json")
+	default:
+		data, err = fs.ReadFile(assets.FS, "web/"+name)
+	}
 	if err != nil { // missing, or a folder
 		http.NotFound(w, r)
 		return
+	}
+	if name == "index.html" {
+		data = a.index(data)
 	}
 	// Windows takes types from the registry, where these two are sometimes wrong
 	switch path.Ext(name) {

@@ -60,7 +60,8 @@ def main():
     initial_form = copy.deepcopy(state["form"])
     try:
         app = App(HERE / "catalog.ui.json", state=state, port=args.port, renderer="native" if args.native else "web",
-                  doc=native_template() if args.native else None, host=args.host, users=args.users, tls=args.tls)
+                  doc=native_template() if args.native else None, host=args.host, users=args.users, tls=args.tls,
+                  icon=HERE / "icon.png")  # with --users the browser can install the catalog
     except (ValueError, OSError) as e:  # broken template, user file or certificate: one line, no traceback
         sys.exit(f"catalog: {e}")
     maximized = [False]  # Alt+3 toggles it
@@ -116,6 +117,19 @@ def main():
     @app.on("demo.notify")
     def demo_notify(data):
         app.notify("@msg.hello", "info")
+
+    @app.on("demo.desktop")
+    def demo_desktop(data):  # a click on it shows the window
+        app.notify("@msg.hello", desktop=True, event="tray.show")
+
+    @app.on("view.toggle_keys")
+    def toggle_keys(data):  # speech input and tremor trigger single keys by accident: users must be able to switch them off
+        app.set("ui.single_keys", not app.get("ui.single_keys"))
+
+    @app.on("key.search")
+    def key_search(data):
+        app.set("ui.tab", TABS.index("tables"))
+        app.focus("find")
 
     @app.on("data.reload")
     def reload_(data):

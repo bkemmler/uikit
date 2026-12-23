@@ -22,7 +22,7 @@
     "event": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$", "description": "Event name sent to the application. The template contains no logic." },
     "binding": { "type": "string", "pattern": "^\\{(\\.|\\.?[A-Za-z_][A-Za-z0-9_.]*)\\}$", "description": "Path into the application state, e.g. {filter.text}. Inside repeat, {.name} and {.} refer to the entry." },
     "text": { "type": "string", "description": "Literal text, @key for a translation, {path} placeholders allowed in both." },
-    "tooltip": { "$ref": "#/$defs/text", "description": "Hint shown on hover. The native program shows it on button, checkbox and switch only." },
+    "tooltip": { "$ref": "#/$defs/text", "description": "Hint shown on hover." },
     "shortcut": {
       "type": "string",
       "description": "Key that triggers the click, e.g. Ctrl+S (Cmd on macOS). Order Ctrl, Alt, Shift; a key without modifier only F1-F12 and Delete; Esc is reserved.",
@@ -38,8 +38,8 @@
         "properties": {
           "key": {
             "type": "string",
-            "description": "Like shortcut, plus Escape, ArrowUp/Down/Left/Right, PageUp, PageDown (with or without modifier) and Tab (with modifier). Order Ctrl, Alt, Shift.",
-            "pattern": "^((Ctrl\\+)?(Alt\\+)?(Shift\\+)?(F([1-9]|1[0-2])|Delete|Escape|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|PageUp|PageDown)|(Ctrl\\+(Alt\\+)?|Alt\\+)(Shift\\+)?([A-Z0-9]|Enter|Tab))$"
+            "description": "Like shortcut, plus Escape, ArrowUp/Down/Left/Right, PageUp, PageDown (with or without modifier) and Tab (with modifier). Order Ctrl, Alt, Shift. A letter, a digit or / also alone: it does not fire while typing, in a select or in an open menu; give it enabled, so that users can switch it off (WCAG 2.1.4).",
+            "pattern": "^((Ctrl\\+)?(Alt\\+)?(Shift\\+)?(F([1-9]|1[0-2])|Delete|Escape|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|PageUp|PageDown)|(Ctrl\\+(Alt\\+)?|Alt\\+)(Shift\\+)?([A-Z0-9]|Enter|Tab)|[A-Z0-9/])$"
           },
           "on_key": { "$ref": "#/$defs/event" },
           "data": { "type": "object", "description": "Sent unchanged as the event's data, e.g. { \"slot\": 1 }." },
@@ -266,7 +266,8 @@
         "live": { "type": "boolean", "description": "Send the value and on_change while typing (about 150 ms after the last key), not only on Enter or leaving the field." },
         "secret": { "type": "boolean", "description": "Content never goes into the state: it is sent only as data.secrets.<id> with the button, on_submit or default-button events of the same window or dialog, then the field is cleared (also when the dialog closes). Needs id; value, live and on_change are not allowed." },
         "on_change": { "$ref": "#/$defs/event" },
-        "on_submit": { "$ref": "#/$defs/event" },
+        "on_submit": { "$ref": "#/$defs/event", "description": "Enter was pressed; in a multiline input Ctrl+Enter (Cmd on macOS)." },
+        "enter_submits": { "$ref": "#/$defs/condition", "description": "Only with kind multiline and on_submit: plain Enter submits too and Shift+Enter makes the new line. On touch devices Enter stays a new line." },
         "on_focus": { "$ref": "#/$defs/event", "description": "The field got the keyboard focus. No data." },
         "navigates": { "$ref": "#/$defs/id", "description": "id of a table: ArrowUp/ArrowDown and PageUp/PageDown in this single-line field move the table's selection, the focus stays in the field. Enter stays on_submit." }
       }

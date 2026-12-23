@@ -88,7 +88,7 @@ after a visible change. The native display program is not pictured.
 - `on_*` properties are event names sent to the application. Templates contain no logic.
 - `visible` / `enabled` accept `true`/`false`, `{path}`, `{!path}` or
   `{ "path": "form.kind", "eq": "server" }` (also `ne`).
-- Messages (toasts) are not template elements; the application sends `notify` (see protocol).
+- Messages (toasts, messages of the desktop) are not template elements; the application sends `notify` (see "Messages of the desktop").
 
 Elements: run `python3 tools/uikit_check.py --list-elements`. Elements listed as `web only`
 (tree, chart, embed) are refused by the native renderer.
@@ -111,7 +111,7 @@ Additions from the gap files of clipboard, screenshot and taxme (2026-12-19):
 
 | Property | Where | Meaning | Native |
 |---|---|---|---|
-| `tooltip` | button, input, select, checkbox, switch, stat, text | Text shown on hover (browser `title`). | button, checkbox, switch only |
+| `tooltip` | button, input, select, checkbox, switch, stat, text | Text shown on hover (browser `title`). | yes |
 | `error` | input, select | Text (usually `{path}`) shown red under the field while it is not empty, e.g. "name already taken". The field's own validation message wins. It does not block `validate` buttons; the application clears it itself. | yes |
 | `default` | button | `true`: Enter in a single-line input of the same window or dialog clicks this button (`validate` included). An `on_submit` on the input wins. | yes |
 | `shortcut` | button, menu entry | `Ctrl`/`Alt`/`Shift` (in this order) plus `A`–`Z`, `0`–`9`, `F1`–`F12`, `Delete` or `Enter`; without a modifier only `F1`–`F12` and `Delete`. Clicks like the mouse, only while the button is visible and enabled. While a dialog is open only its shortcuts work. `Ctrl` is ⌘ on macOS. The check command reports a shortcut used twice in one window or dialog. The menu shows it next to the entry. | yes, see limits |
@@ -147,7 +147,7 @@ Additions of package D (2026-12-20):
 
 | Property | Where | Meaning | Native |
 |---|---|---|---|
-| `keys` | window, dialog | Shortcuts without a button: `[{"key": "Alt+1", "on_key": "pick", "data": {"slot": 1}, "enabled": condition}]`. Keys as `shortcut`, plus `Escape`, the arrow keys, `PageUp`/`PageDown` and `Tab` with a modifier. While a dialog is open only its keys work; a dialog's `Escape` is taken (it closes the dialog). The event has `source` = the window or dialog id and the entry's `data`. The check command reports keys used twice, also against button shortcuts, and warns for `Ctrl+N`, `Ctrl+T`, `Ctrl+W`, `Ctrl+Tab` (the browser keeps them). | yes |
+| `keys` | window, dialog | Shortcuts without a button: `[{"key": "Alt+1", "on_key": "pick", "data": {"slot": 1}, "enabled": condition}]`. Keys as `shortcut`, plus `Escape`, the arrow keys, `PageUp`/`PageDown` and `Tab` with a modifier, and single keys (see "Single keys"). While a dialog is open only its keys work; a dialog's `Escape` is taken (it closes the dialog). The event has `source` = the window or dialog id and the entry's `data`. The check command reports keys used twice, also against button shortcuts, and warns for `Ctrl+N`, `Ctrl+T`, `Ctrl+W`, `Ctrl+Tab` (the browser keeps them). | yes |
 | `navigates` | input | `"<table id>"`: Up/Down and PageUp/PageDown in the field move the table's selection, the focus stays in the field; Enter stays `on_submit`. | yes, see limits |
 | `on_blur` | window | Event when the window loses the keyboard focus (browser: the tab or window). | yes |
 | `on_close` | window | With it, ✕ no longer ends the program: the event arrives with `data.geometry` `{x, y, width, height}` and the application decides, e.g. `app.window(visible=False)`. Without it nothing changes. | yes (web: ignored) |
@@ -342,7 +342,53 @@ Longer texts in tables (2026-12-23):
 
 A text cell with `edit` is edited in one line: a changed text loses its line breaks, an unchanged one keeps them.
 
-Not planned for now: one state shared by several windows (separate ones: "Several windows"), tray messages, tray on macOS/Windows, mouse position
+Enter, single keys, icon and messages of the desktop (2026-12-23):
+
+| Property | Where | Meaning | Native |
+|---|---|---|---|
+| `on_submit` | input with `kind: "multiline"` | Ctrl+Enter (⌘ on macOS) sends the event, as Enter does in a single-line input: the text is taken over first, invalid fields stop it, secrets come along. Before 0.17.0 the property had no effect there. Without it nothing changes; a `default` button is not clicked. | yes |
+| `enter_submits` | the same input | `true` or a condition such as `{path}`, e.g. bound to a checkbox: plain Enter sends too, Shift+Enter makes the new line. On touch devices Enter stays a new line. | yes |
+| single key in `keys` | window, dialog | `A`–`Z`, `0`–`9` or `/` without a modifier, see below. | yes |
+
+#### Single keys
+
+```json
+"keys": [{ "key": "/", "on_key": "search.open", "enabled": "{ui.single_keys}" }]
+```
+
+- They do nothing while the user types in a field, while a select has the focus or a list or menu is open.
+  Holding the key down sends the event once.
+- `/` also works where it needs Shift, as on the German keyboard.
+- Give them `enabled` and a way to switch them off, e.g. a menu entry: people who control the computer by
+  voice trigger them by accident (WCAG 2.1.4). The check command warns without it.
+- `shortcut` of buttons and menu entries still needs a modifier.
+
+#### Icon and installation
+
+`App(..., icon="icon.png")` (Go: `Options.Icon`, a file inside `Template`; PowerShell: `-Icon`) takes a
+square PNG of at least 512 x 512 pixels; anything else is an error at the start. The browser tab shows it.
+Everybody who reaches the port can read it, also before the login.
+
+Without an access token (`users`, `user_header` or `token=False`) the page also has a web app manifest with
+name, colours and icon, so that browsers which support it can install the application: own window, icon on
+the home screen. That needs https or localhost. With an access token there is only the tab icon: the installed
+application would start without the token. There is no service worker: nothing works offline.
+
+#### Messages of the desktop
+
+`app.notify("Export finished", desktop=True, event="show")` (Go and PowerShell: `NotifyDesktop`) shows a
+message of the desktop instead of a toast, also while the window is hidden and without a tray icon. Native
+program on Linux only.
+
+- A click on it sends `event` without data; without `event` it does nothing. The application decides, e.g.
+  `app.window(visible=True, focus=True)`; under Wayland the window does not get the focus.
+- In the web, on macOS and Windows, or without a notification service, the normal toast appears. It has no
+  click, so never put the only way to something into `event`.
+- The desktop may keep the text in its history and show it on the lock screen: no confidential contents.
+  uikit writes it into no log.
+- A message sent right before the application ends can get lost, and a click after the end does nothing.
+
+Not planned for now: one state shared by several windows (separate ones: "Several windows"), tray and messages of the desktop on macOS/Windows, mouse position
 outside X11 (rest of package D); bulk edit, row groups (rest of package E). All open
 points: [docs/op-liste.md](docs/op-liste.md) (German).
 Never: free drawing surfaces and overlays.
@@ -375,7 +421,7 @@ file could not be read.
 Checked: format schema, unique ids, menu/toolbar/statusbar/dialog/tray only directly inside the
 window, shortcuts and `keys` used twice, `navigates` and `csv` pointing to a table, table rules, translation keys present in every language, web-only elements, bindings.
 Lines starting with `warning:` do not count as problems, e.g. a `table`, `tree` or `chart` without
-`label` and theme colours with too little contrast (4.5:1 for text, 3:1 for field borders and focus).
+`label`, a single key without `enabled` and theme colours with too little contrast (4.5:1 for text, 3:1 for field borders and focus).
 
 The schema validator inside the tool supports only the JSON Schema keywords used by the two
 schema files and stops with an error on any other keyword, so extend both together.
@@ -451,7 +497,7 @@ app.run()                            # blocks; opens the browser
 
 | Call | Meaning |
 |---|---|
-| `App(template, state=None, theme=None, mode="system", lang=None, host="127.0.0.1", port=0, token=True, users=None, tls=None, session_idle=28800, user_header=None, trust_proxy=False)` | `template`/`theme` are file paths; the template is checked on load (`ValueError` on problems). `mode`: `light`, `dark`, `system`. `port=0` picks a free port. `token=False` only behind a reverse proxy that authenticates. `users`, `tls`, `session_idle`, `user_header`, `trust_proxy`: see "Login option". |
+| `App(template, state=None, theme=None, mode="system", lang=None, host="127.0.0.1", port=0, token=True, users=None, tls=None, session_idle=28800, user_header=None, trust_proxy=False, icon=None)` | `template`/`theme` are file paths; the template is checked on load (`ValueError` on problems). `mode`: `light`, `dark`, `system`. `port=0` picks a free port. `token=False` only behind a reverse proxy that authenticates. `users`, `tls`, `session_idle`, `user_header`, `trust_proxy`: see "Login option". `icon`: see "Icon and installation". |
 | `user` | Inside a handler or row provider: name of the user who caused the call (`None` without the login option or `user_header`). |
 | `client` | Inside a handler or row provider: random id of the window's connection, the same from `uikit.connect` to `uikit.disconnect`, a new one after a reconnect (`None` outside). It tells windows apart; it is no proof of who sits there. |
 | `get(path, default=None, user=None)`, `set(path, value, user=None)`, `update({path: value}, user=None)`, `remove(path, user=None)` | Read and change the state; changes go to all connected renderers as `patch`. Paths under `me.` are per user (see "Per-user state"): inside a handler they mean the caller, outside a handler `user="name"` is required. |
@@ -461,7 +507,7 @@ app.run()                            # blocks; opens the browser
 | `choose_file(event, mode="open", filters=None, name=None)` | Native only: opens the system's file dialog. `mode`: `open`, `save`, `folder`; `filters` e.g. `{"Tax case": "*.estcase"}`; `name` suggested file name. The answer comes as event `event` with `{"path": "…"}` or `{"path": None}` on cancel. Inside a handler only the caller's window, otherwise all native windows. Web renderers get nothing and the library logs a warning (use an `input` for a path there). |
 | `rows(table_id)` | Decorator for the row provider of a paged table; at most 1000 rows per request. |
 | `refresh_rows(table_id)` | Tell renderers to load a paged table again. Inside a handler only the caller's (with users: all windows of that user), otherwise all. |
-| `notify(text, level="info", timeout=None)` | Toast; `text` may be `@key`. Inside a handler only for the caller (with users: all windows of that user; without users: all), otherwise all. |
+| `notify(text, level="info", timeout=None, desktop=False, event=None)` | Toast; `text` may be `@key`. `desktop`, `event`: see "Messages of the desktop". Inside a handler only for the caller (with users: all windows of that user; without users: all), otherwise all. |
 | `link(**params)` | Web only: shows these values in the address of the browser and adds a history step. See "Direct links". |
 | `focus(element_id)` | Moves the keyboard focus to the element with this `id`. Inside a handler only the renderer of the caller, otherwise all. Native: inputs only. |
 | `download(data, name, mime=None)` | Offers `data` (`bytes`, or `str` as UTF-8) as a file `name` to save. Inside a handler only the caller gets it, otherwise all web renderers. One-time link, valid 60 s, bound to the login session. The native renderer cannot save files: it gets nothing and the library logs a warning. |
@@ -853,6 +899,7 @@ pwsh -NoProfile -File powershell/Start-UikitCatalog.ps1
 | `-Renderer` | `web` (default) or `native`; `native` refuses templates with web-only elements. |
 | `-Document` | Template as hashtable instead of the file content (the file path still locates the language files). |
 | `-LogPath` | Log file. Without it the library logs to the console only. |
+| `-Icon` | PNG file for the browser tab and the installation, see "Icon and installation". |
 
 | Method | Meaning |
 |---|---|
@@ -860,6 +907,7 @@ pwsh -NoProfile -File powershell/Start-UikitCatalog.ps1
 | `On(name, { param($data, $app) })` | Event handler. `On('*', { param($name, $data, $app) })` catches every event without its own handler. |
 | `Rows(id, { param($offset, $count, $sort) })` | Row provider of a paged table; returns `@{ total; rows }`, at most 1000 rows per request. |
 | `RefreshRows(id)`, `Notify(text[, level[, timeout]])` | As in the Python library. |
+| `NotifyDesktop(text, level, event)` | See "Messages of the desktop"; `''` as event: a click does nothing. |
 | `SetLang(lang)`, `SetMode(mode)`, `Load()`, `Load(doc)` | Switch language or light/dark, or re-read template, theme and texts. |
 | `StartRun(area, script, params[, cancelFile])`, `CancelRun(area)` | Run a script in its own process with progress, log and result in the window, or stop it. See "Long runs". |
 | `Start()`, `Url`, `Step(timeoutMs)`, `Run()`, `Run($false)`, `Close()` | `Run` blocks until `Close()` or until the native window ends; `Run($false)` prints the address instead of opening the browser. `Close` cancels long runs first. |
@@ -979,7 +1027,8 @@ it (`go run ./go/catalog` in this repository). Worth knowing:
 - `Get` returns what JSON gives: numbers are `float64`, lists `[]any`, objects `map[string]any`.
 - `Set`, `Update`, `Load`, `SetLang` and `SetMode` return an error and then change nothing, except
   that `Update` keeps the values it had set before a path that does not exist.
-- `Notify(level, text)` takes the level first, unlike Python.
+- `Notify(level, text)` and `NotifyDesktop(level, text, event)` take the level first, unlike Python.
+- `Options.Icon` is a path inside `Template`, so embed the file too. See "Icon and installation".
 - `e.Focus`, `e.Download` and `e.PostMessage` reach only the window the event came from; `e.Client`
   tells windows apart (see "Browser extensions").
 - `New` and `Load` check only that the files are JSON, the format version and the element types. Run
@@ -1213,8 +1262,7 @@ Known limits:
 - Without `view` the changed ratio of a split lasts until the application sends a new template.
 - `choose_file` opens the system's file dialog through the XDG desktop portal; the window waits while it is open. Without a running `xdg-desktop-portal` the
   application gets `{"path": null}`, the same as a cancel.
-- Shortcuts work as in the web; a button also counts its parents' `enabled`. Tooltips on buttons,
-  checkboxes and switches only.
+- Shortcuts work as in the web; a button also counts its parents' `enabled`.
 - Table `context_menu`: a right click selects the row and opens the menu, as in the web; unlike
   the web, entries with `visible` false are left out, as in the main menu.
 - An image's `alt` goes to screen readers (accesskit), untested; a `src` that is no png/jpeg

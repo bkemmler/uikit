@@ -179,6 +179,8 @@ export function csv(rows, columns, titles, tree) {
 // Markdown subset -> list of blocks, for richtext. Inline parts are [{t, b, i, code, href}].
 // Does a keydown event match a template shortcut like "Ctrl+Shift+S"? Ctrl means Cmd on macOS.
 export function keyMatch(spec, e, mac) {
+  // "/" needs Shift on some keyboards (German: Shift+7), and its key position is "-" there
+  if (spec === '/') return e.key === '/' && !e.ctrlKey && !e.altKey && !e.metaKey;
   const mods = spec.split('+');
   const want = mods.pop();
   if ((mac ? e.metaKey : e.ctrlKey) !== mods.includes('Ctrl') || e.altKey !== mods.includes('Alt') || e.shiftKey !== mods.includes('Shift')) return false;

@@ -552,6 +552,72 @@ func TestStaticFiles(t *testing.T) {
 	}
 }
 
+func png(width, height uint32) *fstest.MapFile {
+	data := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+	data = binary.BigEndian.AppendUint32(data, width)
+	return &fstest.MapFile{Data: binary.BigEndian.AppendUint32(data, height)}
+}
+
+func TestIcon(t *testing.T) {
+	fsys := files()
+	fsys["ui/main.ui.json"].Data = []byte(strings.Replace(testTemplate, `"title": "t"`, `"title": "@title"`, 1))
+	fsys["ui/i18n/de.json"].Data = []byte(`{"title": "Dateien – {form.name}"}`)
+	fsys["ok.png"], fsys["small.png"], fsys["wide.png"] = png(512, 512), png(256, 256), png(1024, 512)
+	fsys["no.png"] = &fstest.MapFile{Data: []byte("GIF89a")}
+	for _, bad := range []string{"small.png", "wide.png", "no.png", "missing.png"} {
+		if _, err := New(Options{Template: fsys, Path: "ui/main.ui.json", Icon: bad, Log: slog.New(slog.DiscardHandler)}); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+	with := func(noToken bool) *App {
+		a, _ := start(t, func(o *Options) { o.Template, o.Icon, o.NoToken = fsys, "ok.png", noToken })
+		return a
+	}
+	a := with(false)
+	_, page := get(t, a, "/")
+	if resp, _ := get(t, a, "/manifest.webmanifest"); resp.StatusCode != 404 || strings.Contains(page, "manifest") ||
+		!strings.Contains(page, `rel="icon"`) {
+		t.Error("with token: only the tab icon")
+	}
+	a = with(true)
+	if _, page := get(t, a, "/"); !strings.Contains(page, `rel="manifest"`) {
+		t.Error("no manifest")
+	}
+	if resp, body := get(t, a, "/icon.png"); resp.Header.Get("Content-Type") != "image/png" || body != string(fsys["ok.png"].Data) {
+		t.Error("icon")
+	}
+	resp, body := get(t, a, "/manifest.webmanifest", "Accept-Language", "de-DE,de;q=0.9")
+	m, _ := parsed(t, body).(object)
+	if resp.Header.Get("Content-Type") != "application/manifest+json" || m["name"] != "Dateien" || m["theme_color"] != "#2563eb" ||
+		m["icons"].([]any)[0].(object)["sizes"] != "512x512" {
+		t.Error(body)
+	}
+	plain, _ := start(t, func(o *Options) { o.NoToken = true })
+	if _, page := get(t, plain, "/"); strings.Contains(page, "icon.png") {
+		t.Error("without icon everything stays")
+	}
+	if resp, _ := get(t, plain, "/manifest.webmanifest"); resp.StatusCode != 404 {
+		t.Error("manifest without icon")
+	}
+}
+
+func TestNotifyDesktop(t *testing.T) {
+	a, _ := start(t, nil)
+	c := connect(t, a)
+	a.NotifyDesktop("info", "done", "show")
+	if msg := c.expect("notify"); msg["desktop"] != true || msg["event"] != "show" || msg["text"] != "done" {
+		t.Error(msg)
+	}
+	a.NotifyDesktop("info", "done", "")
+	if msg := c.expect("notify"); msg["desktop"] != true || msg["event"] != nil {
+		t.Error(msg)
+	}
+	a.Notify("info", "done")
+	if msg := c.expect("notify"); msg["desktop"] != nil {
+		t.Error(msg)
+	}
+}
+
 func TestAllow(t *testing.T) {
 	var ok atomic.Bool
 	a, _ := start(t, func(o *Options) {

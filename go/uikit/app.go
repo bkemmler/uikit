@@ -40,6 +40,10 @@ type Options struct {
 	Path     string // the template inside Template
 	Theme    string // theme file inside Template; empty = the default theme
 	State    any    // anything that becomes a JSON object; nil = empty
+	// Icon is a PNG file inside Template, square, at least 512 x 512: the icon of the browser tab. With
+	// NoToken the browser can also install the application, over https or on localhost. Everybody who
+	// reaches the port can read the icon.
+	Icon string
 
 	// Allow, if set, is asked before a renderer connects, before every message in both directions and
 	// before a download. On false the connection ends and the page goes to /login, which the
@@ -86,6 +90,8 @@ type App struct {
 	noBrowser bool
 	log       *slog.Logger
 	types     map[string]bool
+	icon      []byte // PNG, nil without
+	iconSize  uint32
 
 	closed    chan struct{}
 	closeOnce sync.Once
@@ -156,6 +162,11 @@ func New(o Options) (*App, error) {
 	}
 	if err := a.Load(o.Path); err != nil {
 		return nil, err
+	}
+	if o.Icon != "" {
+		if a.icon, a.iconSize, err = readIcon(o.Template, o.Icon); err != nil {
+			return nil, err
+		}
 	}
 	return a, nil
 }
@@ -291,6 +302,17 @@ func (a *App) Notify(level, text string) {
 	a.toAll(object{"type": "notify", "level": level, "text": text})
 }
 
+// NotifyDesktop shows a message of the desktop instead, also while the window is hidden; a click on it
+// sends event (without data), "" does nothing. Native program on Linux only, elsewhere it is the short
+// message of Notify. The desktop may keep the text in its history and show it on the lock screen.
+func (a *App) NotifyDesktop(level, text, event string) {
+	msg := object{"type": "notify", "level": level, "text": text, "desktop": true}
+	if event != "" {
+		msg["event"] = event
+	}
+	a.toAll(msg)
+}
+
 // RefreshRows makes a paged table load again after its data changed.
 func (a *App) RefreshRows(id string) {
 	a.toAll(object{"type": "rows", "id": id, "reset": true, "offset": 0, "total": 0, "rows": []any{}})
@@ -369,18 +391,22 @@ func (a *App) initAll() {
 	}
 }
 
-func (a *App) initFor(c *conn) []byte {
+// langFor needs a.mu. It returns the language for somebody who asks for this one.
+func (a *App) langFor(wanted string) string {
 	fallback, _ := a.doc["default_lang"].(string)
-	lang := fallback
-	for _, l := range []string{a.lang, c.lang, fallback} {
+	for _, l := range []string{a.lang, wanted, fallback} {
 		if _, ok := a.langs[l]; ok {
-			lang = l
-			break
+			return l
 		}
 	}
-	if lang == "" {
-		lang = "en"
+	if fallback == "" {
+		return "en"
 	}
+	return fallback
+}
+
+func (a *App) initFor(c *conn) []byte {
+	lang := a.langFor(c.lang)
 	table := a.langs[lang]
 	if table == nil {
 		table = object{}

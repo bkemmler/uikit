@@ -37,6 +37,10 @@ class CatalogTest(unittest.TestCase):
     def test_every_kind_of_answer(self):
         self.assertEqual(self.event("about.open")["ops"], [{"path": "ui.about_open", "value": True}])
         self.assertEqual(self.event("demo.notify")["text"], "@msg.hello")
+        self.assertEqual(self.event("demo.desktop")["event"], "tray.show")
+        self.assertEqual(self.event("view.toggle_keys")["ops"], [{"path": "ui.single_keys", "value": False}])
+        self.assertEqual(self.event("key.search")["ops"], [{"path": "ui.tab", "value": 1}])
+        self.assertEqual(self.client.recv(), {"type": "focus", "id": "find"})
         self.assertEqual(self.event("view.toggle_dark")["mode"], "dark")
         self.assertEqual(self.client.recv()["ops"], [{"path": "ui.dark", "value": True}])
         self.assertEqual(self.event("lang.de")["lang"], "de")

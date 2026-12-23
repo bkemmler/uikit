@@ -9,6 +9,8 @@
 //! Threads: the main thread owns the window and the state. The socket thread sends what the
 //! window queued and hands incoming messages over a channel, then wakes the window with
 //! `request_repaint`.
+#[cfg(target_os = "linux")]
+mod desktop;
 mod diagnostics;
 mod rules;
 
@@ -605,14 +607,63 @@ fn pressed(ctx: &egui::Context, spec: &J) -> bool {
     ctx.input_mut(|i| {
         let hit = i.events.iter().position(|e| match e {
             egui::Event::Key { key, physical_key, pressed: true, repeat: false, modifiers } => {
-                let typed = key.name().len() == 1 && key.name().chars().all(|c| c.is_ascii_alphanumeric());
                 (modifiers.ctrl, modifiers.alt, modifiers.shift) == (ctrl, alt, shift)
-                    && (*key == want || (!typed && *physical_key == Some(want)))
+                    && (*key == want || (!is_char(*key) && *physical_key == Some(want)))
             }
             _ => false,
         });
         hit.map(|k| i.events.remove(k)).is_some()
     })
+}
+
+/// Whether the key gave a letter or digit, which then counts instead of its position.
+fn is_char(key: egui::Key) -> bool {
+    key.name().len() == 1 && key.name().chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// A key that `keys` allows without Ctrl or Alt (R14.34): A-Z, 0-9 and /.
+fn single_key(spec: &J) -> Option<egui::Key> {
+    match spec.as_str()? {
+        "/" => Some(egui::Key::Slash),
+        s if s.len() == 1 && s.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) => egui::Key::from_name(s),
+        _ => None,
+    }
+}
+
+/// Whether the single key was pressed in this frame; takes the key press as `pressed` does.
+fn single_pressed(ctx: &egui::Context, want: egui::Key) -> bool {
+    ctx.input_mut(|i| {
+        let hit = i.events.iter().position(|e| match e {
+            egui::Event::Key { key, physical_key, pressed: true, repeat: false, modifiers } if !(modifiers.ctrl || modifiers.alt || modifiers.command) => {
+                // the German keyboard has / on Shift+7
+                if want == egui::Key::Slash {
+                    *key == want
+                } else {
+                    !modifiers.shift && (*key == want || (!is_char(*key) && *physical_key == Some(want)))
+                }
+            }
+            _ => false,
+        });
+        hit.map(|k| i.events.remove(k)).is_some()
+    })
+}
+
+/// Takes Ctrl+Enter (⌘ on a Mac), with `plain` also Enter alone, before a multiline field makes a new
+/// line of it (R14.32). A held key is taken too but counts only once.
+fn take_enter(ctx: &egui::Context, plain: bool) -> bool {
+    let mut hit = false;
+    ctx.input_mut(|i| {
+        i.events.retain(|e| match e {
+            egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat, modifiers, .. }
+                if !modifiers.alt && !modifiers.shift && (modifiers.command || (plain && !modifiers.ctrl)) =>
+            {
+                hit |= !repeat;
+                false
+            }
+            _ => true,
+        })
+    });
+    hit
 }
 
 fn color(v: &J) -> egui::Color32 {
@@ -803,6 +854,16 @@ struct Rt {
     tray: Option<J>,
     tray_on: Option<TrayHandle>,
     clicks: (Sender<(J, J)>, Receiver<(J, J)>),
+    /// System messages for the next frame, and the thread that shows them (R14.35).
+    notes: Vec<J>,
+    #[cfg(target_os = "linux")]
+    desktop: Option<Sender<J>>,
+    /// The multiline input with `on_submit` that had the focus in the last frame, and the one to
+    /// submit in this frame (R14.32).
+    enter: Option<(usize, egui::Id)>,
+    sent: Option<usize>,
+    /// Whether a select had the focus in the last frame: single keys are its own then (R14.34).
+    select_focus: bool,
     focus: Option<usize>,
     editing: Option<Edit>,
     toast: Option<(String, String, Option<Instant>)>,
@@ -850,6 +911,12 @@ impl Rt {
             tray: None,
             tray_on: None,
             clicks: channel(),
+            notes: Vec::new(),
+            #[cfg(target_os = "linux")]
+            desktop: None,
+            enter: None,
+            sent: None,
+            select_focus: false,
             paged: HashMap::new(),
             said: String::new(),
             heard: None,
@@ -869,6 +936,33 @@ impl Rt {
 
     fn txt(&self, v: &J) -> String {
         v.as_str().map(|s| rules::text(s, &self.i18n, &self.state)).unwrap_or_default()
+    }
+
+    /// Adds the element's `tooltip`, if it has one.
+    fn tip(&self, el: &J, response: egui::Response) -> egui::Response {
+        let tip = self.txt(&el["tooltip"]);
+        if tip.is_empty() { response } else { response.on_hover_text(tip) }
+    }
+
+    /// Shows a message in the window; `timeout` in seconds, 0 keeps it until it is closed.
+    fn show_toast(&mut self, note: &J) {
+        let level = note["level"].as_str().unwrap_or("info").to_string();
+        let seconds = note["timeout"].as_f64().unwrap_or(if level == "error" { 0.0 } else { 4.0 });
+        let until = (seconds > 0.0).then(|| Instant::now() + Duration::from_secs_f64(seconds));
+        // shortcut: one message at a time, a new one replaces the one shown
+        self.toast = Some((note["text"].as_str().unwrap_or("").to_string(), level, until));
+    }
+
+    /// Clicks on the tray and on system messages, and messages the desktop did not take.
+    fn take_clicks(&mut self, nodes: &[Node]) {
+        while let Ok((item, source)) = self.clicks.1.try_recv() {
+            if item["type"] == "notify" {
+                self.show_toast(&item);
+                continue;
+            }
+            self.flush(nodes);
+            self.act(&item, &source, None, nodes);
+        }
     }
 
     fn on(&self, el: &J, key: &str) -> bool {
@@ -1546,12 +1640,13 @@ impl Rt {
                 }
             }
             "notify" => {
-                let level = msg["level"].as_str().unwrap_or("info").to_string();
-                let text = rules::text(msg["text"].as_str().unwrap_or(""), &self.i18n, &self.state);
-                let seconds = msg["timeout"].as_f64().unwrap_or(if level == "error" { 0.0 } else { 4.0 });
-                let until = (seconds > 0.0).then(|| Instant::now() + Duration::from_secs_f64(seconds));
-                // shortcut: one message at a time, a new one replaces the one shown
-                self.toast = Some((text, level, until));
+                let mut note = msg.clone();
+                note["text"] = J::String(self.txt(&msg["text"]));
+                if msg["desktop"] == true && cfg!(target_os = "linux") {
+                    self.notes.push(note);
+                } else {
+                    self.show_toast(&note);
+                }
             }
             "focus" => {
                 // shortcut: only input fields take the focus, upgrade when another element needs it
@@ -1644,10 +1739,11 @@ impl Rt {
                     _ => ui.label(t),
                 };
                 // R3.50: only where the text has more width than it needs (in a column, or growing), as text-align in the web
-                match align(el).filter(|_| !ui.layout().is_horizontal() || self.grows(n, nodes)) {
+                let response = match align(el).filter(|_| !ui.layout().is_horizontal() || self.grows(n, nodes)) {
                     Some(a) => ui.with_layout(egui::Layout::top_down(a), label).inner,
                     None => label(ui),
                 };
+                self.tip(el, response);
             }
             "button" => {
                 let text = self.txt(&el["text"]);
@@ -1658,11 +1754,7 @@ impl Rt {
                     }
                     _ => egui::Button::new(text),
                 };
-                let mut response = ui.add(button);
-                let tip = self.txt(&el["tooltip"]);
-                if !tip.is_empty() {
-                    response = response.on_hover_text(tip);
-                }
+                let response = self.tip(el, ui.add(button));
                 // drawn means shown (its tab open, its parents visible); is_enabled() also counts the parents
                 let key = node.scope == self.keys && ui.is_enabled() && pressed(ui.ctx(), &el["shortcut"]);
                 if response.clicked() || key {
@@ -1719,6 +1811,7 @@ impl Rt {
                         });
                     })
                     .response;
+                let response = self.tip(el, response);
                 if el["on_click"].is_string() && response.interact(egui::Sense::click()).clicked() {
                     self.click(n, nodes);
                 }
@@ -1731,16 +1824,12 @@ impl Rt {
                     None => self.flags.get(&n).copied().unwrap_or(false),
                 };
                 let label = self.txt(&el["label"]);
-                let mut response = if ty == "switch" {
+                let response = if ty == "switch" {
                     switch(ui, &mut on, &label, self.tone(ui, "primary"), self.tone(ui, "on_primary"))
                 } else {
                     ui.checkbox(&mut on, label)
                 };
-                let tip = self.txt(&el["tooltip"]);
-                if !tip.is_empty() {
-                    response = response.on_hover_text(tip);
-                }
-                if response.changed() {
+                if self.tip(el, response).changed() {
                     self.flush(nodes);
                     self.flags.insert(n, on);
                     let value = J::Bool(on);
@@ -2175,10 +2264,19 @@ impl Rt {
                 }
             })
             .inner;
+        let response = self.tip(el, response);
         if let (true, Some(date)) = (picked, date) {
             text = date.to_string(); // ISO, as the web date field stores it
         }
         self.text.insert(n, text);
+        if multiline && el["on_submit"].is_string() && response.has_focus() {
+            self.enter = Some((n, id));
+        }
+        // after the field took what was typed in the same frame
+        if self.sent == Some(n) {
+            self.sent = None;
+            self.submit(n, nodes);
+        }
         // the same path as a typed date; a colour when the mouse button is up again, not at every step of a drag
         if picked || (is_color && !ui.input(|i| i.pointer.any_down())) {
             self.commit(n, el);
@@ -2255,6 +2353,8 @@ impl Rt {
                 }
             })
             .inner;
+        let response = self.tip(el, response);
+        self.select_focus |= response.has_focus();
         // shortcut: opening the list counts as focus, so on_focus can come again while it has it
         if response.gained_focus() || response.clicked() {
             self.fire(el, "on_focus", None);
@@ -2934,10 +3034,13 @@ impl eframe::App for Rt {
             self.window_cmd(ctx, &msg);
         }
         let nodes = self.nodes.clone();
-        while let Ok((item, source)) = self.clicks.1.try_recv() {
-            self.flush(&nodes);
-            self.act(&item, &source, None, &nodes);
+        #[cfg(target_os = "linux")]
+        for mut note in std::mem::take(&mut self.notes) {
+            note["title"] = J::String(self.txt(&nodes[0].el["title"]));
+            let clicks = &self.clicks.0;
+            let _ = self.desktop.get_or_insert_with(|| desktop::start(clicks.clone(), ctx.clone())).send(note);
         }
+        self.take_clicks(&nodes);
         self.sync_tray(ctx, &nodes);
         let root = &nodes[0].el;
         let (close, focused) = ctx.input(|i| (i.viewport().close_requested(), i.viewport().focused));
@@ -2980,6 +3083,10 @@ impl eframe::App for Rt {
 }
 
 impl Rt {
+    fn enter_submits(&self, nodes: &[Node], n: usize) -> bool {
+        nodes.get(n).and_then(|node| node.el.get("enter_submits")).is_some_and(|c| rules::cond(Some(c), &self.state))
+    }
+
     /// Everything inside the window: bars, toast, body and dialogs.
     fn page(&mut self, ui: &mut egui::Ui) {
         let (start, size) = (Instant::now(), ui.ctx().content_rect().size());
@@ -3002,10 +3109,18 @@ impl Rt {
         // while a dialog is open only its shortcuts work (R3.32)
         let open = |d: &Node| d.el["type"] == "dialog" && self.on(&d.el, "visible") && d.el.get("open").is_some_and(|c| rules::cond(Some(c), &self.state));
         self.keys = nodes.iter().position(open).unwrap_or(0);
+        // before all shortcuts: the field that has the focus comes first (R14.32)
+        self.sent = self.enter.take().filter(|&(n, id)| ui.memory(|m| m.has_focus(id)) && take_enter(ui.ctx(), self.enter_submits(&nodes, n))).map(|(n, _)| n);
+        // a single key belongs to the field, cell, select or open list where the user is typing (R14.34)
+        let typing = std::mem::take(&mut self.select_focus) || self.editing.is_some() || ui.ctx().text_edit_focused() || egui::Popup::is_any_open(ui.ctx());
         // keys without a button of that window or dialog (R3.45)
         let scope = &nodes[self.keys].el;
         for k in scope["keys"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
-            if self.on(k, "enabled") && pressed(ui.ctx(), &k["key"]) {
+            let hit = |ctx: &egui::Context| match single_key(&k["key"]) {
+                Some(key) => !typing && single_pressed(ctx, key),
+                None => pressed(ctx, &k["key"]),
+            };
+            if self.on(k, "enabled") && hit(ui.ctx()) {
                 self.flush(&nodes);
                 self.diag.used(scope["type"].as_str().unwrap_or(""), &scope["_no"], false);
                 self.event(&k["on_key"], &scope["id"], k.get("data").cloned());
@@ -3740,6 +3855,122 @@ mod tests {
         click_on(&mut h, "Save");
         // the value before the event, and the event although the button moved up
         assert_eq!(told(&sent), [json!(["change", "n", "x"]), json!(["save", null])]);
+    }
+
+    /// R14.31
+    #[test]
+    fn tooltips_show_on_texts_and_fields() {
+        for el in [
+            json!({"type": "text", "text": "here", "tooltip": "{tip}"}),
+            json!({"type": "stat", "text": "here", "label": "x", "tooltip": "{tip}"}),
+            json!({"type": "input", "id": "i", "value": "{v}", "tooltip": "{tip}"}),
+            json!({"type": "select", "id": "s", "value": "{v}", "options": [{"value": "here"}], "tooltip": "{tip}"}),
+        ] {
+            let (mut h, _sent) = shown(json!([el.clone()]), json!({"v": "here", "tip": "more about it"}));
+            let there = |h: &Harness<'static, Rt>| h.query_by_label("more about it").or_else(|| h.query_by_value("more about it")).is_some();
+            assert!(!there(&h), "{el}");
+            let at = seen(&h, "here").rect().center();
+            h.hover_at(at);
+            h.run_steps(8);
+            assert!(there(&h), "{el}");
+        }
+    }
+
+    /// R14.32
+    #[test]
+    fn multiline_field_submits_with_ctrl_enter() {
+        use egui::{Key, Modifiers};
+        let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+        let field = |more: J| {
+            let mut el = json!({"type": "input", "id": "m", "kind": "multiline", "value": "{m}", "on_submit": "send"});
+            el.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let (mut h, sent) = shown(json!([el]), json!({"m": "", "quick": true}));
+            h.get_by_role(egui::Role::MultilineTextInput).click();
+            h.run();
+            (h, sent)
+        };
+        let write = |h: &mut Harness<'static, Rt>, text: &str| {
+            h.get_by_role(egui::Role::MultilineTextInput).type_text(text);
+            h.run();
+        };
+        let (mut h, sent) = field(json!({}));
+        write(&mut h, "a");
+        press(&mut h, Key::Enter);
+        assert!(told(&sent).is_empty(), "Enter makes a new line");
+        h.key_press_modifiers(ctrl, Key::Enter);
+        h.run();
+        assert_eq!(told(&sent), [json!(["change", "m", "a\n"]), json!(["send", null])]);
+
+        let (mut h, sent) = field(json!({"enter_submits": "{quick}"}));
+        write(&mut h, "a");
+        h.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
+        h.run();
+        write(&mut h, "b");
+        assert!(told(&sent).is_empty(), "Shift+Enter makes a new line");
+        press(&mut h, Key::Enter);
+        assert_eq!(told(&sent), [json!(["change", "m", "a\nb"]), json!(["send", null])]);
+        h.key_press_modifiers(ctrl, Key::Enter);
+        h.run();
+        assert_eq!(told(&sent), [json!(["send", null])], "the field keeps the focus");
+    }
+
+    /// R14.34
+    #[test]
+    fn single_keys_rest_while_the_user_types() {
+        use egui::{Key, Modifiers};
+        assert_eq!(single_key(&json!("N")), Some(Key::N));
+        assert_eq!(single_key(&json!("7")), Some(Key::Num7));
+        assert_eq!(single_key(&json!("/")), Some(Key::Slash));
+        for other in ["n", "F1", "Ctrl+N", "Delete", "?", ""] {
+            assert_eq!(single_key(&json!(other)), None, "{other}");
+        }
+        let (mut h, sent) = shown(
+            json!([{"type": "input", "id": "i", "value": "{v}"}, {"type": "select", "id": "s", "value": "{s}", "options": [{"value": "x"}]}]),
+            json!({"v": "", "s": "x"}),
+        );
+        Rc::make_mut(&mut h.state_mut().nodes)[0].el["keys"] =
+            json!([{"key": "N", "on_key": "new"}, {"key": "7", "on_key": "seven"}, {"key": "/", "on_key": "find"}]);
+        press(&mut h, Key::N);
+        assert_eq!(told(&sent), [json!(["new", null])]);
+        // Shift+7 is / on the German keyboard
+        h.key_press_modifiers(Modifiers::SHIFT, Key::Slash);
+        h.run();
+        assert_eq!(told(&sent), [json!(["find", null])]);
+        for key in [Key::N, Key::Num7] {
+            h.key_press_modifiers(Modifiers::SHIFT, key);
+            h.run();
+        }
+        assert!(told(&sent).is_empty(), "not with Shift");
+        h.get_by_role(egui::Role::TextInput).click();
+        h.run();
+        press(&mut h, Key::N);
+        assert!(told(&sent).is_empty(), "not in a field");
+        press(&mut h, Key::Tab);
+        assert!(h.state().select_focus);
+        press(&mut h, Key::N);
+        assert!(told(&sent).is_empty(), "not on a select");
+    }
+
+    /// R14.35: only what the desktop did not take is shown in the window.
+    #[test]
+    fn message_for_the_desktop_comes_back_when_it_cannot_be_shown() {
+        let (mut h, sent) = shown(json!([{"type": "text", "text": "x"}]), json!({"n": 3}));
+        let rt = h.state_mut();
+        rt.on_message(&json!({"type": "notify", "level": "info", "text": "{n} done", "desktop": true, "event": "show"}).to_string());
+        if cfg!(target_os = "linux") {
+            assert!(rt.toast.is_none());
+            let note = rt.notes.pop().unwrap();
+            assert_eq!(note["text"], "3 done");
+            rt.clicks.0.send((note, J::Null)).unwrap();
+        }
+        let nodes = rt.nodes.clone();
+        rt.take_clicks(&nodes);
+        assert_eq!(rt.toast.as_ref().unwrap().0, "3 done");
+        assert!(told(&sent).is_empty());
+        // a click on the message
+        rt.clicks.0.send((json!({"on_click": "show"}), J::Null)).unwrap();
+        rt.take_clicks(&nodes);
+        assert_eq!(told(&sent), [json!(["show", null])]);
     }
 
     /// R14.19: the application never gets text from a number field.
