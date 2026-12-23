@@ -388,7 +388,7 @@ class App:
             raise ValueError(f"{self.template_path}: " + "; ".join(errors))
         for p in problems:
             log.warning("%s: %s", self.template_path.name, p)
-        theme_errors = check.check_file(self.theme_path)
+        theme_errors = [p for p in check.check_file(self.theme_path) if not p.startswith("warning:")]
         if theme_errors:
             raise ValueError(f"{self.theme_path}: " + "; ".join(theme_errors))
         i18n = {lang: json.loads((self.template_path.parent / rel).read_text(encoding="utf-8"))

@@ -17,3 +17,4 @@ catalog/view.json*
 uikit-diagnostics_*.json
 # copies made by tools/collect_gaps.py
 FRAMEWORK-GAPS-*.md
+/Example/

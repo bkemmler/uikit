@@ -605,7 +605,8 @@ fn visuals(theme: &J, dark: bool) -> egui::Visuals {
         state.corner_radius = radius;
     }
     w.noninteractive.bg_stroke.color = border; // separators, cards, the split's divider
-    w.inactive.bg_stroke = egui::Stroke::new(1.0, border);
+    // fields and buttons; a theme without the optional colour keeps `border`
+    w.inactive.bg_stroke = egui::Stroke::new(1.0, c.get("border_input").map_or(border, color));
     w.inactive.bg_fill = surface;
     w.inactive.weak_bg_fill = surface; // buttons
     w.hovered.bg_stroke.color = col("focus");
@@ -1612,15 +1613,17 @@ impl Rt {
                 if let Some((c, _)) = tint {
                     frame = frame.stroke(egui::Stroke::new(1.0, c));
                 }
-                if el.get("active").is_some_and(|c| rules::cond(Some(c), &self.state)) {
+                let active = el.get("active").is_some_and(|c| rules::cond(Some(c), &self.state));
+                if active {
                     frame = frame.fill(tint.map_or(ui.visuals().selection.bg_fill, |(_, bg)| bg));
                 }
                 let response = frame
                     .show(ui, |ui| {
                         ui.vertical(|ui| {
                             match tint {
-                                Some((c, _)) => ui.heading(egui::RichText::new(text).color(c)),
-                                None => ui.heading(text),
+                                // on its own tint the colour would be too weak to read
+                                Some((c, _)) if !active => ui.heading(egui::RichText::new(text).color(c)),
+                                _ => ui.heading(text),
                             };
                             ui.weak(label);
                         });
@@ -3124,8 +3127,13 @@ mod tests {
         assert_eq!(color(&json!("#2563eb")), egui::Color32::from_rgb(0x25, 0x63, 0xeb));
         assert_eq!(color(&json!("blue")), egui::Color32::GRAY);
         assert_eq!(color(&json!(null)), egui::Color32::GRAY);
-        let theme = json!({"radius": 6, "light": {"background": "#f4f4f5", "selection": "#2563eb"}, "dark": {"background": "#18181b"}});
+        let theme = json!({"radius": 6, "light": {"background": "#f4f4f5", "selection": "#2563eb", "border": "#d4d4d8", "border_input": "#8a8a94"},
+            "dark": {"background": "#18181b", "border": "#3f3f46"}});
         let light = visuals(&theme, false);
+        // fields get the stronger border, dividers keep the subtle one; without it both use `border`
+        assert_eq!(light.widgets.inactive.bg_stroke.color, egui::Color32::from_rgb(0x8a, 0x8a, 0x94));
+        assert_eq!(light.widgets.noninteractive.bg_stroke.color, egui::Color32::from_rgb(0xd4, 0xd4, 0xd8));
+        assert_eq!(visuals(&theme, true).widgets.inactive.bg_stroke.color, egui::Color32::from_rgb(0x3f, 0x3f, 0x46));
         assert_eq!(light.panel_fill, egui::Color32::from_rgb(0xf4, 0xf4, 0xf5));
         assert_eq!(light.selection.bg_fill, egui::Color32::from_rgb(0x25, 0x63, 0xeb));
         assert_eq!(light.widgets.inactive.corner_radius, egui::CornerRadius::same(6));

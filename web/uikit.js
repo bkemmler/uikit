@@ -9,8 +9,8 @@ const PROTOCOL = 1;
 const FORMAT = 1; // highest template format version this renderer knows
 const FATAL = ['protocol_mismatch', 'bad_token', 'template_invalid', 'web_only'];
 const MSG = navigator.language.startsWith('de')
-  ? { lost: 'Verbindung verloren, neuer Versuch …', ended: 'Sitzung beendet. Dieses Fenster kann geschlossen werden.', error: 'Fehler', invalid: 'Ungültiger Wert', embed: 'Eingebettete Seite' }
-  : { lost: 'Connection lost, retrying …', ended: 'Session ended. You can close this window.', error: 'Error', invalid: 'Invalid value', embed: 'Embedded page' };
+  ? { lost: 'Verbindung verloren, neuer Versuch …', ended: 'Sitzung beendet. Dieses Fenster kann geschlossen werden.', error: 'Fehler', invalid: 'Ungültiger Wert', embed: 'Eingebettete Seite', expanded: 'aufgeklappt', collapsed: 'zugeklappt' }
+  : { lost: 'Connection lost, retrying …', ended: 'Session ended. You can close this window.', error: 'Error', invalid: 'Invalid value', embed: 'Embedded page', expanded: 'expanded', collapsed: 'collapsed' };
 
 const app = document.getElementById('app');
 const overlay = document.getElementById('overlay');
@@ -224,7 +224,7 @@ function applyTheme(theme, mode) {
     '--wa-color-brand-fill-loud': c.primary, '--wa-color-brand-border-loud': c.primary, '--wa-color-brand-on-loud': c.on_primary,
     '--wa-color-danger-fill-loud': c.danger, '--wa-color-danger-border-loud': c.danger, '--wa-color-danger-on-loud': c.on_danger,
     '--wa-color-focus': c.focus,
-    '--wa-form-control-background-color': c.surface, '--wa-form-control-border-color': c.border,
+    '--wa-form-control-background-color': c.surface, '--wa-form-control-border-color': c.border_input ?? c.border,
     '--wa-form-control-border-radius': px(theme.radius), '--wa-panel-border-radius': px(theme.radius),
     '--wa-border-radius-s': px(theme.radius / 2), '--wa-border-radius-m': px(theme.radius), '--wa-border-radius-l': px(theme.radius * 2),
     '--wa-font-family-body': theme.font.family, '--wa-font-family-heading': theme.font.family, '--wa-font-family-code': theme.font.mono,
@@ -405,7 +405,89 @@ function card(el, node) {
   return wrap;
 }
 
-const DATA_IMAGE = /^data:image\/(png|jpeg);base64,/;
+// --- accessibility (R14.21 ff) ---------------------------------------------
+
+// Has a screen reader read the text out. A modal dialog hides everything outside from it, so
+// every dialog has a region of its own.
+function say(node, msg) {
+  const region = node.closest('wa-dialog')?.querySelector(':scope > .uk-say') ?? document.getElementById('say');
+  region.replaceChildren(h('div', '', { textContent: msg })); // a new node: the same text is read again
+}
+const sayRegion = () => {
+  const region = h('div', 'uk-say uk-hidden');
+  region.setAttribute('aria-live', 'polite');
+  return region;
+};
+
+// The field a Web Awesome control keeps in its shadow root. The *Elements properties can link it
+// to nodes out here, ids cannot; a browser without them ignores the link.
+async function inner(ctl) {
+  await customElements.whenDefined(ctl.localName);
+  await ctl.updateComplete;
+  return ctl.shadowRoot.querySelector('[role="combobox"], input, textarea');
+}
+async function linkError(ctl, error) {
+  const field = await inner(ctl);
+  field.ariaDescribedByElements = error.hidden ? null : [error];
+  field.setAttribute('aria-invalid', String(!error.hidden));
+}
+
+// Tabulator's context menu knows no keyboard: roles, focus and keys for the one just opened.
+function menuKeys(tab, node) {
+  const from = document.activeElement;
+  const enter = () => {
+    const box = document.querySelector('.tabulator-menu:not([role])');
+    if (!box) return;
+    box.setAttribute('role', 'menu');
+    const items = [...box.querySelectorAll('.tabulator-menu-item')];
+    const sub = (it) => it?.classList.contains('tabulator-menu-item-submenu');
+    for (const it of items) {
+      it.setAttribute('role', 'menuitem');
+      it.tabIndex = -1;
+      if (it.classList.contains('tabulator-menu-item-disabled')) it.setAttribute('aria-disabled', 'true');
+      if (sub(it)) {
+        it.setAttribute('aria-haspopup', 'menu');
+        it.addEventListener('click', enter);
+      }
+    }
+    const parent = document.activeElement.closest('.tabulator-menu-item');
+    items[0]?.focus({ preventScroll: true });
+    // some browsers send this only when the menu key is released, and the focus is here by then
+    box.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); });
+    box.addEventListener('keydown', (e) => {
+      const at = items.indexOf(document.activeElement);
+      const root = tab.modules.menu.rootPopup;
+      const act = {
+        ArrowDown: () => items[(at + 1) % items.length].focus(),
+        ArrowUp: () => items[(Math.max(at, 0) + items.length - 1) % items.length].focus(),
+        Home: () => items[0].focus(),
+        End: () => items.at(-1).focus(),
+        Enter: () => items[at]?.click(),
+        ' ': () => items[at]?.click(),
+        ArrowRight: () => sub(items[at]) && items[at].click(),
+        ArrowLeft: () => {
+          if (!parent) return;
+          let popup = root;
+          while (popup.childPopup && popup.childPopup.element !== box) popup = popup.childPopup;
+          popup.childPopup?.hide();
+          parent.focus();
+        },
+        Escape: () => root?.hide(),
+        Tab: () => root?.hide(),
+      }[e.key];
+      if (!act) return;
+      e.preventDefault();
+      e.stopPropagation(); // Escape closes the menu, not the dialog around the table
+      act();
+    });
+  };
+  enter();
+  return () => { // the menu is gone: the focus goes back to where it was
+    if (document.activeElement === document.body) (from === document.body ? node : from).focus({ preventScroll: true });
+  };
+}
+
+const DATA_IMAGE =/^data:image\/(png|jpeg);base64,/;
 
 // --- elements ------------------------------------------------------------
 
@@ -584,6 +666,7 @@ const ELEMENTS = {
       error.hidden = !msg;
       error.textContent = msg;
       wrap.classList.toggle('uk-invalid', !!msg);
+      linkError(ctl, error);
     });
     const check = () => {
       const ok = wrap.hidden || ctl.disabled || core.valid(el, value());
@@ -606,11 +689,26 @@ const ELEMENTS = {
       // move it to a popup layer if a project shows suggestions at the bottom edge of a dialog.
       const list = h('div', 'uk-suggest', { hidden: true });
       list.setAttribute('role', 'listbox');
+      if (el.label) bindText(el.label, (v) => list.setAttribute('aria-label', v));
       wrap.append(list);
       let hits = [];
       let active = -1;
-      const mark = () => [...list.children].forEach((o, i) => o.setAttribute('aria-selected', String(i === active)));
-      const pick = (s) => { ctl.value = s; list.hidden = true; active = -1; };
+      let field = null;
+      const mark = () => {
+        [...list.children].forEach((o, i) => o.setAttribute('aria-selected', String(i === active)));
+        if (!field) return;
+        field.setAttribute('aria-expanded', String(!list.hidden));
+        field.ariaActiveDescendantElement = list.hidden ? null : list.children[active] ?? null;
+      };
+      inner(ctl).then((f) => {
+        field = f;
+        f.setAttribute('role', 'combobox');
+        f.setAttribute('aria-autocomplete', 'list');
+        f.ariaControlsElements = [list];
+        mark();
+      });
+      const close = () => { list.hidden = true; active = -1; mark(); };
+      const pick = (s) => { ctl.value = s; close(); };
       const show = () => {
         hits = core.suggest(read(el.suggestions), ctl.value);
         active = -1;
@@ -622,10 +720,11 @@ const ELEMENTS = {
           return option;
         }));
         list.hidden = !hits.length;
+        mark();
       };
       ctl.addEventListener('input', show);
       ctl.addEventListener('focusin', show);
-      ctl.addEventListener('focusout', () => { list.hidden = true; });
+      ctl.addEventListener('focusout', close);
       // Registered before the Enter handler below, so a marked suggestion is taken over first.
       ctl.addEventListener('keydown', (e) => {
         if (list.hidden) return;
@@ -634,7 +733,7 @@ const ELEMENTS = {
           e.preventDefault();
           active = Math.max(0, Math.min(hits.length - 1, active + step));
           mark();
-        } else if (e.key === 'Escape') list.hidden = true;
+        } else if (e.key === 'Escape') close();
         else if (e.key === 'Enter' && active >= 0) pick(hits[active]);
       });
     }
@@ -694,6 +793,7 @@ const ELEMENTS = {
       error.hidden = !v;
       error.textContent = v;
       wrap.classList.toggle('uk-invalid', !!v);
+      linkError(ctl, error);
     });
     return wrap;
   },
@@ -760,6 +860,7 @@ const ELEMENTS = {
 
   table(el) {
     const node = h('div', 'uk-table', { tabIndex: 0 });
+    if (el.label) bindText(el.label, (v) => node.setAttribute('aria-label', v));
     const key = el.row_key ?? 'id';
     const keyOf = (row) => row.getData()[key];
     const align = { start: 'left', center: 'center', end: 'right' };
@@ -1021,6 +1122,7 @@ const ELEMENTS = {
         layout: 'fitColumns',
         rowHeight: ctx.init.theme.row_height,
         nestedFieldSeparator: false,
+        popupContainer: node.closest('wa-dialog')?.querySelector(':scope > .uk-column') ?? false, // the page is behind the dialog
         selectableRows: false, // selection lives in the state, see rowFormatter
         columns: el.columns.map((c) => ({
           field: c.key,
@@ -1055,7 +1157,11 @@ const ELEMENTS = {
         ready = true;
         showColumns();
         if (el.rows) tab.replaceData(rows());
+        el.columns.filter((c) => c.sortable).forEach((c) => { tab.getColumn(c.key).getElement().tabIndex = 0; });
       });
+      let menuGone;
+      tab.on('menuOpened', () => { menuGone = menuKeys(tab, node); });
+      tab.on('menuClosed', () => menuGone?.());
       // cells with a function of their own neither select nor count as a double click
       tab.on('rowClick', (e, row) => e.target.closest('.uk-live') || select(keyOf(row)));
       tab.on('rowDblClick', (e, row) => e.target.closest('.uk-live') || event(el, el.on_activate, { row_key: keyOf(row) }));
@@ -1081,6 +1187,13 @@ const ELEMENTS = {
       drops?.push(off);
     });
 
+    // What a screen reader reads of a row: the values of the visible columns, a set checkbox by its title.
+    const spoken = (row) => el.columns.filter((c) => c.visible === undefined || core.cond(c.visible, ctx.state)).map((c) => {
+      const v = row.getData()[c.key];
+      if (c.edit === 'checkbox') return v ? T(c.title) : '';
+      return c.badges ? core.badges(v, c.badges).map((b) => b.text).join(' ') : String(v ?? '');
+    }).filter(Boolean).join(', ');
+
     // Arrow and page keys move the selection; also from an input with navigates (ctx.navs).
     const move = (key) => {
       const page = Math.max(1, Math.floor(node.clientHeight / ctx.init.theme.row_height) - 2); // minus header
@@ -1089,14 +1202,45 @@ const ELEMENTS = {
       const all = list();
       const next = all[Math.max(0, Math.min(all.length - 1, all.findIndex((r) => keyOf(r) === selected) + step))];
       if (next) {
+        if (keyOf(next) !== selected) say(node, spoken(next));
         select(keyOf(next));
         tab.scrollToRow(next, 'nearest', false).catch(() => {});
       }
       return true;
     };
     if (el.id) ctx.navs[el.id] = move;
+    const openMenu = async (row) => {
+      await tab.scrollToRow(row, 'nearest', false).catch(() => {});
+      row.getElement().dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true, cancelable: true, clientX: node.getBoundingClientRect().left + 24, clientY: row.getElement().getBoundingClientRect().bottom,
+      }));
+    };
     node.addEventListener('keydown', (e) => {
       if (!ready || e.target.closest('.uk-live')) return; // the key belongs to the cell
+      const head = e.target.closest('.tabulator-col');
+      if (head) { // a sortable header
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        head.click();
+        return;
+      }
+      if (el.context_menu && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey))) {
+        e.preventDefault(); // not the browser's own menu
+        const row = rowOf(selected);
+        if (row) openMenu(row);
+        return;
+      }
+      if (el.tree && ['ArrowRight', 'ArrowLeft'].includes(e.key)) {
+        const row = rowOf(selected);
+        const expand = e.key === 'ArrowRight';
+        if (!row?.getTreeChildren().length) return;
+        e.preventDefault();
+        if (row.isTreeExpanded() === expand) return;
+        if (expand) row.treeExpand();
+        else row.treeCollapse();
+        say(node, expand ? MSG.expanded : MSG.collapsed);
+        return;
+      }
       if (e.key === 'F2') {
         const row = rowOf(selected);
         const c = editable()[0];
@@ -1111,6 +1255,7 @@ const ELEMENTS = {
 
   tree(el) {
     const tree = h('wa-tree', '', { selection: 'single' });
+    if (el.label) bindText(el.label, (v) => tree.setAttribute('aria-label', v));
     const ids = new Map(); // node ids may be numbers; the DOM only keeps strings
     const open = new Set();
     let first = true;
@@ -1219,7 +1364,7 @@ const ELEMENTS = {
     ctx.dialogs.push(scope);
     kids(el, body, scope);
     addKeys(el, scope);
-    dlg.append(body);
+    dlg.append(body, sayRegion());
     watch([core.bindingPath(el.open)], () => {
       dlg.open = !!read(el.open);
       if (!dlg.open) takeSecrets(scope); // closed by the application: empty secret fields
@@ -1238,7 +1383,24 @@ const ELEMENTS = {
     const node = h('div', 'uk-chart');
     const canvas = h('canvas');
     canvas.setAttribute('role', 'img');
-    node.append(canvas);
+    const table = h('table', 'uk-hidden'); // the same numbers for screen readers
+    node.append(canvas, table);
+    // Nodes only, no value becomes HTML.
+    const describe = () => {
+      const name = el.label ? T(el.label) : el.y.map((s) => T(s.label)).join(', ');
+      canvas.setAttribute('aria-label', name);
+      table.setAttribute('aria-label', name);
+      const shown = (v) => (el.y_labels?.[v] === undefined ? v : T(el.y_labels[v]));
+      const line = (first, cells, tag) => {
+        const tr = h('tr');
+        tr.append(h('th', '', { textContent: String(first ?? '') }), ...cells.map((v) => h(tag, '', { textContent: String(v ?? '') })));
+        return tr;
+      };
+      table.replaceChildren(
+        line('', el.y.map((s) => T(s.label)), 'th'),
+        ...(read(el.data) ?? []).map((r) => line(r[el.x], el.y.map((s) => shown(r[s.key])), 'td')),
+      );
+    };
     const pie = el.kind === 'pie';
     const data = () => {
       const c = ctx.colors;
@@ -1274,6 +1436,7 @@ const ELEMENTS = {
     };
     let chart;
     const draw = () => {
+      describe();
       if (!chart) return;
       chart.options = options();
       chart.data = data();

@@ -2,6 +2,7 @@
 import copy
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -82,14 +83,14 @@ class BrokenTemplates(unittest.TestCase):
         self.assertTrue(check(d))
 
     def test_filter_and_csv(self):
-        table = {"type": "table", "rows": "{devices}", "columns": [{"key": "a", "title": "A"}]}
+        table = {"type": "table", "label": "T", "rows": "{devices}", "columns": [{"key": "a", "title": "A"}]}
         for bad in ("nope", "paged", "in_repeat"):
             for el in ({"type": "button", "text": "x", "csv": bad},
                        {"type": "menu", "items": [{"text": "x", "items": [{"text": "y", "csv": bad}]}]},
                        dict(table, context_menu=[{"text": "x", "csv": bad}])):
                 root = {"type": "window", "title": "x", "children": [
                     dict(table, id="ok", filter="{ui.find}"),
-                    {"type": "table", "id": "paged", "paged": True, "columns": table["columns"]},
+                    {"type": "table", "label": "P", "id": "paged", "paged": True, "columns": table["columns"]},
                     {"type": "repeat", "items": "{list}", "children": [dict(table, id="in_repeat")]}, el]}
                 d = {"uikit": 1, "root": root}
                 self.assertProblem(d, f"csv '{bad}' is not the id of a table")
@@ -286,6 +287,29 @@ class Theme(unittest.TestCase):
         theme["dark"]["primary"] = "blue"
         del theme["light"]["focus"]
         self.assertEqual(len(uc.validate(schema, theme, schema)), 2)
+
+    def test_weak_contrasts_are_warnings(self):
+        theme = json.loads((ROOT / "themes" / "default.theme.json").read_text(encoding="utf-8"))
+        self.assertAlmostEqual(uc.contrast("#ffffff", "#000000"), 21)
+        theme["light"]["text_muted"] = "#aaaaaa"
+        del theme["dark"]["border_input"]  # then `border` is the field border, and that one is subtle
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "own.theme.json"
+            path.write_text(json.dumps(theme), encoding="utf-8")
+            found = uc.check_file(path)
+            self.assertEqual([f.split(" has ")[0] for f in found], [
+                f"warning: {mode}: {front} on {ground}" for mode, front in (("light", "text_muted"), ("dark", "border_input"))
+                for ground in ("background", "surface", "surface_alt")])
+            self.assertEqual(uc.main([str(path)]), 0)  # never invalid
+
+
+class Labels(unittest.TestCase):
+    def test_missing_label_is_a_warning(self):
+        d = {"uikit": 1, "root": {"type": "window", "title": "x", "children": [
+            {"type": "chart", "kind": "bar", "data": "{d}", "x": "a", "y": [{"key": "b", "label": "B"}]}]}}
+        self.assertEqual(check(d), ["warning: root.children[0]: chart has no label, a screen reader cannot tell its name"])
+        d["root"]["children"][0]["label"] = "Sales"
+        self.assertEqual(check(d), [])
 
 
 if __name__ == "__main__":

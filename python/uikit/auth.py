@@ -277,7 +277,7 @@ border-radius:var(--radius);display:grid;gap:.75rem}}
 h1{{margin:0 0 .25rem;font-size:1.3em}}
 label{{display:grid;gap:.25rem;color:var(--muted)}}
 input,button{{font:inherit;padding:.5rem .6rem;border-radius:var(--radius)}}
-input{{color:var(--text);background:var(--background);border:1px solid var(--border)}}
+input{{color:var(--text);background:var(--background);border:1px solid var(--border-input)}}
 button{{color:var(--on-primary);background:var(--primary);border:0;cursor:pointer}}
 input:focus-visible,button:focus-visible{{outline:2px solid var(--focus);outline-offset:1px}}
 p{{margin:0;color:var(--danger)}}
@@ -294,7 +294,7 @@ p{{margin:0;color:var(--danger)}}
 def _vars(theme, palette):
     c = theme[palette]
     pairs = {"background": c["background"], "surface": c["surface"], "text": c["text"], "muted": c["text_muted"],
-             "border": c["border"], "primary": c["primary"], "on-primary": c["on_primary"],
+             "border": c["border"], "border-input": c.get("border_input", c["border"]), "primary": c["primary"], "on-primary": c["on_primary"],
              "danger": c["danger"], "focus": c["focus"], "family": theme["font"]["family"],
              "size": f"{theme['font']['size']}px", "radius": f"{theme['radius']}px"}
     return ":root{" + "".join(f"--{k}:{html.escape(str(v), quote=False)};" for k, v in pairs.items()) + "}"

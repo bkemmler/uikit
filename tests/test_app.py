@@ -121,6 +121,19 @@ class AppTest(unittest.TestCase):
         self.assertEqual(init["template"]["root"]["type"], "window")
         self.assertIn("dark", init["theme"])
 
+    def test_theme_with_weak_colours_still_starts(self):
+        theme = json.loads((ROOT / "themes" / "default.theme.json").read_text(encoding="utf-8"))
+        theme["light"]["text"] = theme["light"]["background"]
+        del theme["light"]["border_input"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "weak.theme.json"
+            path.write_text(json.dumps(theme), encoding="utf-8")
+            App(CATALOG / "catalog.ui.json", state=copy.deepcopy(STATE), theme=path)
+            theme["light"]["text"] = "no colour"
+            path.write_text(json.dumps(theme), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                App(CATALOG / "catalog.ui.json", state=copy.deepcopy(STATE), theme=path)
+
     def test_unknown_language_falls_back_to_default(self):
         _, init = self.connected(lang="fr")
         self.assertEqual(init["lang"], "en")

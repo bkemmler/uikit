@@ -53,8 +53,10 @@ class DesignerTest(unittest.TestCase):
     def test_good_draft_is_shown_with_notes_for_web_only(self):
         result = self.d.draft(GOOD, STATE)
         self.assertTrue(result["shown"])
-        self.assertEqual([(p["level"], p["path"]) for p in result["problems"]], [("info", "root.children[1]")])
-        self.assertIn("web only", result["problems"][0]["message"])
+        self.assertEqual([(p["level"], p["path"]) for p in result["problems"]],
+                         [("warning", "root.children[1]"), ("warning", "root.children[2]"), ("info", "root.children[1]")])
+        self.assertIn("no label", result["problems"][0]["message"])
+        self.assertIn("web only", result["problems"][2]["message"])
         self.assertEqual(self.d.preview.template["root"]["title"], "T")
         self.assertEqual(self.d.preview.state["form"]["name"], "x")
         total, rows = self.d.preview._rows["log"](0, 2, None)

@@ -103,6 +103,7 @@ button.uk-stat:focus-visible { outline: 2px solid var(--uk-focus); outline-offse
 button.uk-stat:disabled { opacity: 0.5; cursor: default; }
 .uk-stat.uk-stat-active { border-color: var(--c, var(--uk-primary)); box-shadow: inset 0 0 0 1px var(--c, var(--uk-primary)); }
 .uk-stat.uk-stat-active[data-variant] { background: color-mix(in srgb, var(--c, transparent) 14%, var(--uk-surface)); }
+.uk-stat.uk-stat-active .uk-stat-value { color: inherit; } /* on its own tint the colour would be too weak to read */
 
 /* --- tabs: let the active panel fill the height ----------------------- */
 wa-tab-group { display: flex; flex-direction: column; }
@@ -171,6 +172,16 @@ wa-dialog:not(.uk-high) wa-tab-panel[active], wa-dialog:not(.uk-high) wa-tab-pan
 .uk-badge-success { --c: var(--uk-success); }
 .uk-badge-warning { --c: var(--uk-warning); }
 .uk-badge-danger { --c: var(--uk-danger); }
+
+.uk-table .tabulator-col:focus-visible { outline: 2px solid var(--uk-focus); outline-offset: -2px; }
+.tabulator-popup-container.tabulator-menu { background: var(--uk-surface); color: var(--uk-text); border: 1px solid var(--uk-border); border-radius: var(--uk-radius); }
+.tabulator-menu .tabulator-menu-item.tabulator-menu-item:not(.tabulator-menu-item-disabled):hover,
+.tabulator-menu .tabulator-menu-item:focus { background: var(--uk-selection); color: var(--uk-on-selection); outline: none; }
+.tabulator-menu .tabulator-menu-item:focus-visible { outline: 2px solid var(--uk-focus); outline-offset: -2px; }
+wa-dialog > .uk-column { position: relative; } /* a table's menu is placed in it */
+
+/* only for screen readers */
+.uk-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* --- web only --------------------------------------------------------- */
 .uk-chart { position: relative; height: 260px; }

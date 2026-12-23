@@ -181,6 +181,7 @@
                                 "children": [
                                   {
                                     "type": "table",
+                                    "label": "@contacts.tab_invoices",
                                     "rows": "{.invoices}",
                                     "row_key": "no",
                                     "columns": [
@@ -254,6 +255,7 @@
                       {
                         "type": "table",
                         "id": "devices",
+                        "label": "@tables.small",
                         "grow": 1,
                         "rows": "{devices}",
                         "view": "{me.view.devices}",
@@ -287,6 +289,7 @@
                       {
                         "type": "table",
                         "id": "log",
+                        "label": "@tables.paged",
                         "grow": 1,
                         "paged": true,
                         "row_key": "nr",
@@ -302,6 +305,7 @@
                       {
                         "type": "table",
                         "id": "receipts",
+                        "label": "@tables.tree",
                         "grow": 1,
                         "tree": true,
                         "rows": "{receipts}",
@@ -330,13 +334,13 @@
                 "orientation": "horizontal",
                 "ratio": 0.3,
                 "children": [
-                  { "type": "tree", "id": "folders", "nodes": "{tree}", "selected": "{ui.node}", "on_select": "node.selected", "on_activate": "node.open" },
+                  { "type": "tree", "id": "folders", "label": "@web.folders", "nodes": "{tree}", "selected": "{ui.node}", "on_select": "node.selected", "on_activate": "node.open" },
                   {
                     "type": "column",
                     "gap": "m",
                     "children": [
-                      { "type": "chart", "id": "latency", "kind": "line", "data": "{latency}", "x": "hour", "y": [ { "key": "avg", "label": "@chart.avg" }, { "key": "max", "label": "@chart.max" } ] },
-                      { "type": "chart", "id": "uptime", "kind": "line", "stepped": true, "data": "{uptime}", "x": "hour", "y": [ { "key": "up", "label": "@chart.state" } ], "y_labels": { "0": "@chart.down", "1": "@chart.up" } },
+                      { "type": "chart", "id": "latency", "label": "@chart.latency", "kind": "line", "data": "{latency}", "x": "hour", "y": [ { "key": "avg", "label": "@chart.avg" }, { "key": "max", "label": "@chart.max" } ] },
+                      { "type": "chart", "id": "uptime", "label": "@chart.uptime", "kind": "line", "stepped": true, "data": "{uptime}", "x": "hour", "y": [ { "key": "up", "label": "@chart.state" } ], "y_labels": { "0": "@chart.down", "1": "@chart.up" } },
                       { "type": "embed", "src": "{embed_url}", "height": 200 }
                     ]
                   }

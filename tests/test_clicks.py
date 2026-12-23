@@ -185,6 +185,134 @@ class ClickTest(unittest.TestCase):
         self.ff.click(".tabulator-menu-item")
         self.expect(("select", {"row_key": 1}), ("ping", {"row_key": 1}))
 
+    # ---- keyboard and screen reader (R14.21 ff) ----
+
+    def said(self, text, region="#say"):
+        until(lambda: self.ff.text(region) == text, f"{text!r} is read out, got {self.ff.text(region)!r}")
+
+    def focused(self):
+        """Text of the element with the focus."""
+        return self.ff.js("return document.activeElement.textContent")
+
+    def test_table_reads_the_row_and_sorts_by_keyboard(self):
+        columns = [{"key": "name", "title": "Name", "sortable": True}, {"key": "gone", "title": "Gone", "visible": "{all}"},
+                   {"key": "state", "title": "State", "badges": {"up": "success"}},
+                   {"key": "ok", "title": "Checked", "edit": "checkbox"}]
+        self.show([{**self.TABLE, "label": "People", "on_edit": "edit", "columns": columns}], {"all": False, "sel": None, "rows": [
+            {"id": 1, "name": "Müller", "gone": "x", "state": "up", "ok": True}, {"id": 2, "name": "<b>Bern</b>", "ok": False}]})
+        self.assertEqual(self.ff.js("const t = document.querySelector('.uk-table'); return [t.role, t.ariaLabel]"), ["grid", "People"])
+        self.ff.js("document.querySelector('.uk-table').focus()")
+        self.ff.press("ArrowDown")
+        self.said("Müller, up, Checked")
+        self.ff.press("ArrowDown")
+        self.said("<b>Bern</b>")
+        self.expect(("select", {"row_key": 1}), ("select", {"row_key": 2}))
+        self.ff.press("Tab")
+        self.assertEqual(self.ff.js("return document.activeElement.getAttribute('tabulator-field')"), "name")
+        self.ff.press("Enter")
+        self.expect(("sort", {"key": "name", "dir": "asc"}))
+
+    def test_tree_rows_open_and_close_with_the_arrows(self):
+        self.show([{**self.TABLE, "tree": True}], {"sel": 1, "rows": [
+            {"id": 1, "name": "top", "n": 1, "children": [{"id": 2, "name": "child", "n": 2}]}]})
+        until(lambda: self.ff.visible(uk("t", ".uk-selected")), "the row")
+        self.ff.js("document.querySelector('.uk-table').focus()")
+        self.ff.press("ArrowRight")
+        self.said("expanded")
+        self.ff.press("ArrowDown")
+        self.said("child, 2")
+        self.expect(("select", {"row_key": 2}))
+        self.ff.press("ArrowUp")
+        self.expect(("select", {"row_key": 1}))
+        self.ff.press("ArrowLeft")
+        self.said("collapsed")
+        self.assertEqual(len(self.ff.texts(uk("t", ".tabulator-row"))), 1)
+
+    MENU = [{"text": "Ping", "on_click": "ping"}, {"text": "Off", "on_click": "off", "enabled": "{no}"},
+            {"text": "More", "items": [{"text": "Trace", "on_click": "trace"}]}]
+
+    def test_context_menu_by_keyboard(self):
+        self.show([{**self.TABLE, "context_menu": self.MENU}], {"rows": self.ROWS, "sel": 2, "no": False})
+        until(lambda: self.ff.visible(uk("t", ".uk-selected")), "the row")
+        self.ff.js("document.querySelector('.uk-table').focus()")
+        self.ff.press("Shift+F10")
+        until(lambda: self.focused() == "Ping", "the focus is in the menu")
+        self.ff.press("ArrowDown")
+        self.ff.press("Enter")  # disabled: nothing happens
+        self.assertEqual(self.focused(), "Off")
+        self.ff.press("ArrowDown")
+        self.ff.press("ArrowRight")
+        until(lambda: self.focused() == "Trace", "the focus is in the submenu")
+        self.ff.press("ArrowLeft")
+        self.assertEqual((self.focused(), len(self.ff.texts(".tabulator-menu"))), ("More", 1))
+        self.ff.press("Escape")
+        in_table = "return document.activeElement.classList.contains('uk-table')"
+        until(lambda: self.ff.js(in_table), "the focus is back in the table")
+        self.assertEqual(self.ff.texts(".tabulator-menu"), [])
+        self.assertEqual(self.events, [])
+        time.sleep(0.15)  # Tabulator opens no second menu within 100 ms
+        self.ff.press("Shift+F10")
+        until(lambda: self.focused() == "Ping", "the focus is in the menu")
+        self.ff.press("ArrowUp")
+        self.ff.press("Enter")
+        until(lambda: self.focused() == "Trace", "the focus is in the submenu")
+        self.ff.press("Enter")
+        self.expect(("trace", {"row_key": 2}))
+        until(lambda: self.ff.js(in_table), "the focus is back in the table")
+
+    def test_table_in_a_dialog_has_its_menu_and_voice_there(self):
+        table = {k: v for k, v in self.TABLE.items() if k != "grow"}
+        self.show([{"type": "dialog", "id": "d", "title": "D", "open": "{open}", "children": [table]}],
+                  {"rows": self.ROWS, "sel": None, "open": True})
+        self.ff.click(cell(0, "name"), button=2)
+        self.ff.click(".tabulator-menu-item")
+        self.expect(("select", {"row_key": 1}), ("ping", {"row_key": 1}))
+        self.ff.js("document.querySelector('.uk-table').focus()")
+        self.ff.press("ArrowDown")
+        self.said("row 2, 2", "wa-dialog > .uk-say")
+        self.ff.press("Shift+F10")
+        until(lambda: self.focused() == "Ping", "the focus is in the menu")
+        self.ff.press("Escape")
+        until(lambda: not self.ff.visible(".tabulator-menu"), "the menu is closed")
+        self.assertTrue(self.app.get("open"))  # Escape closed only the menu
+
+    def test_errors_and_suggestions_belong_to_the_field(self):
+        self.show([
+            {"type": "input", "id": "name", "label": "Name", "value": "{name}", "suggestions": "{names}"},
+            {"type": "input", "id": "city", "label": "City", "value": "{city}", "required": True, "message": "missing"},
+            {"type": "button", "id": "go", "text": "Go", "on_click": "go", "validate": True},
+            {"type": "select", "id": "size", "label": "Size", "value": "{size}", "error": "{bad}",
+             "options": [{"value": "s", "label": "Small"}]},
+        ], {"name": "x", "city": "", "names": ["Ada", "Adam"], "size": "s", "bad": "too small"})
+        field = "const f = document.querySelector('%s').shadowRoot.querySelector('[role=combobox]'); "
+        name, size = field % uk("name", "wa-input"), field % uk("size", "wa-select")
+        said = "return [f.ariaInvalid, (f.ariaDescribedByElements ?? []).map((n) => n.textContent)]"
+        until(lambda: self.ff.js(size + said) == ["true", ["too small"]], "the select's error")
+        self.app.set("bad", "")
+        until(lambda: self.ff.js(size + said) == ["false", []], "no error")
+        self.ff.click(uk("name", "wa-input"))
+        self.ff.press("Ctrl+A")
+        self.ff.type("Ad")
+        self.ff.press("ArrowDown")
+        self.ff.press("ArrowDown")
+        self.assertEqual(self.ff.js(name + "return [f.ariaExpanded, f.ariaActiveDescendantElement.textContent, "
+                                           "f.ariaControlsElements[0].ariaLabel]"), ["true", "Adam", "Name"])
+        self.ff.press("Escape")
+        self.assertEqual(self.ff.js(name + "return [f.ariaExpanded, f.ariaActiveDescendantElement]"), ["false", None])
+        self.ff.click(uk("go"))
+        city = "const f = document.querySelector('%s').shadowRoot.querySelector('input'); " % uk("city", "wa-input")
+        until(lambda: self.ff.js(city + said) == ["true", ["missing"]], "the input's error")
+
+    def test_chart_has_its_numbers_as_a_table(self):
+        self.show([{"type": "chart", "id": "c", "kind": "line", "label": "Load", "data": "{d}", "x": "t",
+                    "y": [{"key": "v", "label": "CPU"}], "y_labels": {"0": "idle", "1": "busy"}}],
+                  {"d": [{"t": "10:00", "v": 0}, {"t": "<i>", "v": 1}, {"t": "10:02", "v": None}]})
+        self.assertEqual(self.ff.js("return document.querySelector('canvas').ariaLabel"), "Load")
+        rows = "return [...document.querySelectorAll('.uk-chart tr')].map((r) => [...r.cells].map((c) => c.textContent))"
+        self.assertEqual(self.ff.js(rows), [["", "CPU"], ["10:00", "idle"], ["<i>", "busy"], ["10:02", ""]])
+        self.app.set("d", [])
+        until(lambda: len(self.ff.js(rows)) == 1, "the table follows the data")
+
     def test_paged_table_loads_more_while_scrolling(self):
         asked = []
 
@@ -773,7 +901,7 @@ class ClickTest(unittest.TestCase):
     # every word that may be in the file, apart from "<browser> <number>"
     DIAG_WORDS = set("""uikit renderer browser os window build tables inputs entries script connected init built shown elements
         table rows columns input type longest_ms t kind element no drawn_ms answer_ms kb ms code error file line
-        web Linux 0.12.2 action message rows_request connection_lost text button entry submit select patch notify
+        web Linux 0.13.0 action message rows_request connection_lost text button entry submit select patch notify
         TypeError other uikit bad_message""".split())
 
     def diagnostics(self):

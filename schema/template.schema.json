@@ -405,6 +405,7 @@
       "properties": {
         "type": { "const": "table" },
         "id": { "$ref": "#/$defs/id" },
+        "label": { "$ref": "#/$defs/text", "description": "Name for screen readers, not shown." },
         "visible": { "$ref": "#/$defs/condition" },
         "enabled": { "$ref": "#/$defs/condition" },
         "grow": { "$ref": "#/$defs/grow" },
@@ -460,6 +461,7 @@
       "properties": {
         "type": { "const": "tree" },
         "id": { "$ref": "#/$defs/id" },
+        "label": { "$ref": "#/$defs/text", "description": "Name for screen readers, not shown." },
         "visible": { "$ref": "#/$defs/condition" },
         "enabled": { "$ref": "#/$defs/condition" },
         "grow": { "$ref": "#/$defs/grow" },
@@ -571,6 +573,7 @@
       "properties": {
         "type": { "const": "chart" },
         "id": { "$ref": "#/$defs/id" },
+        "label": { "$ref": "#/$defs/text", "description": "Name for screen readers, not shown." },
         "visible": { "$ref": "#/$defs/condition" },
         "grow": { "$ref": "#/$defs/grow" },
         "kind": { "enum": ["line", "bar", "pie"] },

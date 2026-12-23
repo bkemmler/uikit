@@ -103,6 +103,7 @@ Additions from project gap files (NetWatcher, 2026-12-19):
 | `badges` | table column | `{ "online": "success", "offline": "danger" }`: cell value to colour (`neutral`, `primary`, `success`, `warning`, `danger`). A list cell gives one badge per entry; values without an entry are neutral. | yes |
 | `visible` | table column | Condition like on elements. A column chooser is built in the template: one checkbox per column, bound to the state path of the condition. | yes |
 | `suggestions` | input | `{path}` to a list of strings offered while typing (contains, at most 8); free text stays allowed. Arrow keys, Enter, Escape. | ignored |
+| `label` | table, tree, chart | Name announced by screen readers, not shown; see "Accessibility". | ignored |
 | `stepped` | chart | Line chart drawn as steps. | (web only) |
 | `y_labels` | chart | `{ "0": "@chart.down", "1": "@chart.up" }`: the Y axis shows exactly these values with their text. Keys must be numbers. | (web only) |
 
@@ -335,6 +336,8 @@ file could not be read.
 
 Checked: format schema, unique ids, menu/toolbar/statusbar/dialog/tray only directly inside the
 window, shortcuts and `keys` used twice, `navigates` and `csv` pointing to a table, table rules, translation keys present in every language, web-only elements, bindings.
+Lines starting with `warning:` do not count as problems, e.g. a `table`, `tree` or `chart` without
+`label` and theme colours with too little contrast (4.5:1 for text, 3:1 for field borders and focus).
 
 The schema validator inside the tool supports only the JSON Schema keywords used by the two
 schema files and stops with an error on any other keyword, so extend both together.
@@ -965,6 +968,27 @@ lose nothing; only when the length changes from outside while someone types does
 lose the focus and the text not yet taken over. `{.x}` works in template strings, not inside
 `@key` translations. Table cells show one line; longer text is cut off (web and native).
 A table in a `repeat` entry has no height property: a long list makes the entry long.
+
+### Accessibility
+
+Built towards WCAG 2.2 AA; this is no statement of conformance. Checked by keyboard tests in Firefox,
+not yet with a screen reader. The points below are for the web renderer; the native program has
+the colours only so far.
+
+- Give every `table`, `tree` and `chart` a `label`: it is not shown, screen readers announce it.
+  `uikit-check` warns where it is missing. A chart also carries its numbers as a hidden table.
+- Table: arrow keys move the selection and the values of the visible columns are read out.
+  Shift+F10 or the menu key opens the `context_menu` (arrows, Enter, Escape). Arrow right/left
+  expands and collapses the rows of a `tree` table. Tab reaches sortable headers, Enter or
+  Space sorts.
+- `error` texts and `suggestions` are linked to their field (Firefox 136, Chrome 135, Safari 16.4
+  or newer; older browsers ignore the link).
+- Theme: `border_input` (optional, otherwise `border`) is the colour of field borders, so they can
+  be stronger than dividers. `uikit-check` warns about weak contrasts in a theme file; a theme
+  with warnings still works.
+
+Known deviations: column widths can be changed by dragging only, and the divider of a `split` by
+dragging or arrow keys, not by single clicks.
 
 ### Printing
 

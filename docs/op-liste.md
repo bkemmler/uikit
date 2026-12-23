@@ -1,6 +1,6 @@
 # OP-Liste
 
-Stand 2026-12-22. Offene Punkte, die gerade niemand umsetzt. Den Stand entschiedener Anforderungen führt nur
+Stand 2026-12-23. Offene Punkte, die gerade niemand umsetzt. Den Stand entschiedener Anforderungen führt nur
 `REQUIREMENTS.md`; hier steht dann nur der Verweis. Wird ein Punkt umgesetzt, bekommt er dort eine Nummer und fällt hier weg.
 
 Zwei Regeln gelten für alle Punkte: Neue Elemente kommen erst, wenn ein Projekt sie braucht (R3.20). Frei gezeichnete
@@ -49,7 +49,6 @@ Flächen und Überlagerungen kommen nie (R1.2).
 | OP25 | „Rückgängig“ in der Meldung | Knopf mit Ereignis in `notify` | Entscheidung |
 | OP26 | PowerShell auf den Stand von Python: zuerst Download und Dateidialog, dann `route`, Fokus, Fenster, Verbinden/Trennen, Zustand je Nutzer, Login | Download und Dateidialog | Skript, das es braucht |
 | OP27 | Designer Stufe 2: Ziehen und Ablegen | Grill-Runde (R6.5) | zwei laufende Projekte |
-| OP28 | Barrierefreiheit prüfen | R7.6; mit einem Bildschirmleser durchgehen | Entscheidung |
 
 ## 6 Prüfungen, die nur der Nutzer machen kann
 
@@ -65,3 +64,4 @@ Flächen und Überlagerungen kommen nie (R1.2).
 | OP38 | Drucken, Tabellenfilter und „Als CSV speichern“ in Chrome oder Edge | R14.5, R14.12, R14.13 |
 | OP39 | Zwei native Fenster gleichzeitig, Tray nur im Hauptfenster | R14.6 |
 | OP40 | Brücke mit der echten Dashboard-Erweiterung | R14.9 |
+| OP41 | Durchgang mit Orca am Katalog in Firefox | R14.21 bis R14.24 |
