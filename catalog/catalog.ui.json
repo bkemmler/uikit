@@ -91,6 +91,7 @@
                   { "type": "input", "id": "since", "label": "@form.date", "value": "{form.date}", "kind": "date" },
                   { "type": "input", "id": "at", "label": "@form.time", "value": "{form.time}", "kind": "time" },
                   { "type": "input", "id": "due", "label": "@form.due", "value": "{form.due}", "kind": "datetime" },
+                  { "type": "input", "id": "online_color", "label": "@form.online_color", "value": "{state_colors.online}", "kind": "color" },
                   { "type": "select", "id": "kind", "label": "@form.kind", "value": "{form.kind}", "on_change": "form.kind_changed", "error": "{err.kind}", "options": [
                     { "value": "server", "label": "@kind.server" },
                     { "value": "client", "label": "@kind.client" },
@@ -273,7 +274,7 @@
                         "columns": [
                           { "key": "name", "title": "@col.name", "sortable": true },
                           { "key": "ip", "title": "@col.ip", "width": 140, "sortable": true },
-                          { "key": "state", "title": "@col.state", "width": 100, "align": "center", "badges": { "online": "success", "offline": "danger" }, "on_click": "device.state" },
+                          { "key": "state", "title": "@col.state", "width": 100, "align": "center", "badges": "{state_colors}", "on_click": "device.state" },
                           { "key": "ms", "title": "@col.ms", "width": 80, "align": "end", "sortable": true, "visible": "{ui.show_ms}" },
                           { "key": "watch", "title": "@col.watch", "width": 100, "align": "center", "edit": "checkbox" },
                           { "key": "note", "title": "@col.note", "edit": "text" }

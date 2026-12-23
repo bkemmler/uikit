@@ -191,7 +191,7 @@
     },
     "el_split": {
       "type": "object",
-      "description": "Two panes with a draggable divider.",
+      "description": "Two panes with a draggable divider. In the web, panes side by side are stacked while the split is narrower than 600 px.",
       "required": ["type", "children"],
       "additionalProperties": false,
       "properties": {
@@ -249,7 +249,7 @@
         "grow": { "$ref": "#/$defs/grow" },
         "label": { "$ref": "#/$defs/text" },
         "value": { "$ref": "#/$defs/binding" },
-        "kind": { "enum": ["text", "number", "password", "date", "time", "datetime", "multiline"], "description": "date: YYYY-MM-DD, time: HH:MM, datetime: YYYY-MM-DDTHH:MM (local time) as string in the state." },
+        "kind": { "enum": ["text", "number", "password", "date", "time", "datetime", "multiline", "color"], "description": "date: YYYY-MM-DD, time: HH:MM, datetime: YYYY-MM-DDTHH:MM (local time), color: #rrggbb as string in the state. An empty color shows black; set a start value." },
         "align": { "enum": ["start", "center", "end"], "description": "Alignment of the text in the field, e.g. end for amounts." },
         "rows": { "type": "integer", "minimum": 1, "maximum": 30, "description": "Visible lines of a multiline input; only with kind multiline." },
         "placeholder": { "$ref": "#/$defs/text" },
@@ -427,14 +427,16 @@
             "properties": {
               "key": { "type": "string" },
               "title": { "$ref": "#/$defs/text" },
-              "width": { "type": "integer", "minimum": 20 },
+              "width": { "type": "integer", "minimum": 20, "description": "Pixels. Without it the column shares the free space; in the web it is then at least 100 wide and the table scrolls sideways." },
               "align": { "enum": ["start", "center", "end"] },
               "sortable": { "type": "boolean" },
               "visible": { "$ref": "#/$defs/condition", "description": "Shows or hides the column." },
               "badges": {
-                "type": "object",
-                "description": "Cell value -> colour. The cell is shown as a badge; a list cell gives one badge per entry, values without an entry are neutral.",
-                "additionalProperties": { "enum": ["neutral", "primary", "success", "warning", "danger"] }
+                "description": "Cell value -> colour, or a binding to such an object in the state. Colours: neutral, primary, success, warning, danger or #rrggbb. The cell is shown as a badge; a list cell gives one badge per entry, values without an entry and invalid colours from the state are neutral.",
+                "anyOf": [
+                  { "$ref": "#/$defs/binding" },
+                  { "type": "object", "additionalProperties": { "type": "string", "pattern": "^(neutral|primary|success|warning|danger|#[0-9a-fA-F]{6})$" } }
+                ]
               },
               "edit": { "enum": ["checkbox", "text"], "description": "The cells of this column can be changed; the table needs on_edit. Not with badges or on_click." },
               "on_click": { "$ref": "#/$defs/event", "description": "The cell is a button; data {row_key, key}. Does not select the row." }

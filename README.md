@@ -100,7 +100,7 @@ Additions from project gap files (NetWatcher, 2026-12-19):
 | `stat` element | anywhere | Tile with a large `text` and a `label`. With `on_click` the tile is a button (click, Tab, Enter/Space). | yes |
 | `active` | stat | Condition like `visible`; marks the tile (primary-coloured border, `aria-pressed` on clickable tiles), e.g. the statistic filter in use. Only the application sets it. | yes |
 | `visible`, `enabled` | tab | Conditions on a single tab. If the open tab is hidden, the first visible tab opens (the `tabs` value and `on_change` follow). | yes |
-| `badges` | table column | `{ "online": "success", "offline": "danger" }`: cell value to colour (`neutral`, `primary`, `success`, `warning`, `danger`). A list cell gives one badge per entry; values without an entry are neutral. | yes |
+| `badges` | table column | `{ "online": "success", "offline": "danger" }`: cell value to colour (`neutral`, `primary`, `success`, `warning`, `danger` or `#rrggbb`), or `{path}` to such a mapping in the state, see "Free colours". A list cell gives one badge per entry; values without an entry are neutral. | yes |
 | `visible` | table column | Condition like on elements. A column chooser is built in the template: one checkbox per column, bound to the state path of the condition. | yes |
 | `suggestions` | input | `{path}` to a list of strings offered while typing (contains, at most 8); free text stays allowed. Arrow keys, Enter, Escape. | ignored |
 | `label` | table, tree, chart | Name announced by screen readers, not shown; see "Accessibility". | ignored |
@@ -265,6 +265,36 @@ improve uikit; it is plain JSON, so look into it before you pass it on.
 - Only in the native program: `longest_frame_ms`; an open save dialog counts in it. Only in the web:
   script errors, lost connections and the browser. While a
   dialog of the application is open, the bar cannot be clicked; close the dialog first.
+
+Free colours (2026-12-23):
+
+| Property | Where | Meaning | Native |
+|---|---|---|---|
+| `badges: "{path}"` | table column | The mapping from cell value to colour comes from the state, e.g. `{"Work": "#3366cc", "Home": "success"}`. A changed mapping recolours the badges at once. | yes |
+| `kind: "color"` | input | Colour button with a picker. The value is text, `#rrggbb`. | yes, egui's picker |
+
+```json
+{ "type": "input", "label": "Work", "kind": "color", "value": "{colors.Work}" },
+{ "type": "table", "id": "tasks", "rows": "{tasks}", "columns": [ { "key": "category", "title": "Category", "badges": "{colors}" } ] }
+```
+
+- Colours are the five names and `#` with six digits. Anything else in the state shows as neutral; in the
+  template the check reports it.
+- Give a colour field a start value. Without one it shows black and writes nothing until somebody picks a
+  colour; in the web black itself cannot be picked then, because nothing changes.
+- Enter in the web's colour field opens the picker, so there is no `on_submit` and no `default` button for it.
+- In the web a badge has the colour as border and light background, the text keeps the row's colour. The
+  native program fills the badge and writes in black or white, whichever is easier to read. Nothing checks
+  whether a chosen colour stands out from the background.
+
+Narrow windows (2026-12-23, web only, nothing to set in the template):
+
+- A `split` with panes side by side puts them one below the other while it is narrower than 600 px
+  itself, and back when there is room again. That also happens in a narrow dialog or pane. The divider
+  stays movable and each pane scrolls on its own; without `grow` the stacked split is 400 px high.
+- `view` keeps the ratio of the wide layout only; moving the divider while stacked is not remembered.
+- Table columns without `width` are at least 100 px wide, in wide windows too. If the columns do not fit,
+  the table scrolls sideways.
 
 Remembered view (2026-12-22):
 

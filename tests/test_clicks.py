@@ -472,6 +472,90 @@ class ClickTest(unittest.TestCase):
         self.assertEqual(self.app.get("me.view.s"), {"ratio": 7})
         self.expect()
 
+    # ---- narrow windows (R14.29) ----
+
+    def resize(self, width):
+        self.addCleanup(self.ff.call, "WebDriver:SetWindowRect", {"width": 1200, "height": 900})
+        self.ff.call("WebDriver:SetWindowRect", {"width": width, "height": 900})
+
+    def test_narrow_split_view_is_stacked_and_remembers_only_the_wide_ratio(self):
+        split = {"type": "split", "id": "s", "grow": 1, "ratio": 0.5, "view": "{me.view.s}",
+                 "children": [{"type": "text", "id": "a", "text": "a"}, {"type": "text", "id": "b", "text": "b"}]}
+        self.show([split], {"me": {"view": {"s": {"ratio": 0.3}}}})
+        look = "const s = document.querySelector('wa-split-panel'); return [s.orientation, Math.round(s.position)]"
+        def looks(*expected):
+            until(lambda: self.ff.js(look) == list(expected), f"{expected}, got {self.ff.js(look)}")
+        tops = "return ['a', 'b'].map((id) => document.querySelector(`[data-uk=${id}]`).getBoundingClientRect().top)"
+        looks("horizontal", 30)
+        self.resize(500)
+        looks("vertical", 50)
+        self.assertLess(*self.ff.js(tops))
+        divider = "document.querySelector('wa-split-panel').divider"
+        self.drag(divider, 0, self.ff.js("return document.querySelector('wa-split-panel').offsetHeight") / 5)
+        looks("vertical", 70)
+        self.app.set("me.view.s", {"ratio": 0.4})  # another window
+        time.sleep(0.3)
+        looks("vertical", 70)
+        self.assertEqual(self.app.get("me.view.s"), {"ratio": 0.4})
+        self.resize(1200)
+        looks("horizontal", 40)
+        self.assertEqual(*self.ff.js(tops))
+
+    def test_columns_of_a_narrow_table_keep_a_readable_width(self):
+        columns = [{"key": k, "title": k} for k in "abcdef"] + [{"key": "g", "title": "g", "width": 50}]
+        self.show([{**self.TABLE, "columns": columns}], {"rows": self.ROWS, "sel": None})
+        self.resize(500)
+        for key in "abcdef":
+            self.width(key, 100)
+        self.width("g", 50)
+        self.assertGreater(*self.ff.js("const h = document.querySelector('.tabulator-tableholder'); return [h.scrollWidth, h.clientWidth]"))
+
+    # ---- free colours (R14.30) ----
+
+    def test_table_badges_take_their_colours_from_the_state(self):
+        def setup(app):
+            @app.rows("p")
+            def rows(offset, count, sort):
+                return 2, [{"id": 1, "tag": "work"}, {"id": 2, "tag": ["home", "gone"]}]
+        columns = [{"key": "tag", "title": "Tag", "badges": "{colors}"}]
+        self.show([{"type": "table", "id": "t", "rows": "{rows}", "columns": columns},
+                   {"type": "table", "id": "p", "paged": True, "columns": columns}],
+                  {"colors": {"work": "#3366cc", "home": "success", "gone": "url(x)"},
+                   "rows": [{"id": 1, "tag": "work"}, {"id": 2, "tag": ["home", "gone"]}]}, setup)
+        borders = """return [...document.querySelectorAll(arguments[0])].map((b) => getComputedStyle(b).borderColor)"""
+        named = "const v = document.documentElement; return ['success', 'muted'].map((n) => { const d = document.createElement('i'); d.style.color = `var(--uk-${n})`; v.append(d); const c = getComputedStyle(d).color; d.remove(); return c; })"
+        success, muted = self.ff.js(named)
+        for table in "tp":
+            until(lambda: self.ff.js(borders, uk(table, ".uk-badge")) == ["rgb(51, 102, 204)", success, muted], f"colours in {table}")
+        self.app.set("colors", {"gone": "#ff0000"})
+        for table in "tp":
+            until(lambda: self.ff.js(borders, uk(table, ".uk-badge")) == [muted, muted, "rgb(255, 0, 0)"], f"new colours in {table}")
+
+    def test_color_field_writes_only_what_was_picked(self):
+        self.show([
+            {"type": "input", "id": "c", "label": "Colour", "kind": "color", "value": "{c}", "on_change": "c"},
+            {"type": "input", "id": "l", "label": "Live", "kind": "color", "value": "{l}", "live": True, "on_change": "l"},
+            {"type": "button", "id": "go", "text": "Go", "on_click": "go", "validate": True},
+        ], {"c": None, "l": "#ff8800"})
+        shown = "return document.querySelector(arguments[0]).shadowRoot.querySelector('input').value"
+        until(lambda: self.ff.js(shown, uk("l", "wa-input")) == "#ff8800", "the colour of the state")
+        self.assertEqual(self.ff.js(shown, uk("c", "wa-input")), "#000000")
+        self.ff.click(uk("go"))
+        self.expect(("go", {}))
+        self.assertIsNone(self.app.get("c"))
+        # the picker belongs to the system, so only what it does to the field is played here
+        pick = """const field = document.querySelector(arguments[0]).shadowRoot.querySelector('input');
+            field.value = arguments[1];
+            field.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+            if (arguments[2]) field.dispatchEvent(new Event('change', { bubbles: true }))"""
+        self.ff.js(pick, uk("c", "wa-input"), "#3366cc", True)
+        self.expect(("c", {"value": "#3366cc"}))
+        self.state("c", "#3366cc")
+        self.ff.js(pick, uk("l", "wa-input"), "#00ff00", False)
+        self.expect(("l", {"value": "#00ff00"}))
+        self.app.set("c", "#111111")
+        until(lambda: self.ff.js(shown, uk("c", "wa-input")) == "#111111", "the application's colour")
+
     def test_view_is_back_after_a_restart_of_the_application(self):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "view.json"
@@ -1022,7 +1106,7 @@ class ClickTest(unittest.TestCase):
     # every word that may be in the file, apart from "<browser> <number>"
     DIAG_WORDS = set("""uikit renderer browser os window build tables inputs entries script connected init built shown elements
         table rows columns input type longest_ms t kind element no drawn_ms answer_ms kb ms code error file line
-        web Linux 0.15.0 action message rows_request connection_lost text button entry submit select patch notify
+        web Linux 0.16.0 action message rows_request connection_lost text button entry submit select patch notify
         TypeError other uikit bad_message""".split())
 
     def diagnostics(self):

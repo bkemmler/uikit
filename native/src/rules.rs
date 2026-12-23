@@ -231,7 +231,7 @@ pub fn expand(node: &J, list: &str, index: usize, outer: &[J]) -> J {
 
 /// Text of a table cell as the filter and the CSV file see it.
 fn cell_text(column: &J, v: Option<&J>) -> String {
-    if !column["badges"].is_object() {
+    if column["badges"].is_null() {
         return show(v);
     }
     crate::badges(v, &J::Null).into_iter().map(|(text, _)| text).collect::<Vec<_>>().join(", ")
@@ -497,7 +497,7 @@ mod tests {
     #[test]
     fn csv_as_in_the_web() {
         // as the csv test in tests/test_core.mjs; the tree is flat already here
-        let cols = json!([{"key": "a"}, {"key": "on", "edit": "checkbox"}, {"key": "tags", "badges": {}}]);
+        let cols = json!([{"key": "a"}, {"key": "on", "edit": "checkbox"}, {"key": "tags", "badges": "{colors}"}]);
         let cols: Vec<&J> = cols.as_array().unwrap().iter().collect();
         let rows = [
             json!({"a": "x;\"y\"", "on": true, "tags": ["p", "q"]}), json!({"a": "=1+1", "on": false}), json!({"a": -5, "tags": "@me"}),

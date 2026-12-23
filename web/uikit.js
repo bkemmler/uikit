@@ -581,13 +581,15 @@ const ELEMENTS = {
 
   split(el, scope) {
     const split = h('wa-split-panel', '', { orientation: el.orientation ?? 'horizontal' });
+    let stacked = false; // R14.29: too narrow for two panes side by side
     const place = () => {
-      const { ratio } = viewOf(el);
+      const { ratio } = stacked ? {} : viewOf(el);
       split.position = (typeof ratio === 'number' && ratio >= 0.1 && ratio <= 0.9 ? ratio : el.ratio ?? 0.5) * 100;
     };
     if (el.view) {
-      watch([core.bindingPath(el.view)], place);
+      watch([core.bindingPath(el.view)], () => stacked || place());
       const save = () => {
+        if (stacked) return; // a height is no width to remember
         const { position } = split;
         if (!(position > 0 && position < 100)) return; // collapsed: only in this window, Enter opens it again
         const ratio = Math.round(Math.max(10, Math.min(90, position)) * 10) / 1000;
@@ -599,6 +601,16 @@ const ELEMENTS = {
       split.addEventListener('keydown', (e) => { if (onDivider(e)) start = split.position; }, true);
       split.addEventListener('keyup', (e) => onDivider(e) && save());
     } else place();
+    if (split.orientation === 'horizontal') {
+      new ResizeObserver(() => {
+        const width = split.offsetWidth;
+        if (!width || (width < 600) === stacked) return; // no width: in a hidden tab
+        stacked = !stacked;
+        split.orientation = stacked ? 'vertical' : 'horizontal';
+        split.classList.toggle('uk-stacked', stacked);
+        place();
+      }).observe(split);
+    }
     el.children.forEach((child, i) => {
       const pane = h('div', 'uk-pane', { slot: i ? 'end' : 'start' });
       pane.append(render(child, scope));
@@ -774,7 +786,7 @@ const ELEMENTS = {
         if (ctx.navs[el.navigates]?.(e.key)) e.preventDefault();
       });
     }
-    if (!multi) {
+    if (!multi && el.kind !== 'color') { // there Enter opens the picker
       ctl.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter') return;
         commit();
@@ -992,7 +1004,7 @@ const ELEMENTS = {
           return box;
         };
       }
-      const show = c.badges ? badgeCell(c.badges) : lines > 1 && lineCell;
+      const show = c.badges ? badgeCell(c) : lines > 1 && lineCell;
       if (!c.on_click) return show;
       return (cell) => {
         if ((cell.getValue() ?? '') === '') return ''; // an empty cell is no button
@@ -1070,11 +1082,20 @@ const ELEMENTS = {
       disabled: () => it.enabled !== undefined && !core.cond(it.enabled, ctx.state),
       ...(it.items ? { menu: menu(it.items, k) } : { action: () => click(el, it, { row_key: k }) }),
     }));
-    const badgeCell = (map) => (cell) => {
+    const badgeCell = (c) => (cell) => {
       const box = h('span', 'uk-badges');
-      box.append(...core.badges(cell.getValue(), map).map((b) => h('span', `uk-badge uk-badge-${b.color}`, { textContent: b.text })));
+      box.append(...core.badges(cell.getValue(), typeof c.badges === 'string' ? read(c.badges) : c.badges).map((b) => {
+        const free = b.color.startsWith('#');
+        const badge = h('span', free ? 'uk-badge' : `uk-badge uk-badge-${b.color}`, { textContent: b.text });
+        if (free) badge.style.setProperty('--c', b.color);
+        return badge;
+      }));
       return box; // a node, so a cell value is never parsed as HTML
     };
+    const maps = el.columns.map((c) => c.badges).filter((m) => typeof m === 'string').map(core.bindingPath);
+    // the loaded rows of a paged table stay, they only get their colours again
+    const recolour = () => list().forEach((row) => row.reformat());
+    if (maps.length) watch(maps, () => hold(el.paged ? recolour : reload));
 
     // shortcut: a paged table loads its pages one after the other while scrolling (no jump to
     // row 80,000 without loading what is before it); replace by a windowed model if a project needs it.
@@ -1124,7 +1145,7 @@ const ELEMENTS = {
         const tr = line('td', (c) => {
           const v = data[c.key];
           if (c.edit === 'checkbox') return v ? '☑' : '☐';
-          return c.badges ? badgeCell(c.badges)({ getValue: () => v }) : String(v ?? '');
+          return c.badges ? badgeCell(c)({ getValue: () => v }) : String(v ?? '');
         });
         if (el.tree && tr.firstChild) tr.firstChild.style.paddingInlineStart = `${depth(row) * 1.5 + 0.25}rem`;
         return tr;
@@ -1161,6 +1182,7 @@ const ELEMENTS = {
           title: c.key,
           titleFormatter: () => document.createTextNode(T(c.title)), // a node, so the title is never parsed as HTML
           width: widthOf(c),
+          minWidth: c.width ? 40 : 100, // R14.29: the table scrolls sideways instead; 40 is Tabulator's own
           hozAlign: align[c.align],
           headerHozAlign: align[c.align],
           headerSort: !!c.sortable,
@@ -1227,7 +1249,7 @@ const ELEMENTS = {
     const spoken = (row) => el.columns.filter((c) => c.visible === undefined || core.cond(c.visible, ctx.state)).map((c) => {
       const v = row.getData()[c.key];
       if (c.edit === 'checkbox') return v ? T(c.title) : '';
-      return c.badges ? core.badges(v, c.badges).map((b) => b.text).join(' ') : String(v ?? '');
+      return c.badges ? core.badges(v, {}).map((b) => b.text).join(' ') : String(v ?? '');
     }).filter(Boolean).join(', ');
 
     // Arrow and page keys move the selection; also from an input with navigates (ctx.navs).

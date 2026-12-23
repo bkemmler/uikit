@@ -230,7 +230,15 @@ fn shown_tab(active: usize, visible: &[bool]) -> Option<usize> {
     }
 }
 
-/// Marks of a table cell as (text, colour name); same rule as badges() in web/core.js (R3.21).
+/// A free colour `#rrggbb` (R14.30); None for anything else.
+fn hex(text: &str) -> Option<egui::Color32> {
+    let digits = text.strip_prefix('#')?;
+    let ok = digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit());
+    ok.then(|| egui::Color32::from_hex(text).ok()).flatten()
+}
+
+/// Marks of a table cell as (text, colour name or `#rrggbb`); same rule as badges() in web/core.js
+/// (R3.21). The map may come from the state: what is no colour there is neutral.
 fn badges(value: Option<&J>, map: &J) -> Vec<(String, String)> {
     let items = match value {
         Some(J::Array(list)) => list.iter().collect(),
@@ -242,7 +250,8 @@ fn badges(value: Option<&J>, map: &J) -> Vec<(String, String)> {
         .filter(|v| !v.is_null() && *v != "")
         .map(|v| {
             let text = rules::show(Some(v));
-            let color = map[text.as_str()].as_str().unwrap_or("neutral").to_string();
+            let known = |c: &&str| matches!(*c, "primary" | "success" | "warning" | "danger") || hex(c).is_some();
+            let color = map[text.as_str()].as_str().filter(known).unwrap_or("neutral").to_string();
             (text, color)
         })
         .collect()
@@ -2125,34 +2134,39 @@ impl Rt {
         let mut text = self.text.remove(&n).unwrap_or_default();
         let mut date = (el["kind"] == "date").then(|| picker_date(&text));
         let mut picked = false;
+        let is_color = el["kind"] == "color";
         let response = ui
             .vertical(|ui| {
-                let caption = label.map(|l| ui.label(l).id);
-                let rows = el["rows"].as_u64().map_or(4, |r| r as usize); // 4: egui's default
-                let edit = if multiline { egui::TextEdit::multiline(&mut text).desired_rows(rows) } else { egui::TextEdit::singleline(&mut text) };
-                let edit = edit.id(id).password(el["kind"] == "password" || el["secret"] == true).hint_text(hint);
-                let edit = edit.align(egui::Align2([align(el).unwrap_or(egui::Align::Min), egui::Align::Min]));
-                let response = match date.as_mut() {
-                    Some(date) => ui
-                        .horizontal(|ui| {
-                            // field and icon button together as wide as any other field: wider, they would
-                            // widen a grid column and with it everything below
-                            let icon = egui::WidgetText::from(" 📆").into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button);
-                            let button = icon.size().x + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x;
-                            let width = ui.spacing().text_edit_width.min(ui.available_width()) - button;
-                            let response = ui.add(edit.desired_width(width.max(40.0)));
-                            let salt = format!("date{n}");
-                            // the date is in the field already; the button shows the icon only (format "")
-                            let button = egui_extras::DatePickerButton::new(date).id_salt(&salt).calendar_week(false).format("");
-                            picked = ui.add(button).changed();
-                            response
-                        })
-                        .inner,
-                    None => ui.add(edit),
+                let caption = label.as_ref().map(|l| ui.label(l).id);
+                let response = if is_color {
+                    ui.push_id(("color", n), |ui| color_button(ui, label.as_deref(), &mut text)).inner
+                } else {
+                    let rows = el["rows"].as_u64().map_or(4, |r| r as usize); // 4: egui's default
+                    let edit = if multiline { egui::TextEdit::multiline(&mut text).desired_rows(rows) } else { egui::TextEdit::singleline(&mut text) };
+                    let edit = edit.id(id).password(el["kind"] == "password" || el["secret"] == true).hint_text(hint);
+                    let edit = edit.align(egui::Align2([align(el).unwrap_or(egui::Align::Min), egui::Align::Min]));
+                    match date.as_mut() {
+                        Some(date) => ui
+                            .horizontal(|ui| {
+                                // field and icon button together as wide as any other field: wider, they would
+                                // widen a grid column and with it everything below
+                                let icon = egui::WidgetText::from(" 📆").into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button);
+                                let button = icon.size().x + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x;
+                                let width = ui.spacing().text_edit_width.min(ui.available_width()) - button;
+                                let response = ui.add(edit.desired_width(width.max(40.0)));
+                                let salt = format!("date{n}");
+                                // the date is in the field already; the button shows the icon only (format "")
+                                let button = egui_extras::DatePickerButton::new(date).id_salt(&salt).calendar_week(false).format("");
+                                picked = ui.add(button).changed();
+                                response
+                            })
+                            .inner,
+                        None => ui.add(edit),
+                    }
                 };
                 let own = self.errors.get(&n).filter(|m| !m.is_empty()).cloned();
                 if let Some(message) = own.or((!app_error.is_empty()).then_some(app_error)) {
-                    error_text(ui, id, &message);
+                    error_text(ui, response.id, &message);
                 }
                 // so a screen reader reads the label with the field
                 match caption {
@@ -2165,8 +2179,9 @@ impl Rt {
             text = date.to_string(); // ISO, as the web date field stores it
         }
         self.text.insert(n, text);
-        if picked {
-            self.commit(n, el); // the same path as a typed date
+        // the same path as a typed date; a colour when the mouse button is up again, not at every step of a drag
+        if picked || (is_color && !ui.input(|i| i.pointer.any_down())) {
+            self.commit(n, el);
         }
         if let Some((key, table)) = nav.zip(nodes.iter().position(|x| x.el["type"] == "table" && x.el["id"] == el["navigates"])) {
             self.navigate(table, key, nodes);
@@ -2183,7 +2198,7 @@ impl Rt {
         }
         if response.lost_focus() {
             self.commit(n, el);
-            if !multiline && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            if !multiline && !is_color && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 self.submit(n, nodes);
             }
         }
@@ -2366,7 +2381,19 @@ impl Rt {
 
     fn table(&mut self, ui: &mut egui::Ui, n: usize, nodes: &[Node]) {
         let el = &nodes[n].el;
-        let columns = self.columns(el);
+        // R14.30: badge colours from the state are looked up here, cell() only knows the map
+        let resolved: Vec<J> = self
+            .columns(el)
+            .into_iter()
+            .map(|c| {
+                let mut c = c.clone();
+                if let Some(path) = rules::binding(&c, "badges") {
+                    c["badges"] = rules::get(&self.state, &path).cloned().unwrap_or(J::Null);
+                }
+                c
+            })
+            .collect();
+        let columns: Vec<&J> = resolved.iter().collect();
         let titles: Vec<String> = columns.iter().map(|c| self.txt(&c["title"])).collect();
         let key = row_key(el);
         let selected = self.selected(n, el);
@@ -2786,6 +2813,25 @@ fn edit_cell(ui: &mut egui::Ui, title: &str, e: &mut Edit) {
     (e.fresh, e.drawn) = (false, true);
 }
 
+/// The button of a `color` field with egui's picker (R14.30); black while `text` is no colour, which
+/// then stays as it is until somebody picks one.
+fn color_button(ui: &mut egui::Ui, label: Option<&str>, text: &mut String) -> egui::Response {
+    let [r, g, b, _] = hex(text).unwrap_or(egui::Color32::BLACK).to_array();
+    let mut rgb = [r, g, b];
+    let response = ui.color_edit_button_srgb(&mut rgb);
+    if response.changed() {
+        *text = format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]);
+    }
+    let _ = ui.ctx().accesskit_node_builder(response.id, |node| {
+        // egui names every such button "Color"
+        if let Some(label) = label {
+            node.set_label(label);
+        }
+        node.set_value(text.as_str());
+    });
+    response
+}
+
 /// One table cell: plain text, marks (badges), a checkbox, a button or the open field, aligned as
 /// the column says. Some when its checkbox (the new value) or button (null) was used.
 fn cell(ui: &mut egui::Ui, column: &J, title: &str, data: &J, palette: &J, lines: usize, edit: Option<&mut Edit>) -> Option<J> {
@@ -2821,8 +2867,13 @@ fn cell(ui: &mut egui::Ui, column: &J, title: &str, data: &J, palette: &J, lines
         Some(map) => {
             for (text, tint) in badges(data.get(key), map) {
                 let name = if tint == "neutral" { "border" } else { tint.as_str() };
-                let fill = color(&palette[name]);
-                let bright = 299 * fill.r() as u32 + 587 * fill.g() as u32 + 114 * fill.b() as u32 > 150_000;
+                let free = hex(&tint);
+                let fill = free.unwrap_or_else(|| color(&palette[name]));
+                let bright = match free {
+                    // nobody checked a free colour: the ink that contrasts more (WCAG luminance)
+                    Some(c) => egui::Rgba::from(c).intensity() > 0.179,
+                    None => 299 * fill.r() as u32 + 587 * fill.g() as u32 + 114 * fill.b() as u32 > 150_000,
+                };
                 let ink = if bright { egui::Color32::BLACK } else { egui::Color32::WHITE };
                 let mark = egui::RichText::new(&text).color(ink);
                 if button {
@@ -3357,6 +3408,46 @@ mod tests {
         assert_eq!(pairs(json!("online")), ["online:success"]);
         assert_eq!(pairs(json!(["offline", null, "", "x", 3])), ["offline:danger", "x:neutral", "3:neutral"]);
         assert!(pairs(json!(null)).is_empty() && badges(None, &map).is_empty());
+        // R14.30: free colours; what is no colour, or no map at all, is neutral
+        let free = json!({"a": "#3366cc", "b": "#36c", "c": "pink", "d": 5, "e": "#aéaaa", "f": "#+1+1+1"});
+        let colors = |map: &J| badges(Some(&json!(["a", "b", "c", "d", "e", "f"])), map).into_iter().map(|(_, c)| c).collect::<Vec<_>>();
+        assert_eq!(colors(&free), ["#3366cc", "neutral", "neutral", "neutral", "neutral", "neutral"]);
+        for map in [json!(null), json!("red"), json!([1])] {
+            assert_eq!(colors(&map), ["neutral"; 6]);
+        }
+    }
+
+    /// R14.30: marks take their colours from the state.
+    #[test]
+    fn badges_with_colours_from_the_state_are_shown() {
+        let table = json!({"type": "table", "id": "t", "rows": "{rows}", "columns": [{"key": "kind", "title": "Kind", "badges": "{colors}"}]});
+        for colors in [json!({"work": "#3366cc"}), json!(null)] {
+            let (h, _sent) = shown(json!([table]), json!({"rows": [{"id": 1, "kind": ["work", "home"]}], "colors": colors}));
+            seen(&h, "work");
+            seen(&h, "home");
+        }
+    }
+
+    /// R14.30: opening the picker writes nothing, a picked colour arrives as `#rrggbb`.
+    #[test]
+    fn color_field_writes_only_what_was_picked() {
+        let (mut h, sent) = shown(
+            json!([{"type": "input", "id": "c", "label": "Colour", "kind": "color", "value": "{c}", "on_change": "picked"}]),
+            json!({"c": null}),
+        );
+        h.get_by_role(egui::Role::ColorWell).click();
+        h.run();
+        assert!(told(&sent).is_empty());
+        // the red value of the picker, typed
+        h.get_all_by_role(egui::Role::SpinButton).next().expect("the picker is open").click();
+        h.run();
+        h.event(egui::Event::Text("51".into()));
+        h.run();
+        press(&mut h, egui::Key::Enter);
+        let got = told(&sent);
+        let color = got.first().and_then(|m| m[2].as_str()).expect("a change").to_string();
+        assert!(hex(&color).is_some() && color.ends_with("0000") && color != "#000000", "{color}");
+        assert_eq!(got[..2], [json!(["change", "c", color]), json!(["picked", {"value": color}])]);
     }
 
     #[test]

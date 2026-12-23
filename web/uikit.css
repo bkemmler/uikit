@@ -119,6 +119,7 @@ wa-tab-panel::part(base) { flex: 1 1 0; min-height: 0; display: flex; flex-direc
 
 /* --- split ------------------------------------------------------------ */
 wa-split-panel { min-height: 200px; --min: 10%; --max: 90%; }
+wa-split-panel.uk-stacked { height: 400px; min-height: 400px; } /* R14.29: panes one below the other share what grow gives, or this */
 .uk-pane { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; overflow: auto; padding: var(--uk-s); }
 .uk-pane:focus-visible { outline: 2px solid var(--uk-focus); outline-offset: -2px; }
 .uk-pane > * { flex: 1 0 auto; min-height: 0; } /* fills the pane, so children with grow (tables) get its height */
@@ -206,7 +207,7 @@ wa-dialog > .uk-column { position: relative; } /* a table's menu is placed in it
 .uk-print { display: none; }
 @media print {
   /* nothing scrolls or fills a height: everything is as long as its content */
-  html, body, #app, .uk-window, .uk-pane { height: auto; overflow: visible; }
+  html, body, #app, .uk-window, .uk-pane, wa-split-panel.uk-stacked { height: auto; overflow: visible; }
   body { background: #fff; print-color-adjust: exact; }
   .uk-body, wa-tab-group::part(body), wa-dialog::part(body) { overflow: visible; }
   /* blocks with margins: browsers break nested flex columns badly (Firefox adds dozens of empty pages) */

@@ -131,10 +131,12 @@ export function suggest(list, typed) {
 }
 
 // Badges of a table cell: [{text, color}]. A list cell gives one badge per entry, an empty cell none.
+// The map may come from the state (R14.30): what is no colour there is neutral.
+const COLOR = /^(neutral|primary|success|warning|danger|#[0-9a-fA-F]{6})$/;
 export function badges(value, map) {
   const items = Array.isArray(value) ? value : [value];
-  return items.filter((v) => v !== undefined && v !== null && v !== '')
-    .map((v) => ({ text: String(v), color: Object.hasOwn(map, String(v)) ? map[String(v)] : 'neutral' }));
+  const colorOf = (key) => (Object.hasOwn(map ?? {}, key) && COLOR.test(map[key]) ? String(map[key]) : 'neutral');
+  return items.filter((v) => v !== undefined && v !== null && v !== '').map((v) => ({ text: String(v), color: colorOf(String(v)) }));
 }
 
 // Text of a table cell as the filter and the CSV file see it.

@@ -106,10 +106,23 @@ class BrokenTemplates(unittest.TestCase):
         self.assertProblem(d, "ui.no_such_switch", state=STATE)
         self.assertProblem(d, "y_labels key 'high' is not a number")
         # schema problems end the check, so they get their own run
-        by_id["devices"]["columns"][2]["badges"]["online"] = "pink"
+        by_id["devices"]["columns"][2]["badges"] = {"online": "pink"}
         by_id["vendor"]["suggestions"] = "vendors"
-        self.assertProblem(d, "badges.online: must be one of")
+        self.assertProblem(d, "badges.online: 'pink' does not match")
         self.assertProblem(d, "suggestions: 'vendors' does not match")
+
+    def test_free_colours(self):
+        def doc(badges):
+            return {"uikit": 1, "root": {"type": "window", "title": "x", "children": [
+                {"type": "input", "label": "C", "kind": "color", "value": "{color}"},
+                {"type": "table", "label": "T", "rows": "{rows}", "columns": [{"key": "a", "title": "A", "badges": badges}]}]}}
+        state = {"color": "#3366cc", "rows": [], "colors": {"work": "#3366cc"}}
+        for good in ({"work": "#3366CC", "home": "success"}, "{colors}"):
+            self.assertEqual(check(doc(good), state=state), [])
+        for bad in ("#36c", "#3366cc80", "3366cc", "red"):
+            self.assertProblem(doc({"work": bad}), f"badges.work: '{bad}' does not match")
+        self.assertProblem(doc("colors"), "badges: 'colors' does not match")
+        self.assertProblem(doc("{colours}"), "colours", state=state)
 
     def test_stat_active_and_tab_conditions(self):
         d = broken()

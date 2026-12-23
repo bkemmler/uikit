@@ -138,6 +138,13 @@ test('badges: one per list entry, unknown values neutral, empty cell none', () =
   assert.deepEqual(core.badges('constructor', map), [{ text: 'constructor', color: 'neutral' }]); // no inherited keys
 });
 
+test('badges: free colours, and a map from the state may hold anything', () => {
+  const colors = (map) => core.badges(['a'], map)[0].color;
+  assert.equal(colors({ a: '#33AAcc' }), '#33AAcc');
+  for (const bad of ['red', '#36c', '#3366cc80', '#3366cc;x', 'Primary', '', 5, null, {}, []]) assert.equal(colors({ a: bad }), 'neutral');
+  for (const map of [undefined, null, 'a', 5, [], {}]) assert.equal(colors(map), 'neutral');
+});
+
 test('filterRows: every word in some column, shown text, no checkbox columns, tree keeps the rows above', () => {
   const cols = [{ key: 'name' }, { key: 'tags', badges: { lab: 'primary' } }, { key: 'on', edit: 'checkbox' }];
   const rows = [{ id: 1, name: 'Größe A', tags: ['lab', 'old'], on: true }, { id: 2, name: 'b 12', tags: null, on: true, note: 'lab' }];
