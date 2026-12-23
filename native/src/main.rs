@@ -3860,16 +3860,17 @@ mod tests {
     /// R14.31
     #[test]
     fn tooltips_show_on_texts_and_fields() {
-        for el in [
-            json!({"type": "text", "text": "here", "tooltip": "{tip}"}),
-            json!({"type": "stat", "text": "here", "label": "x", "tooltip": "{tip}"}),
-            json!({"type": "input", "id": "i", "value": "{v}", "tooltip": "{tip}"}),
-            json!({"type": "select", "id": "s", "value": "{v}", "options": [{"value": "here"}], "tooltip": "{tip}"}),
+        // fields with a label: without one egui makes the tooltip their accessible name, there before the pointer is
+        for (el, role) in [
+            (json!({"type": "text", "text": "here", "tooltip": "{tip}"}), None),
+            (json!({"type": "stat", "text": "here", "label": "x", "tooltip": "{tip}"}), None),
+            (json!({"type": "input", "id": "i", "label": "x", "value": "{v}", "tooltip": "{tip}"}), Some(egui::Role::TextInput)),
+            (json!({"type": "select", "id": "s", "label": "x", "value": "{v}", "options": [{"value": "here"}], "tooltip": "{tip}"}), Some(egui::Role::ComboBox)),
         ] {
             let (mut h, _sent) = shown(json!([el.clone()]), json!({"v": "here", "tip": "more about it"}));
             let there = |h: &Harness<'static, Rt>| h.query_by_label("more about it").or_else(|| h.query_by_value("more about it")).is_some();
             assert!(!there(&h), "{el}");
-            let at = seen(&h, "here").rect().center();
+            let at = role.map_or_else(|| seen(&h, "here"), |r| h.get_by_role(r)).rect().center();
             h.hover_at(at);
             h.run_steps(8);
             assert!(there(&h), "{el}");
@@ -3882,7 +3883,7 @@ mod tests {
         use egui::{Key, Modifiers};
         let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
         let field = |more: J| {
-            let mut el = json!({"type": "input", "id": "m", "kind": "multiline", "value": "{m}", "on_submit": "send"});
+            let mut el = json!({"type": "input", "id": "m", "label": "Text", "kind": "multiline", "value": "{m}", "on_submit": "send"});
             el.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
             let (mut h, sent) = shown(json!([el]), json!({"m": "", "quick": true}));
             h.get_by_role(egui::Role::MultilineTextInput).click();
@@ -3925,7 +3926,8 @@ mod tests {
             assert_eq!(single_key(&json!(other)), None, "{other}");
         }
         let (mut h, sent) = shown(
-            json!([{"type": "input", "id": "i", "value": "{v}"}, {"type": "select", "id": "s", "value": "{s}", "options": [{"value": "x"}]}]),
+            json!([{"type": "input", "id": "i", "label": "Part", "value": "{v}"},
+                {"type": "select", "id": "s", "label": "Unit", "value": "{s}", "options": [{"value": "x"}]}]),
             json!({"v": "", "s": "x"}),
         );
         Rc::make_mut(&mut h.state_mut().nodes)[0].el["keys"] =
