@@ -9,7 +9,8 @@
 #     $app.On('count.up', { param($data, $app) $app.Set('count', $app.Get('count') + 1) })
 #     $app.Run()
 #
-# Version 0.6.0
+# Version 0.6.1
+# 0.6.1 - an '<area>.ended' handler may call Close(); no new run starts while the application ends
 # 0.6.0 - long runs: a handler named '<area>.ended' is called when a run is over
 # 0.5.0 - icon (browser tab, installable without token), NotifyDesktop
 # 0.4.0 - the renderer may write view (column widths, sorting, divider position)
@@ -461,11 +462,12 @@ class UikitApp {
     # log (last 200 lines of Write-Host and errors, @{ nr; line }), last (nr of the newest),
     # result (last output of the script or the error that ended it) and exit_code. $cancelFile: a
     # file the script looks for in its loop; CancelRun creates it. Returns $false and does nothing
-    # if a run in this area is still going. Call it from a handler: before Run() nothing
-    # catches Ctrl+C, which would then kill the script and leave pwsh hanging.
+    # if a run in this area is still going or the application is ending. Call it from a handler:
+    # before Run() nothing catches Ctrl+C, which would then kill the script and leave pwsh hanging.
     [bool] StartRun([string]$area, [string]$scriptPath, [System.Collections.IDictionary]$params, [string]$cancelFile) {
         if (-not $area) { throw 'area must not be empty' }
-        if ($this.Runs.ContainsKey($area)) { return $false }
+        # Stopped: Close() waits for all runs, a new one from an '.ended' handler would hold it up
+        if ($this.Stopped -or $this.Runs.ContainsKey($area)) { return $false }
         $file = (Resolve-Path -LiteralPath $scriptPath).ProviderPath
         if ($cancelFile) {
             $cancelFile = [System.IO.Path]::GetFullPath($cancelFile, (Get-Location -PSProvider FileSystem).ProviderPath)
@@ -519,6 +521,7 @@ class UikitApp {
     # Copy new log lines and progress of all runs into the state; end those that are over.
     hidden [void] PollRuns() {
         foreach ($area in @($this.Runs.Keys)) {
+            if (-not $this.Runs.ContainsKey($area)) { continue }   # an '.ended' handler called Close()
             $run = $this.Runs[$area]
             # before reading, so that nothing written last is lost
             $dead = $run.Process.Process.HasExited -and -not $run.Handle.IsCompleted

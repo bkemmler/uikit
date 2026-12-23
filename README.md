@@ -607,6 +607,7 @@ argument) Cancel stops the script hard.
 
 - The start state must contain the area. The library overwrites it at every start.
 - One run per area; a second start is refused. For parallel runs use two areas. No queue.
+  PowerShell also refuses a start while the application is ending (`StartRun` returns `$false`).
 - Everybody who has the window open sees the run, its log and its result. Log no secrets.
 - **A Python function that never looks at `run.cancelled` cannot be stopped.** The phase stays
   `cancelling` until it returns. If it calls a program with `subprocess`, end that program yourself.

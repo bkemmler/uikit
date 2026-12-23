@@ -386,6 +386,7 @@ try {
     $null = Wait-State 'jobs.code.running' $false
     $run = $script:app.Get('jobs.code')
     Assert-Equal @($run['phase'], $run['percent'], $run['status'], $run['result'], $run['exit_code']) @('failed', 0, 'how long?', 'partial.csv', 3) 'exit code not 0: failed'
+    Assert-Equal ((Get-Content -LiteralPath $logFile -Raw) -match "handler for 'jobs\.code\.ended' failed:[\s\S]*broken handler") $true 'an error in an ended handler is in the log'
     $null = Wait-State 'jobs.throws.running' $false
     $run = $script:app.Get('jobs.throws')
     Assert-Equal @($run['phase'], $run['result'], $run['exit_code'], $run['log'][0]['line']) @('failed', 'no connection', $null, 'ERROR: no connection') 'a script that throws: failed with its message'
@@ -411,6 +412,20 @@ try {
     $script:app.Close()
     Assert-Equal @($script:app.Get('run.phase'), ($watch.Elapsed.TotalSeconds -lt 5)) @('cancelled', $true) 'Close cancels a run and waits for it'
     Assert-Equal $script:app.Runs.Count 0 'no run is left'
+
+    # ended handlers while the application ends
+    $script:app.On('run.ended', { param($data, $app) $app.Set('seen', "restarted $($app.StartRun('next', (& $path 'deaf'), $null))") })
+    $null = $script:app.Start()
+    $null = $script:app.StartRun('run', (& $path 'deaf'), $null)
+    $script:app.Close()
+    Assert-Equal @($script:app.Get('seen'), $script:app.Runs.Count) @('restarted False', 0) 'no new run while closing'
+
+    foreach ($area in 'run', 'other') { $script:app.On("$area.ended", { param($data, $app) $app.Close() }) }
+    $null = $script:app.Start()
+    foreach ($area in 'run', 'other') { $null = $script:app.StartRun($area, (& $path 'code'), $null) }
+    foreach ($run in @($script:app.Runs.Values)) { $null = $run.Handle.AsyncWaitHandle.WaitOne(30000) }   # both are over in the same step
+    $script:app.Step(50)
+    Assert-Equal @($script:app.Runs.Count, $script:app.Get('run.phase'), $script:app.Get('other.phase')) @(0, 'failed', 'failed') 'an ended handler may call Close'
 } finally {
     if ($script:app) { $script:app.Close() }
     if ((Test-Path variable:folder) -and (Test-Path -LiteralPath $folder)) { Remove-Item -LiteralPath $folder -Recurse -Force }

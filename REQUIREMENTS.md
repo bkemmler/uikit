@@ -281,7 +281,7 @@ Kleinere Lücken aus den Projekten (OP14 bis OP18). Grill-Runde 2026-12-23, Vers
 
 Oberfläche für ein Windows-Skript (2026-12-23), Version 0.18.0.
 - 🔧 R14.36 Natives Programm für Windows (x64) und macOS (arm64): Schriften und Symbolzeichen des Systems, unter Windows eingebaute Zeitzonendaten. Gebaut wird über GitHub Actions (`.github/workflows/native.yml`, nur von Hand gestartet, danach Tests auf beiden Systemen) oder für Windows auf diesem Rechner mit MinGW. Nicht signiert. Unter Linux `cargo test` 64 von 64 grün; das Windows-Programm wurde hier mit MinGW gebaut (25 MB, braucht nur DLLs von Windows selbst). Noch nicht gestartet unter Windows; GitHub-Workflow und macOS noch nicht gelaufen.
-- ✅ R14.37 PowerShell: Ist ein Lauf zu Ende, ruft die Bibliothek (0.6.0) einen Handler `<bereich>.ended` auf. Ein Fehler darin landet im Log und stört die Anwendung nicht. Selbsttest grün.
+- ✅ R14.37 PowerShell: Ist ein Lauf zu Ende, ruft die Bibliothek (0.6.0) einen Handler `<bereich>.ended` auf. Ein Fehler darin landet im Log und stört die Anwendung nicht. Selbsttest grün. Behoben in 0.6.1: Der Handler darf `Close()` aufrufen, und während des Beendens startet kein neuer Lauf mehr (`StartRun` gibt `$false` zurück); beides und der Log-Eintrag sind im Selbsttest.
 
 ## Bewusst akzeptiert
 - Aufwand von Wochen bis Monaten und dauerhafte Pflege zweier Darstellungen.
