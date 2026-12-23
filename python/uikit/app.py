@@ -57,10 +57,19 @@ KEEP_DELAY = 1  # seconds from a change to its saving
 DOWNLOAD_TTL = 60  # seconds a download link stays valid; the browser fetches it at once
 RESERVED_PATHS = ("/", "/ws", "/login")
 NATIVE_NAME = "uikit-native.exe" if os.name == "nt" else "uikit-native"
-RESERVED_EVENTS = ("uikit.connect", "uikit.disconnect")  # only the library sends them
+RESERVED_EVENTS = ("uikit.connect", "uikit.disconnect", "uikit.link")  # only the library sends them
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 RUN_LINES = 200  # log lines of a long run kept in the state
 RUN_GRACE = 10  # seconds a cancelled run gets before the application ends without it
+
+
+def _link_params(params):
+    """The values of a direct link, or ValueError (without the values: it goes to the log)."""
+    if (not isinstance(params, dict) or len(params) > 20
+            or not all(isinstance(k, str) and k and isinstance(v, str) for k, v in params.items())
+            or sum(len(k) + len(v) for k, v in params.items()) > 2000):
+        raise ValueError("a link has at most 20 named strings, 2000 characters together")
+    return params
 
 
 def _is_me(path):
@@ -364,6 +373,7 @@ class App:
             log.warning("running without access token on %s", host)
         self._multi = bool(self.login or user_header)
         self._mine, self._langs = {}, {}  # per user: {"me": state}, language
+        self._links: dict[str | None, dict[str, str]] = {}  # per user (None without login): what the address shows
         self._handlers, self._rows, self._routes, self._downloads = {}, {}, {}, {}
         self._conns = set()
         self._runs: dict[str, Run] = {}  # by area, only while they run
@@ -588,6 +598,42 @@ class App:
             msg["timeout"] = timeout
         self._broadcast(msg, conns=self._user_conns())
 
+    def link(self, /, **params: str) -> None:
+        """Show these values in the address of the browser, /?view=tasks&task=123, as a new
+        history step in the tab that caused the handler; without values the address is / again.
+        Opening such an address, and Back and Forward, call the "uikit.link" handler. Only
+        identifiers, never contents: addresses end up in the logs of proxies. Values are strings.
+        With several users only inside a handler. The native program has no address: no effect."""
+        params, user = _link_params(params), self.user
+        if self._multi and user is None:
+            raise RuntimeError("link() with several users works only inside a handler")
+        with self._lock:
+            if params == self._links.get(user, {}):
+                return
+            self._links[user] = params
+            # a handler that corrects a link that was just opened replaces it, else Back would lead to it again
+            step = None if getattr(self._local, "opening", False) else getattr(self._local, "conn", None)
+            self._show_link(user, params, step)
+
+    def _show_link(self, user, params, step=None, skip=None):
+        """Send the address to the browser tabs of the user; only the tab `step` gets a history step."""
+        for conn in self._user_conns(user):
+            if conn.renderer == "web" and conn is not skip:
+                self._send(conn, {"type": "link", "params": params, "push": conn is step})
+
+    def _open_link(self, conn, params, skip=None):
+        """A link was opened, or Back or Forward used (the tab then has the address already: skip)."""
+        try:
+            params = _link_params(params)
+        except ValueError as e:
+            return log.warning("link from the renderer ignored: %s", e)  # never its values
+        if "uikit.link" not in self._handlers:
+            return None
+        with self._lock:
+            self._links[conn.user] = params
+            self._show_link(conn.user, params, skip=skip)
+        return self._reserved("uikit.link", dict(params))
+
     def refresh_rows(self, table_id: str) -> None:
         """Tell renderers that the rows of a paged table changed; they request them again.
         Inside a handler only those of the user who caused it (all without login)."""
@@ -773,6 +819,10 @@ class App:
         when it closes its connection, both with {"renderer": "web"|"native", "user": name or
         None}; the native program adds "geometry" {x, y, width, height} to "uikit.connect"
         (the window's on_close has it too). app.user is set, so app.set("me.role", ...) there reaches that user only.
+        "uikit.link" with the values of the address as strings when a link such as
+        /?view=tasks&task=123 is opened (after uikit.connect) and on Back and Forward; {} is the
+        plain address. Anybody can write such an address: check the values, also whether the
+        user may see that record, then set the state yourself. See link().
         Events from buttons and on_submit carry
         the content of secret inputs of the same window or dialog in data["secrets"][id];
         never log or store them."""
@@ -918,6 +968,8 @@ class App:
                 self._send(conn, {"type": "notify", "level": "error",
                                   "text": f"Internal error while loading '{table_id}'. See the application log."})
             self._send(conn, {"type": "rows", "id": table_id, "offset": offset, "total": total, "rows": list(rows)})
+        elif kind == "link":
+            self._open_link(conn, msg.get("params"), skip=conn)
         elif kind == "error":
             log.error("renderer reports %s: %s", msg.get("code"), msg.get("message"))
         else:
@@ -940,7 +992,14 @@ class App:
                         data = {"renderer": conn.renderer, "user": conn.user}
                         if conn.geometry:  # native: where the window is, to restore it later
                             data["geometry"] = conn.geometry
+                        link = msg.get("link") or {}
+                        # not after a mere reconnect: the state is newer than the address then
+                        opens = link and (msg.get("opened") is True or conn.user not in self._links)
                         self._reserved("uikit.connect", data)
+                        if opens:
+                            self._open_link(conn, link)
+                        elif conn.renderer == "web" and self._links.get(conn.user, link) != link:
+                            self._send(conn, {"type": "link", "params": self._links[conn.user], "push": False})
                 except ProtocolError as e:
                     log.warning("protocol error %s: %s", e.code, e)
                     conn.send({"type": "error", "code": e.code, "message": str(e)})
@@ -957,11 +1016,14 @@ class App:
     def _reserved(self, name, data):
         """Call the handler of a reserved event; they never reach "*"."""
         handler = self._handlers.get(name)
+        self._local.opening = True  # see link()
         try:
             if handler:
                 handler(data)
         except Exception:
             log.exception("handler for event %r failed", name)
+        finally:
+            self._local.opening = False
 
     # ---- server ---------------------------------------------------------------------
 
@@ -974,7 +1036,13 @@ class App:
             disable_nagle_algorithm = True  # else a body waits up to 40 ms behind its header, for each of ~150 files
 
             def log_message(self, fmt, *args):
-                log.debug("http %s", fmt % args)
+                # without the values of a direct link
+                log.debug("http %s", re.sub(r"\?.*?(?= HTTP/|$)", "?...", fmt % args, flags=re.DOTALL))
+
+            def to(self, path):
+                """This own path with the query of the request: the values of a direct link go along."""
+                query = urlsplit(self.path).query
+                return path + (f"?{query}" if query else "")
 
             def same_origin(self):
                 # a page from another site must not be able to talk to this application
@@ -1094,7 +1162,7 @@ class App:
                 if not sid:
                     return self.login_page(429 if problem == "locked" else 401, problem)
                 cookie = f"{cookie_name}={sid}; Path=/; HttpOnly; SameSite=Strict" + ("; Secure" if app.tls else "")
-                self.reply(303, headers=[("Location", "/"), ("Set-Cookie", cookie)])
+                self.reply(303, headers=[("Location", self.to("/")), ("Set-Cookie", cookie)])
 
             def do_GET(self):
                 path = urlsplit(self.path).path
@@ -1102,11 +1170,18 @@ class App:
                 if self.own_route("GET", path):  # does its own checks, also for the login
                     return
                 if app.login:
-                    if path == "/login":
-                        return self.login_page()
                     sid = self.session()
-                    if not app.login.user(sid):
-                        return self.send_error(401) if path == "/ws" else self.reply(303, headers=[("Location", "/login")])
+                    known = app.login.user(sid)
+                    if path == "/login":
+                        return self.reply(303, headers=[("Location", self.to("/"))]) if known else self.login_page()
+                    if not known:
+                        if path == "/ws":
+                            return self.send_error(401)
+                        if path == "/" and self.headers.get("Sec-Fetch-Site") == "cross-site":
+                            # a click on another site comes without the SameSite=Strict cookie; from this
+                            # page of our own the browser asks again with it, and /login never does this
+                            return self.reply(200, headers=[("Refresh", f"0; url={self.to('/login')}")])
+                        return self.reply(303, headers=[("Location", self.to("/login") if path == "/" else "/login")])
                 user = self.header_user()
                 if app.user_header and not user:  # the proxy did not log in: nothing to redirect to
                     return self.send_error(401)

@@ -412,6 +412,7 @@
         "rows": { "$ref": "#/$defs/binding" },
         "paged": { "type": "boolean" },
         "tree": { "type": "boolean", "description": "Rows may have children (a list of rows); the first column is indented and has an expand toggle. Collapsed at start. row_key must be unique over all levels. Not with paged." },
+        "lines": { "type": "integer", "minimum": 1, "maximum": 10, "description": "Lines of text every row has room for; longer text ends with an ellipsis. Default: 1." },
         "row_key": { "type": "string", "description": "Field that identifies a row. Default: id." },
         "selected": { "$ref": "#/$defs/binding", "description": "row_key value of the selected row." },
         "filter": { "$ref": "#/$defs/binding", "description": "Search text, usually the value of an input. Only rows in which every word occurs in some visible column are shown; upper and lower case are the same. Not with paged." },

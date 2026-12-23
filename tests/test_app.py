@@ -321,6 +321,80 @@ class AppTest(unittest.TestCase):
         self.assertIn(seen[-1][1], ids)
         self.assertEqual(seen[-1][0], "uikit.disconnect")
 
+    # ---- direct links (R14.28) ----
+
+    def links(self):
+        """Handlers for the link tests; returns what "uikit.link" got."""
+        seen = []
+        self.app.on("uikit.link")(lambda data: seen.append(data) or self.app.set("status.message", "opened"))
+        self.app.on("go")(lambda data: self.app.link(**data) or self.app.notify("done"))
+        return seen
+
+    def test_opened_link_reaches_the_application(self):
+        seen = self.links()
+        self.app.on("uikit.connect")(lambda data: seen.append("connect"))
+        c, _ = self.connected(link={"task": "12"}, opened=True)
+        self.assertEqual(c.recv(), {"type": "link", "params": {"task": "12"}, "push": False})
+        self.assertEqual(c.recv()["ops"], [{"path": "status.message", "value": "opened"}])
+        self.assertEqual(seen, ["connect", {"task": "12"}])
+        c.send({"type": "link", "params": {}})  # Back to the plain address
+        self.assertEqual(c.recv()["type"], "patch")  # this tab has the address already
+        self.assertEqual(seen[2:], [{}])
+
+    def test_reconnect_keeps_the_newer_state(self):
+        seen = self.links()
+        first, _ = self.connected(link={"task": "12"}, opened=False)  # the application was restarted: only the link is left
+        self.assertEqual([first.recv()["type"], first.recv()["type"]], ["link", "patch"])
+        first.send({"type": "event", "name": "go", "data": {"task": "13"}})
+        self.assertEqual([first.recv()["type"], first.recv()["type"]], ["link", "notify"])
+        for extra in ({"link": {"task": "12"}, "opened": False}, {"link": {}, "opened": True}):
+            c, _ = self.connected(**extra)
+            self.assertEqual(c.recv(), {"type": "link", "params": {"task": "13"}, "push": False})
+        self.assertEqual(seen, [{"task": "12"}])
+
+    def test_link_adds_a_step_only_in_the_tab_that_caused_it(self):
+        self.links()
+        a, _ = self.connected()
+        b, _ = self.connected()
+        n, _ = self.connected(renderer="native")
+        for _ in range(2):  # the second time nothing changes
+            a.send({"type": "event", "name": "go", "data": {"view": "tasks", "task": "ä&1"}})
+        self.assertEqual(a.recv(), {"type": "link", "params": {"view": "tasks", "task": "ä&1"}, "push": True})
+        self.assertEqual([a.recv()["type"], a.recv()["type"]], ["notify", "notify"])
+        self.assertEqual(b.recv(), {"type": "link", "params": {"view": "tasks", "task": "ä&1"}, "push": False})
+        self.assertEqual([c.recv()["type"] for c in (b, b, n, n)], ["notify"] * 4)  # nothing for the native program
+        self.app.link()  # outside a handler: no tab caused it
+        self.assertEqual(b.recv(), {"type": "link", "params": {}, "push": False})
+
+    def test_corrected_link_is_replaced(self):
+        self.app.on("uikit.link")(lambda data: self.app.link(view="tasks"))
+        c, _ = self.connected()
+        c.send({"type": "link", "params": {"view": "made-up"}})
+        self.assertEqual(c.recv(), {"type": "link", "params": {"view": "tasks"}, "push": False})
+
+    def test_bad_links_are_ignored_and_never_logged(self):
+        seen = self.links()
+        with self.assertLogs("uikit", level="DEBUG") as logs:
+            c, _ = self.connected(link={"task": "SECRET"}, opened=True)
+            c.recv(), c.recv()
+            for bad in ("SECRET", ["SECRET"], {"SECRET": 1}, {"": "SECRET"}, {"a": "SECRET" * 400},
+                        {f"SECRET{i}": "" for i in range(21)}):
+                c.send({"type": "link", "params": bad})
+            c.send({"type": "event", "name": "uikit.link", "data": {"task": "1"}})  # only the library sends it
+            self.assertEqual(c.recv()["type"], "error")
+            self.request("GET", "/?task=SECRET")
+        self.assertEqual(seen, [{"task": "SECRET"}])
+        self.assertEqual(sum("link from the renderer ignored" in line for line in logs.output), 6)
+        self.assertNotIn("SECRET", "\n".join(logs.output))
+        for bad in ({"task": 12}, {"a": "x" * 2000}):
+            with self.assertRaises(ValueError):
+                self.app.link(**bad)
+
+    def test_link_without_a_handler_changes_nothing(self):
+        c, _ = self.connected(link={"task": "12"}, opened=True)
+        self.app.notify("next")
+        self.assertEqual(c.recv()["type"], "notify")
+
     def test_download_expires_and_skips_the_native_renderer(self):
         import uikit.app as module
         n, _ = self.connected(renderer="native")

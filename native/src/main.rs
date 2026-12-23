@@ -2402,6 +2402,9 @@ impl Rt {
         let row_height = self.theme["row_height"].as_f64().unwrap_or(28.0) as f32;
         // 240 px with the header as `.uk-table` in the web; a growing table fills what its row or column gave it
         let header = row_height + 4.0;
+        // R14.27: every row has room for this many lines
+        let lines = el["lines"].as_u64().unwrap_or(1).max(1) as usize;
+        let row_height = row_height + (lines - 1) as f32 * ui.text_style_height(&egui::TextStyle::Body);
         // in a repeat entry as tall as its rows, no own scrollbar (R3.56)
         let fit = el.get("_index").is_some();
         let body = if fit {
@@ -2493,14 +2496,14 @@ impl Rt {
                             }
                             let edit = editing.as_deref_mut().filter(|e| c["key"] == e.column.as_str() && rules::same(&data[key], &e.row));
                             if !(tree && ci == 0) {
-                                if let Some(value) = cell(ui, c, &titles[ci], &data, &palette, edit) {
+                                if let Some(value) = cell(ui, c, &titles[ci], &data, &palette, lines, edit) {
                                     used = Some((i, ci, value));
                                 }
                                 return;
                             }
                             // R3.53: indent by depth, a toggle on rows with children, then the name, side by side
-                            // (a table cell lays out top-down)
-                            ui.horizontal(|ui| {
+                            // (a table cell lays out top-down), in the middle of the row as the other cells
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                                 ui.add_space(16.0 * data["_depth"].as_f64().unwrap_or(0.0) as f32);
                                 if data["_kids"] == true {
                                     let open = filtering || self.open.get(&n).is_some_and(|o| o.contains(&data[key].to_string()));
@@ -2510,7 +2513,7 @@ impl Rt {
                                 } else {
                                     ui.add_space(16.0);
                                 }
-                                if let Some(value) = cell(ui, c, &titles[ci], &data, &palette, edit) {
+                                if let Some(value) = cell(ui, c, &titles[ci], &data, &palette, lines, edit) {
                                     used = Some((i, ci, value));
                                 }
                             });
@@ -2785,7 +2788,7 @@ fn edit_cell(ui: &mut egui::Ui, title: &str, e: &mut Edit) {
 
 /// One table cell: plain text, marks (badges), a checkbox, a button or the open field, aligned as
 /// the column says. Some when its checkbox (the new value) or button (null) was used.
-fn cell(ui: &mut egui::Ui, column: &J, title: &str, data: &J, palette: &J, edit: Option<&mut Edit>) -> Option<J> {
+fn cell(ui: &mut egui::Ui, column: &J, title: &str, data: &J, palette: &J, lines: usize, edit: Option<&mut Edit>) -> Option<J> {
     let key = column["key"].as_str().unwrap_or("");
     if let Some(e) = edit {
         edit_cell(ui, title, e);
@@ -2836,7 +2839,28 @@ fn cell(ui: &mut egui::Ui, column: &J, title: &str, data: &J, palette: &J, edit:
         }
         None => {
             let text = rules::show(data.get(key));
-            if !button {
+            if lines > 1 {
+                let mut format = egui::TextFormat::simple(egui::TextStyle::Body.resolve(ui.style()), egui::Color32::PLACEHOLDER);
+                if button {
+                    format.underline = egui::Stroke::new(1.0, ui.visuals().text_color());
+                }
+                let mut job = egui::text::LayoutJob::single_section(text.clone(), format);
+                job.wrap.max_width = ui.available_width();
+                job.wrap.max_rows = lines;
+                if !button {
+                    job.halign = layout.horizontal_placement();
+                }
+                let galley = ui.painter().layout_job(job);
+                if layout.is_vertical() {
+                    // the centred layout starts at the top
+                    ui.add_space(((ui.available_height() - galley.size().y) / 2.0).max(0.0));
+                }
+                if !button {
+                    ui.add(egui::Label::new(galley));
+                } else if !text.is_empty() {
+                    used = press(ui, &text, egui::Button::new(galley).frame(false));
+                }
+            } else if !button {
                 ui.add(egui::Label::new(text).truncate());
             } else if !text.is_empty() {
                 used = press(ui, &text, egui::Button::new(egui::RichText::new(&text).underline()).frame(false).truncate());
@@ -4040,6 +4064,36 @@ mod tests {
         assert!(open_column(&h).is_none() && h.get_by_label("Stock").is_focused());
         press(&mut h, Key::ArrowUp);
         assert_eq!(told(&sent), [picked(1)]);
+    }
+
+    /// R14.27: rows with room for more lines wrap their texts and buttons, and cut what is longer.
+    #[test]
+    fn lines_give_every_row_room_and_cut_the_rest() {
+        let long = "a word and ".repeat(200);
+        let data = json!({"name": "one\ntwo\nthree\nfour", "long": long, "go": long, "short": "x"});
+        let sizes = |lines: usize| {
+            let data = data.clone();
+            let mut h = Harness::builder().with_size(egui::vec2(600.0, 200.0)).allow_missing_glyphs().build_ui(move |ui| {
+                ui.style_mut().interaction.selectable_labels = false;
+                ui.horizontal(|ui| {
+                    for (key, align, on_click) in [("name", "start", J::Null), ("long", "end", J::Null), ("go", "center", json!("go")), ("short", "center", J::Null)] {
+                        ui.allocate_ui(egui::vec2(120.0, 90.0), |ui| {
+                            ui.set_max_width(120.0);
+                            cell(ui, &json!({"key": key, "align": align, "on_click": on_click}), "T", &data, &J::Null, lines, None);
+                        });
+                    }
+                });
+            });
+            h.run();
+            let tall = |label: &str| h.get_by_label(label).rect().height();
+            [tall("one\ntwo\nthree\nfour"), tall(&long), tall(&format!("T: {long}")), tall("x")]
+        };
+        let [name, long, button, short] = sizes(3);
+        assert!(name > 2.5 * short && name < 3.5 * short, "{name} {short}");
+        assert!(long > 2.5 * short && long < 3.5 * short, "{long} {short}");
+        assert!(button > 2.5 * short && button < 90.0, "{button} {short}");
+        let [_, long, ..] = sizes(1);
+        assert!(long < 1.5 * short, "{long} {short}");
     }
 
     /// R14.26: right opens a tree row, left closes it.

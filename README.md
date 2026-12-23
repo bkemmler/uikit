@@ -304,8 +304,16 @@ Browser extension (2026-12-22):
 |---|---|---|---|
 | `on_message` | window | A script in the page, e.g. a browser extension, posted a JSON object; it is the event's data. Also allows the application to answer. See "Browser extensions". | no (ignored) |
 
+Longer texts in tables (2026-12-23):
+
+| Property | Where | Meaning | Native |
+|---|---|---|---|
+| `lines` | table | Lines of text every row has room for, 1 to 10 (default 1). Longer text wraps and ends with "…" at the last line; line breaks in the data are shown. All rows are equally high, the header keeps one line. Print and CSV contain the full text as before. | yes |
+
+A text cell with `edit` is edited in one line: a changed text loses its line breaks, an unchanged one keeps them.
+
 Not planned for now: one state shared by several windows (separate ones: "Several windows"), tray messages, tray on macOS/Windows, mouse position
-outside X11 (rest of package D); deep links, bulk edit, row groups (rest of package E). All open
+outside X11 (rest of package D); bulk edit, row groups (rest of package E). All open
 points: [docs/op-liste.md](docs/op-liste.md) (German).
 Never: free drawing surfaces and overlays.
 
@@ -418,12 +426,13 @@ app.run()                            # blocks; opens the browser
 | `client` | Inside a handler or row provider: random id of the window's connection, the same from `uikit.connect` to `uikit.disconnect`, a new one after a reconnect (`None` outside). It tells windows apart; it is no proof of who sits there. |
 | `get(path, default=None, user=None)`, `set(path, value, user=None)`, `update({path: value}, user=None)`, `remove(path, user=None)` | Read and change the state; changes go to all connected renderers as `patch`. Paths under `me.` are per user (see "Per-user state"): inside a handler they mean the caller, outside a handler `user="name"` is required. |
 | `keep(path, file)` | Keep the state below `path` in a JSON file: read at this call (before `run`), written about a second after a change and at the end. With `users`/`user_header` a `me.` path has one entry per user in the file; users who changed nothing have none and get new defaults. A missing file is normal, a broken one is renamed to `*.bak`; read and write errors are only logged, the application runs on. At most 64 KB per user. The folder must exist. Plain text: no secrets. Two running copies of an application need two files. See "Remembered view". |
-| `on(name)` | Decorator for an event handler `handler(data)`. `on("*")` catches every event without its own handler: `handler(name, data)`. Reserved, called by the library and never going to `"*"`: `on("uikit.connect")` when a renderer is connected and has its first picture, `on("uikit.disconnect")` when its connection ends, both with `{"renderer": "web" \| "native", "user": name or None}`; `app.user` is set there too. Secret inputs arrive as `data["secrets"]` (see package C); never log them. |
+| `on(name)` | Decorator for an event handler `handler(data)`. `on("*")` catches every event without its own handler: `handler(name, data)`. Reserved, called by the library and never going to `"*"`: `on("uikit.connect")` when a renderer is connected and has its first picture, `on("uikit.disconnect")` when its connection ends, both with `{"renderer": "web" \| "native", "user": name or None}`; `app.user` is set there too. `on("uikit.link")`, also reserved: see "Direct links". Secret inputs arrive as `data["secrets"]` (see package C); never log them. |
 | `logout(name)` | Ends all sessions of user `name` at once; the user's open windows get `logged_out` and show the login page. Returns the number of sessions ended, 0 without the login option. See "Login option". |
 | `choose_file(event, mode="open", filters=None, name=None)` | Native only: opens the system's file dialog. `mode`: `open`, `save`, `folder`; `filters` e.g. `{"Tax case": "*.estcase"}`; `name` suggested file name. The answer comes as event `event` with `{"path": "…"}` or `{"path": None}` on cancel. Inside a handler only the caller's window, otherwise all native windows. Web renderers get nothing and the library logs a warning (use an `input` for a path there). |
 | `rows(table_id)` | Decorator for the row provider of a paged table; at most 1000 rows per request. |
 | `refresh_rows(table_id)` | Tell renderers to load a paged table again. Inside a handler only the caller's (with users: all windows of that user), otherwise all. |
 | `notify(text, level="info", timeout=None)` | Toast; `text` may be `@key`. Inside a handler only for the caller (with users: all windows of that user; without users: all), otherwise all. |
+| `link(**params)` | Web only: shows these values in the address of the browser and adds a history step. See "Direct links". |
 | `focus(element_id)` | Moves the keyboard focus to the element with this `id`. Inside a handler only the renderer of the caller, otherwise all. Native: inputs only. |
 | `download(data, name, mime=None)` | Offers `data` (`bytes`, or `str` as UTF-8) as a file `name` to save. Inside a handler only the caller gets it, otherwise all web renderers. One-time link, valid 60 s, bound to the login session. The native renderer cannot save files: it gets nothing and the library logs a warning. |
 | `post_message(data)` | Web only: hands the dict `data` to the scripts in the caller's page. Only inside a handler (`RuntimeError` otherwise) and only with `on_message` in the template. See "Browser extensions". The native renderer gets nothing and the library logs a warning. |
@@ -733,6 +742,47 @@ only; outside a handler they go to all. Hiding a menu item or button is no acces
 check `app.get("me.role")` in the handler too. The state of a user stays in memory until the
 restart; `app.keep("me.view", "view.json")` saves a part of it to a file.
 
+### Direct links
+
+An address such as `/?view=tasks&task=123` opens the application at one place (web renderer and
+Python only). The application decides what the values mean:
+
+```python
+@app.on("uikit.link")                                     # link opened, Back or Forward; {} is the plain address
+def opened(data):
+    task = tasks.get(data.get("task"))                    # always strings, anybody can write them: check
+    if task and may_see(app.user, task):
+        app.update({"me.view": "tasks", "me.task": task})
+    else:
+        app.update({"me.view": "start", "me.task": None})
+
+@app.on("task.open")
+def task_open(data):
+    app.update({"me.view": "tasks", "me.task": tasks[data["row_key"]]})
+    app.link(view="tasks", task=str(data["row_key"]))     # new address, one history step
+```
+
+- Use identifiers only, never contents: addresses end up in browser histories and in the logs of
+  proxies. uikit's own log and the diagnostics file never contain the values.
+- At most 20 values, names and values together 2000 characters, all strings. `link()` raises
+  `ValueError` otherwise; such an address from the browser is ignored with a warning.
+- `link()` without values leads back to `/`. The same values again add no history step. Inside a
+  `uikit.link` handler it corrects the address without a step.
+- All tabs of a user show the same state, so they show the same address too; only the tab that
+  caused the change gets the history step. Without users this holds for all tabs. With users,
+  `link()` works only inside a handler (`RuntimeError` otherwise).
+- Opening plain `/` shows the last state, and the address follows. A reconnect does not open the
+  link again. After a restart of the application an open tab brings its link back.
+- Login option: the link survives the login. A click on another site (mail, chat) arrives without
+  the `SameSite=Strict` cookie, so the page asks once more from its own address. The browser says
+  where a click comes from (`Sec-Fetch-Site`) only over https or on this computer; over plain http in
+  the network such a click ends at the login page, even when logged in.
+- Without the login option the access token is needed: a link then works only in a browser tab that
+  already has the token.
+- The native program has no address: `link()` does nothing there.
+
+Example: the tabs of the catalog (`catalog/app.py`), `/?tab=tables`.
+
 ## PowerShell library
 
 Prerequisite: PowerShell 7 (`pwsh`), no further modules. Developed and tested on Linux.
@@ -805,7 +855,7 @@ Everything under "Behaviour worth knowing" above also holds here. Differences an
 - With `-Port 0` the free port is looked up and then opened in a second step; in rare cases
   another program can take it in between and `Start()` fails.
 - No module manifest (`.psd1`); import the folder or `uikit.psm1` by path.
-- Not yet: `keep`, `focus`, `download`, `post_message`, own HTTP paths (`route`), `choose_file` and the reserved event
+- Not yet: `keep`, `focus`, `link`, `download`, `post_message`, own HTTP paths (`route`), `choose_file` and the reserved event
   `uikit.disconnect`/`uikit.connect` of the Python library, and its user options (`users=check`,
   `user_header`, per-user `me.` state). Secret inputs show and send `data.secrets`, but the
   PowerShell examples have not used them. The template additions (`progress`, `live`, table
@@ -948,7 +998,7 @@ login form) send forms, they need `form-action 'self'`.
 
 ### Not in the Go library
 
-Login, `me.*` per user (it is a normal shared path), `keep`, user header, TLS, own routes (`route`),
+Login, `me.*` per user (it is a normal shared path), `keep`, direct links (`link`), user header, TLS, own routes (`route`),
 starting the native program, window commands and file dialogs, and the global hotkey. Tested on Linux only; for Windows and macOS it is compiled
 but has not been run.
 
@@ -966,7 +1016,7 @@ A `repeat` rebuilds its entries only when the list's length changes (entries are
 position). Text typed into an entry is taken over before a button click, so add/remove buttons
 lose nothing; only when the length changes from outside while someone types does the field
 lose the focus and the text not yet taken over. `{.x}` works in template strings, not inside
-`@key` translations. Table cells show one line; longer text is cut off (web and native).
+`@key` translations. Table cells show one line unless the table has `lines`; longer text is cut off (web and native).
 A table in a `repeat` entry has no height property: a long list makes the entry long.
 
 ### Accessibility

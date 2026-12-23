@@ -162,6 +162,8 @@ wa-dialog:not(.uk-high) wa-tab-panel[active], wa-dialog:not(.uk-high) wa-tab-pan
 .uk-cell-button:has(.uk-badge) { text-decoration: none; }
 .uk-table .tabulator-cell input[type="checkbox"]:focus-visible,
 .uk-cell-button:focus-visible { outline: 2px solid var(--uk-focus); }
+.uk-lines { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--uk-lines); min-width: 0; overflow: hidden; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; }
+.uk-cell-button:has(.uk-lines) { min-width: 0; text-align: inherit; }
 .uk-badges { display: inline-flex; gap: var(--uk-s); }
 .uk-badge {
   --c: var(--uk-muted);

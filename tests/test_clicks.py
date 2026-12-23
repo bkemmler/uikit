@@ -677,6 +677,42 @@ class ClickTest(unittest.TestCase):
         self.cell_is(0, "name", "mines")
         self.cell_is(1, "name", "theirs")
 
+    def test_table_with_lines_wraps_cuts_and_edits(self):
+        long = "<b>word</b> " * 200
+        self.show([{"type": "table", "id": "t", "rows": "{rows}", "selected": "{sel}", "row_key": "id", "lines": 3, "tree": True,
+                    "on_edit": "edit", "columns": [
+                        {"key": "name", "title": "Name"},
+                        {"key": "note", "title": "Note", "edit": "text"},
+                        {"key": "long", "title": "Long", "align": "end"},
+                        {"key": "go", "title": "Go", "on_click": "go"}]}],
+                  {"sel": None, "rows": [
+                      {"id": 1, "name": "short", "note": "one\ntwo", "long": long, "go": long, "children": [{"id": 11, "name": "x\ny"}]},
+                      {"id": 2, "name": "a\nb\nc\nd", "note": "", "long": "", "go": "one"}]})
+        until(lambda: self.ff.text(cell(0, "name")) == "short", "the rows are shown")
+
+        def height(css):
+            return self.ff.js("return document.querySelector(arguments[0]).getBoundingClientRect().height", css)
+
+        theme = self.ff.js("return parseFloat(getComputedStyle(document.documentElement).fontSize)")
+        row, line = height(uk("t", ".tabulator-row")), theme * 1.4
+        self.assertAlmostEqual(row, height(uk("t", ".tabulator-row:nth-child(2)")), delta=1)
+        for css in (cell(0, "long", "t") + " .uk-lines", cell(0, "go") + " .uk-lines", cell(1, "name") + " .uk-lines"):
+            self.assertAlmostEqual(height(css), 3 * line, delta=2)  # cut
+            self.assertLess(height(css), row)
+        self.assertAlmostEqual(height(cell(0, "note") + " .uk-lines"), 2 * line, delta=2)
+        self.assertIn("<b>", self.ff.text(cell(0, "long")))  # text, never HTML
+        # the toggle is beside the text, in the middle of the row
+        self.assertTrue(self.ff.js("""
+            const [toggle, text] = ['.tabulator-data-tree-control', '.uk-lines'].map((s) => document.querySelector(arguments[0] + ' ' + s).getBoundingClientRect());
+            return toggle.right <= text.left + 1 && Math.abs((toggle.top + toggle.bottom) - (text.top + text.bottom)) < 8""", cell(0, "name")))
+        # leaving a cell with a line break is no edit
+        self.ff.click(cell(0, "note"))
+        until(lambda: self.ff.visible(uk("t", ".uk-cell-input")), "the cell is open")
+        self.ff.press("Enter")
+        until(lambda: self.ff.visible(cell(0, "note") + " .uk-lines"), "the cell is closed")
+        self.ff.click(cell(1, "go") + " button")
+        self.expect(("go", {"row_key": 2, "key": "go"}))
+
     def test_edit_of_a_deleted_row_is_dropped(self):
         self.show_cells()
         self.ff.click(cell(0, "name"))
@@ -908,12 +944,85 @@ class ClickTest(unittest.TestCase):
         self.show([{"type": "text", "id": "x", "text": "{x}"}], {"x": "one"})
         self.restart({"x": "two"})
 
+    # ---- direct links (R14.28) ----
+
+    def shows(self, search, text):
+        """Address and window agree."""
+        def now():
+            return self.ff.js("return location.pathname + location.search"), self.ff.text(uk("x"))
+        until(lambda: now() == ("/" + search, text), f"{search!r} and {text!r}, got {now()}")
+
+    def start_linked(self, **options):
+        """An App that shows the task named in the address; "next" goes one task further."""
+        doc = {"uikit": 1, "root": {"type": "window", "title": "t", "children": [
+            {"type": "text", "id": "x", "text": "{task}"}, {"type": "button", "id": "next", "text": "Next", "on_click": "next"}]}}
+        self.app = app = App(ROOT / "tests" / "clicks.ui.json", doc=doc, state={"task": "none"}, lang="en", **options)
+        app.on("uikit.link")(lambda data: app.set("task", data.get("task", "none")))
+
+        def further(data):
+            task = str(int(app.get("task")) + 1)
+            app.set("task", task)
+            app.link(view="tasks", task=task)
+        app.on("next")(further)
+        app.start()
+        self.addCleanup(app.close)
+        return app
+
+    def test_direct_link_back_and_forward(self):
+        app = self.start_linked()
+        self.ff.call("WebDriver:Navigate", {"url": f"{app.url}?view=tasks&task=1#token={app.token}"})
+        self.shows("?view=tasks&task=1", "1")
+        for task in ("2", "3"):
+            self.ff.click(uk("next"))
+            self.shows(f"?view=tasks&task={task}", task)
+        for command, task in (("Back", "2"), ("Back", "1"), ("Forward", "2"), ("Refresh", "2")):
+            self.ff.call(f"WebDriver:{command}", {})
+            self.shows(f"?view=tasks&task={task}", task)
+        self.ff.call("WebDriver:Navigate", {"url": app.url})  # the plain address shows the last state
+        self.shows("?view=tasks&task=2", "2")
+
+    def test_direct_link_from_another_site_through_the_login(self):
+        password = "correct horse battery"
+        with self.assertLogs("uikit", level="WARNING"):  # login without TLS
+            app = self.start_linked(users=lambda name, given: given == password)
+        target = f"http://127.0.0.1:{app.port}/?view=tasks&task=7"
+
+        class Elsewhere(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(f'<!doctype html><title>x</title><a href="{target}">task</a>'.encode())
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Elsewhere)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        # "localhost" is another site than 127.0.0.1, so the browser keeps the SameSite=Strict cookie back
+        elsewhere = {"url": f"http://localhost:{server.server_port}/"}
+        self.ff.call("WebDriver:Navigate", elsewhere)
+        self.ff.click("a")
+        until(lambda: self.ff.visible("input[type=password]"), "the login page")
+        self.ff.click("input[name=name]")
+        self.ff.type("anna")
+        self.ff.click("input[type=password]")
+        self.ff.type(password)
+        self.ff.press("Enter")
+        self.shows("?view=tasks&task=7", "7")
+        app.set("task", "none")
+        self.ff.call("WebDriver:Navigate", elsewhere)
+        self.ff.click("a")  # logged in: no login page in between
+        self.shows("?view=tasks&task=7", "7")
+
     # ---- diagnostics recording (R14.17) ----
 
     # every word that may be in the file, apart from "<browser> <number>"
     DIAG_WORDS = set("""uikit renderer browser os window build tables inputs entries script connected init built shown elements
         table rows columns input type longest_ms t kind element no drawn_ms answer_ms kb ms code error file line
-        web Linux 0.14.0 action message rows_request connection_lost text button entry submit select patch notify
+        web Linux 0.15.0 action message rows_request connection_lost text button entry submit select patch notify
         TypeError other uikit bad_message""".split())
 
     def diagnostics(self):

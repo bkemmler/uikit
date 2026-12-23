@@ -1,14 +1,14 @@
 // Diagnostics recording (R14.17): how fast the renderer is and which errors it has, in a file the
 // user saves. Nothing of the application may get into that file. So this module copies nothing:
 // it only writes numbers and words from the lists below. Whatever is not in a list becomes "other".
-export const VERSION = '0.14.0';
+export const VERSION = '0.15.0';
 
 const TYPES = [
   'window', 'row', 'column', 'grid', 'tabs', 'tab', 'split', 'text', 'input', 'select', 'checkbox', 'switch',
   'button', 'stat', 'progress', 'table', 'tree', 'menu', 'toolbar', 'dialog', 'statusbar', 'image', 'tray',
   'repeat', 'richtext', 'chart', 'embed', 'entry', 'submit',
 ];
-const MESSAGES = ['init', 'patch', 'rows', 'notify', 'focus', 'download', 'message', 'choose_file', 'window', 'close', 'error'];
+const MESSAGES = ['init', 'patch', 'rows', 'notify', 'focus', 'download', 'message', 'choose_file', 'window', 'link', 'close', 'error'];
 const CODES = ['protocol_mismatch', 'bad_token', 'logged_out', 'bad_message', 'unknown_type', 'web_only', 'template_invalid'];
 const ERRORS = ['Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'URIError', 'EvalError', 'AggregateError', 'DOMException'];
 const INPUTS = ['input', 'select', 'checkbox', 'switch'];

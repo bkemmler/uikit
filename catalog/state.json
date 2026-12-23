@@ -99,7 +99,7 @@
   "edit": { "index": null, "name": "", "amount": null },
   "receipts": [
     { "id": "r1", "name": "Rental flat", "date": "", "amount": "1,240.00", "children": [
-      { "id": "r1a", "name": "Roof repair", "date": "2026-03-02", "amount": "980.00" },
+      { "id": "r1a", "name": "Roof repair after the storm in February\nincluding scaffolding, new tiles and disposal of the old ones", "date": "2026-03-02", "amount": "980.00" },
       { "id": "r1b", "name": "Insurance", "date": "2026-01-15", "amount": "260.00" }
     ] },
     { "id": "r2", "name": "Office", "date": "", "amount": "75.00", "children": [

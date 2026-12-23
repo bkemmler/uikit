@@ -28,6 +28,7 @@ from uikit import App, check  # noqa: E402
 
 LOG_ROWS = 100_000
 LOG_START = datetime(2026, 1, 1)
+TABS = ["inputs", "tables", "web"]  # main_tabs in links (the last one is missing natively)
 
 
 def native_template():
@@ -264,8 +265,18 @@ def main():
             app.window(visible=False)
             threading.Timer(2, app.window, kwargs={"visible": True, "focus": True}).start()
 
+    @app.on("tab.changed")
+    def tab_changed(data):  # the address then names the open tab: /?tab=tables
+        if data.get("value") in range(len(TABS)):
+            app.link(tab=TABS[data["value"]])
+        app.set("status.message", f"tab.changed {json.dumps(data)}")
+
+    @app.on("uikit.link")
+    def link_opened(data):  # reserved event: a link was opened, or Back or Forward; anybody can write one, so check it
+        app.set("ui.tab", TABS.index(data["tab"]) if data.get("tab") in TABS else 0)
+
     @app.on("*")
-    def other(name, data):  # selections, tab changes, ...: just show what arrived
+    def other(name, data):  # selections, ...: just show what arrived
         app.set("status.message", f"{name} {json.dumps(data)}" if data else name)
 
     try:

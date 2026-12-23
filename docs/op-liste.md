@@ -22,9 +22,8 @@ Flächen und Überlagerungen kommen nie (R1.2).
 
 | Nr. | Thema | Herkunft | Nächster Schritt | Wartet auf |
 |---|---|---|---|---|
-| OP8 | Datei-Upload im Web | TaxMe G1 | Größengrenze und Ablage klären | Umstellung von TaxMe |
-| OP9 | Zeilenumbruch in Tabellenzellen | TaxMe G15 | Web und nativ mit variabler Zeilenhöhe erproben | Umstellung von TaxMe |
-| OP10 | Direktlinks und Parameter im Pfad | MyTasks/Tasky G3, G12 | Verhältnis zu `route` klären | Projekt |
+| OP8 | Datei-Upload im Web | TaxMe G1 | Größengrenze und Ablage klären | ein Projekt, das Dateien im Web braucht (TaxMe läuft nativ) |
+| OP10 | Parameter im Pfad von `route` | MyTasks/Tasky G12 | – (Direktlinks sind R14.28) | Projekt |
 | OP11 | Schmale Fenster für `split` und `table` | G4 | Verhalten unter etwa 600 px festlegen | Projekt |
 | OP12 | Dialog in einem `repeat` | G4 | keiner, der gemeinsame Dialog reicht bisher (R3.56) | Projekt |
 | OP13 | Freie Farben und Eingabeart `color` | G7 | – | Projekt |

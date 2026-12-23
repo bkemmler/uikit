@@ -140,6 +140,27 @@ class LoginTest(unittest.TestCase):
             self.assertIsNone(resp.getheader("Set-Cookie"))
             self.assertIn("User name or password is wrong.", resp.body)
 
+    def test_direct_link_survives_the_login(self):
+        link = "?view=tasks&task=%C3%A4"
+        self.assertEqual(self.request("GET", "/" + link).getheader("Location"), "/login" + link)
+        self.assertIn('<form method="post">', self.request("GET", "/login" + link).body)  # posts to the same address
+        with self.assertLogs("uikit"):
+            self.assertEqual(self.request("POST", "/login" + link, {"name": "anna", "password": "wrong"}).status, 401)
+            resp = self.request("POST", "/login" + link, {"name": "anna", "password": PASSWORD})
+            self.assertEqual((resp.status, resp.getheader("Location")), (303, "/" + link))
+            # never to another site, whatever the link says
+            other = self.request("POST", "/login?//evil.example", {"name": "anna", "password": PASSWORD})
+            self.assertEqual(other.getheader("Location"), "/?//evil.example")
+        cookie = resp.getheader("Set-Cookie").split(";")[0]
+        self.assertEqual(self.request("GET", "/login" + link, cookie=cookie).getheader("Location"), "/" + link)
+
+    def test_click_on_another_site_asks_again_with_the_cookie(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.app.port, timeout=10)
+        self.addCleanup(conn.close)
+        conn.request("GET", "/?task=12", headers={"Sec-Fetch-Site": "cross-site"})
+        resp = conn.getresponse()
+        self.assertEqual((resp.status, resp.getheader("Refresh"), resp.read()), (200, "0; url=/login?task=12", b""))
+
     def test_login_from_another_site_is_refused(self):
         resp = self.request("POST", "/login", {"name": "anna", "password": PASSWORD}, origin="http://evil.example")
         self.assertEqual(resp.status, 403)

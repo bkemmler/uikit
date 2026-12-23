@@ -308,6 +308,7 @@
                         "label": "@tables.tree",
                         "grow": 1,
                         "tree": true,
+                        "lines": 2,
                         "rows": "{receipts}",
                         "selected": "{ui.receipt}",
                         "columns": [

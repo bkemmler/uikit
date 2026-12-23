@@ -115,6 +115,19 @@ class CheckFunctionTest(Base):
         _, init = self.connected("ben")
         self.assertEqual(init["lang"], "en")  # ben's language did not change
 
+    def test_link_belongs_to_one_user(self):
+        self.app.on("go")(lambda data: self.app.link(task="12"))
+        a1, _ = self.connected("anna")
+        a2, _ = self.connected("anna")
+        b, _ = self.connected("ben")
+        a1.send({"type": "event", "name": "go"})
+        self.assertEqual(a1.recv(), {"type": "link", "params": {"task": "12"}, "push": True})
+        self.assertEqual(a2.recv(), {"type": "link", "params": {"task": "12"}, "push": False})
+        self.app.set("shared", 1)
+        self.assertEqual(b.recv()["type"], "patch")  # ben got no link
+        with self.assertRaises(RuntimeError):
+            self.app.link(task="13")  # outside a handler: whose?
+
     def test_connect_handler_sets_the_role(self):
         self.app.on("uikit.connect")(lambda d: self.app.set("me.role", "admin" if d["user"] == "anna" else "user"))
         a, _ = self.connected("anna")

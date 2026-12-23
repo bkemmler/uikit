@@ -37,7 +37,8 @@ function connect() {
   fresh = true;
   ws.onopen = () => {
     diagnostics.socket();
-    send({ type: 'hello', protocol: PROTOCOL, renderer: 'web', token, lang: navigator.language.slice(0, 2) });
+    send({ type: 'hello', protocol: PROTOCOL, renderer: 'web', token, lang: navigator.language.slice(0, 2), link: linkOf(), opened });
+    opened = false;
   };
   ws.onmessage = (e) => {
     let msg;
@@ -75,7 +76,7 @@ function show(text) {
 
 function toLogin() {
   ended = true;
-  location.replace('/login');
+  location.replace(`/login${location.search}`); // a direct link survives the login
 }
 
 function stop(text) {
@@ -109,6 +110,12 @@ function handle(msg) {
       if (!ctx?.init.template.root.on_message) return console.warn('uikit: message for the page dropped, the window has no on_message');
       posted.push(JSON.stringify(msg.data));
       return window.postMessage(msg.data, location.origin);
+    case 'link': {
+      const search = new URLSearchParams(msg.params).toString();
+      if (sorted(search) === linkShown) return undefined;
+      linkShown = sorted(search);
+      return history[msg.push ? 'pushState' : 'replaceState'](null, '', search ? `?${search}` : location.pathname);
+    }
     case 'close':
       return stop(MSG.ended);
     case 'error':
@@ -120,6 +127,17 @@ function handle(msg) {
       return send({ type: 'error', code: 'unknown_type', message: `unknown message type ${msg.type}` });
   }
 }
+
+// Direct links (R14.28): the query of the address goes to the application, which decides what to show.
+const linkOf = () => Object.fromEntries(new URLSearchParams(location.search));
+const sorted = (search) => { const p = new URLSearchParams(search); p.sort(); return p.toString(); };
+let linkShown = sorted(location.search);
+let opened = true; // the page was just opened, not only connected again
+window.addEventListener('popstate', () => { // Back, Forward
+  if (sorted(location.search) === linkShown) return;
+  linkShown = sorted(location.search);
+  send({ type: 'link', params: linkOf() });
+});
 
 // Bridge to a script in this page such as a browser extension (on_message, R14.9): its messages
 // become events. Any script in the page can send them, so the application must not trust them.
@@ -923,14 +941,15 @@ const ELEMENTS = {
       const box = row.getCell(c.key).getElement();
       const before = String(row.getData()[c.key] ?? '');
       const input = h('input', 'uk-cell-input', { value: before });
+      const clean = input.value; // without the line breaks of `before`, so leaving the cell is no edit
       input.setAttribute('aria-label', T(c.title));
       const finish = (commit, next) => {
         if (editing !== me) return;
         editing = null;
         const text = input.value;
-        const sent = commit && text !== before && edited(me.row_key, c, text);
+        const sent = commit && text !== clean && edited(me.row_key, c, text);
         box.textContent = sent ? text : before; // until restore or the application's new rows
-        if (next && (sent || text === before)) openCell(row, next);
+        if (next && (sent || text === clean)) openCell(row, next);
         hold(restore);
       };
       input.addEventListener('blur', () => finish(true));
@@ -954,6 +973,12 @@ const ELEMENTS = {
       input.focus();
       input.select();
     };
+    // R14.27: every row has room for this many lines; the renderer never measures a text
+    const lines = el.lines ?? 1;
+    const rowHeight = ctx.init.theme.row_height + (lines - 1) * Math.round(ctx.init.theme.font.size * 1.4);
+    if (lines > 1) node.style.setProperty('--uk-lines', lines);
+    // spans, as they also go into a cell button
+    const lineCell = (cell) => h('span', 'uk-lines', { textContent: String(cell.getValue() ?? '') });
     const cellFormat = (c) => {
       if (c.edit === 'checkbox') {
         return (cell) => {
@@ -967,7 +992,7 @@ const ELEMENTS = {
           return box;
         };
       }
-      const show = c.badges && badgeCell(c.badges);
+      const show = c.badges ? badgeCell(c.badges) : lines > 1 && lineCell;
       if (!c.on_click) return show;
       return (cell) => {
         if ((cell.getValue() ?? '') === '') return ''; // an empty cell is no button
@@ -1127,7 +1152,7 @@ const ELEMENTS = {
         index: key,
         ...(fit ? {} : { height: '100%' }),
         layout: 'fitColumns',
-        rowHeight: ctx.init.theme.row_height,
+        rowHeight,
         nestedFieldSeparator: false,
         popupContainer: node.closest('wa-dialog')?.querySelector(':scope > .uk-column') ?? false, // the page is behind the dialog
         selectableRows: false, // selection lives in the state, see rowFormatter
@@ -1140,7 +1165,8 @@ const ELEMENTS = {
           headerHozAlign: align[c.align],
           headerSort: !!c.sortable,
           sorter: () => 0, // the application sorts; this only keeps the arrow in the header
-          ...(c.badges || c.on_click || c.edit === 'checkbox' ? { formatter: cellFormat(c) } : {}),
+          ...(lines > 1 ? { vertAlign: 'middle' } : {}),
+          ...(lines > 1 || c.badges || c.on_click || c.edit === 'checkbox' ? { formatter: cellFormat(c) } : {}),
           ...(c.on_click || c.edit ? { cssClass: c.edit === 'text' ? 'uk-live uk-edit' : 'uk-live' } : {}),
           ...(c.edit === 'text' ? { cellClick: (_e, cell) => { select(keyOf(cell.getRow())); openCell(cell.getRow(), c); } } : {}),
         })),
@@ -1206,7 +1232,7 @@ const ELEMENTS = {
 
     // Arrow and page keys move the selection; also from an input with navigates (ctx.navs).
     const move = (key) => {
-      const page = Math.max(1, Math.floor(node.clientHeight / ctx.init.theme.row_height) - 2); // minus header
+      const page = Math.max(1, Math.floor(node.clientHeight / rowHeight) - 2); // minus header
       const step = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page }[key];
       if (!step || !ready) return false;
       const all = list();

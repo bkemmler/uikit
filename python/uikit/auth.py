@@ -282,7 +282,7 @@ button{{color:var(--on-primary);background:var(--primary);border:0;cursor:pointe
 input:focus-visible,button:focus-visible{{outline:2px solid var(--focus);outline-offset:1px}}
 p{{margin:0;color:var(--danger)}}
 </style></head><body>
-<form method="post" action="/login">
+<form method="post">
 <h1>{title}</h1>
 {message}<label>{name}<input name="name" autocomplete="username" autocapitalize="none" required autofocus maxlength="64"></label>
 <label>{password}<input name="password" type="password" autocomplete="current-password" required maxlength="1024"></label>

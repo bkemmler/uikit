@@ -69,6 +69,8 @@ renderer                         application
    | <------------------------ focus -- |     move the keyboard focus
    | <--------------------- download -- |     offer a file (web)
    | <---------------------- message -- |     for a script in the page (web)
+   | <------------------------- link -- |     show these values in the address (web)
+   | -- link -------------------------> |     Back or Forward in the browser (web)
    | <------------------ choose_file -- |     system file dialog (native)
    | <------------------------ close -- |
 ```
@@ -93,6 +95,19 @@ First message after connecting. The application answers with `init` or `error`.
 | `token` | access token; omitted in service use |
 | `lang` | preferred language code (browser or system setting), optional |
 | `geometry` | native only: `{ "x", "y", "width", "height" }` of the window in screen pixels, optional; the library passes it on with `uikit.connect` |
+| `link` | web only, optional: the values of the address (`?view=tasks&task=123`) as an object of strings |
+| `opened` | web only, optional: `true` in the first `hello` of a page, `false` when it only connects again |
+
+### link (web, Python)
+
+Back or Forward changed the address. `{}` is the plain address.
+
+```json
+{ "type": "link", "params": { "view": "tasks", "task": "123" } }
+```
+
+The application ignores more than 20 values, values that are no strings, and more than 2000
+characters. Without a handler for `uikit.link` it ignores the message. PowerShell and Go do not know it.
 
 ### change
 
@@ -156,10 +171,12 @@ and when their dialog closes. Events without secret inputs in their window or di
 
 `on_focus` (input, select) is sent when the element gets the keyboard focus.
 
-The reserved event names `uikit.logout` (ends the own login), `uikit.connect` and
-`uikit.disconnect` are handled by the library. `uikit.connect` and `uikit.disconnect` are
-refused from a renderer: the library calls their handlers itself after a renderer got its
-`init` and when its connection ends, with `{ "renderer": "web" | "native", "user": name | null }`.
+The reserved event names `uikit.logout` (ends the own login), `uikit.connect`,
+`uikit.disconnect` and `uikit.link` are handled by the library. The last three are
+refused from a renderer: the library calls the handlers of `uikit.connect` and `uikit.disconnect`
+itself after a renderer got its `init` and when its connection ends, with
+`{ "renderer": "web" | "native", "user": name | null }`, and that of `uikit.link` with the values of a
+link from `hello` or `link`.
 
 ### rows_request
 
@@ -272,6 +289,15 @@ connections and logs a warning instead.
 
 The other direction is the event `on_message`: the renderer takes messages from the same window and
 origin only, JSON objects up to 16 KB (16384 bytes).
+
+### link (to the renderer, web, Python)
+
+Show these values in the address of the browser; `{}` is the plain address. `push: true` adds a
+history step, `false` replaces the current one. The same values as shown change nothing.
+
+```json
+{ "type": "link", "params": { "view": "tasks", "task": "123" }, "push": true }
+```
 
 ### choose_file
 
