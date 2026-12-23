@@ -13,10 +13,13 @@
 <body>
   <header>
     <strong id="name">uikit designer</strong>
-    <div role="tablist" aria-label="File">
-      <button type="button" role="tab" id="tab-template" aria-selected="true" aria-controls="editor">Template</button>
-      <button type="button" role="tab" id="tab-state" aria-selected="false" aria-controls="editor">Test data</button>
+    <button type="button" id="undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
+    <button type="button" id="redo" title="Redo (Ctrl+Y)" disabled>Redo</button>
+    <div role="group" aria-label="Preview">
+      <button type="button" id="edit" aria-pressed="true" title="A click in the preview selects the element">Edit</button>
+      <button type="button" id="try" aria-pressed="false" title="The preview works like the real application">Try</button>
     </div>
+    <button type="button" id="toggle" aria-pressed="false" aria-controls="text" title="Show or hide the text of the template and the test data">Text</button>
     <span class="grow"></span>
     <label>Language <select id="lang"></select></label>
     <label>Mode
@@ -27,11 +30,33 @@
       </select>
     </label>
     <button type="button" id="native" title="Open the shown draft in the native display program">Native preview</button>
-    <button type="button" id="save" disabled>Save</button>
+    <button type="button" id="save" title="Save (Ctrl+S)" disabled>Save</button>
   </header>
   <main>
-    <div id="editor" role="tabpanel"></div>
+    <section id="side" aria-label="Elements">
+      <div id="palette"></div>
+      <div id="actions" role="group" aria-label="Selected element">
+        <button type="button" data-step="up" title="Move up (Alt+Up)">Up</button>
+        <button type="button" data-step="down" title="Move down (Alt+Down)">Down</button>
+        <button type="button" data-step="out" title="Move out of its container (Alt+Left)">Out</button>
+        <button type="button" data-step="in" title="Move into the element above (Alt+Right)">In</button>
+        <button type="button" id="copy" title="Duplicate (Ctrl+D)">Duplicate</button>
+        <button type="button" id="delete" title="Delete (Del)">Delete</button>
+      </div>
+      <ul id="tree" role="tree" aria-label="Elements of the window"></ul>
+    </section>
+    <div class="divider" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Width of the element list" aria-controls="side"></div>
+    <section id="text" aria-label="Text" hidden>
+      <div role="tablist" aria-label="File">
+        <button type="button" role="tab" id="tab-template" aria-selected="true" aria-controls="editor">Template</button>
+        <button type="button" role="tab" id="tab-state" aria-selected="false" aria-controls="editor">Test data</button>
+      </div>
+      <div id="editor" role="tabpanel"></div>
+    </section>
+    <div class="divider" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Width of the text" aria-controls="text" hidden></div>
     <iframe id="preview" title="Preview"></iframe>
+    <div class="divider" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Width of the properties" aria-controls="panel" data-side="right"></div>
+    <section id="panel" aria-label="Properties"></section>
   </main>
   <footer>
     <p id="status" role="status" aria-live="polite">Loading…</p>

@@ -1,0 +1,297 @@
+"""Operates the designer like a user: real mouse and keyboard in a headless Firefox, checked
+against the draft the server shows and the files it writes. Skipped without Firefox.
+Run: python3 -m unittest discover -s tests -p 'test_designer_clicks.py'"""
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT / "designer"), str(ROOT / "python"), str(ROOT / "tests")]
+
+import app as designer_app  # noqa: E402
+from marionette import FIREFOX, Marionette, until  # noqa: E402
+
+DOC = {"uikit": 1, "i18n": {"de": "de.json", "en": "en.json"}, "default_lang": "en","root": {"type": "window", "title": "T", "children": [
+    {"type": "input", "id": "name", "label": "Name", "value": "{person.name}"},
+    {"type": "row", "children": [
+        {"type": "button", "id": "go", "text": "Go", "on_click": "go"},
+        {"type": "text", "id": "hello", "text": "{person.name}"},
+    ]},
+    {"type": "table", "id": "list", "label": "List", "rows": "{rows}", "columns": [{"key": "a", "title": "A"}, {"key": "b", "title": "B"}]},
+]}}
+STATE = {"person": {"name": "Ada"}, "rows": [{"id": 1, "a": "x", "b": "y"}]}
+
+
+@unittest.skipUnless(FIREFOX, "firefox not installed")
+class DesignerClickTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.ff = Marionette(1400, 900)
+
+    @classmethod
+    def tearDownClass(cls):
+        log = cls.ff.console.read_text(encoding="utf-8", errors="replace")
+        cls.ff.close()
+        errors = [line for line in log.splitlines() if line.startswith(("console.error", "JavaScript error: http"))
+                  and "RSLoader" not in line]
+        if errors:
+            raise AssertionError("errors in the page's console:\n" + "\n".join(errors))
+
+    def show(self, template=None, state=None):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.path = folder / "my.ui.json"
+        self.path.write_text(template or json.dumps(DOC, indent=2) + "\n", encoding="utf-8")
+        for lang in ("de", "en"):
+            folder.joinpath(f"{lang}.json").write_text("{}", encoding="utf-8")
+        folder.joinpath("my.state.json").write_text(json.dumps(STATE if state is None else state, indent=2) + "\n", encoding="utf-8")
+        self.d = designer_app.Designer(self.path)
+        self.d.start()
+        self.addCleanup(self.d.close)
+        self.ff.call("WebDriver:SwitchToFrame", {"id": None})
+        self.ff.open(self.d)
+
+    def ready(self):
+        self.status("Preview shows")
+        self.assertEqual(self.ff.texts("#problems .error"), [])
+        self.in_preview(lambda: until(lambda: self.ff.js("return !!document.querySelector('.uk-pick #app > *')"), "the preview is built"))
+
+    def in_preview(self, action):
+        self.ff.call("WebDriver:SwitchToFrame", {"id": self.ff.find("#preview")})
+        try:
+            return action()
+        finally:
+            self.ff.call("WebDriver:SwitchToFrame", {"id": None})
+
+    def status(self, text):
+        until(lambda: text in (self.ff.text("#status") or ""), f"status {text!r}, got {self.ff.text('#status')!r}")
+
+    def selected(self, caption):
+        until(lambda: self.ff.text('#tree [aria-selected="true"]') == caption,
+              f"selected {caption!r}, got {self.ff.text('#tree [aria-selected=true]')!r}")
+
+    def children(self):
+        return self.d.preview.template["root"]["children"]
+
+    def shown(self, get, value):
+        """The draft in the preview reaches this value."""
+        def now():
+            try:
+                return get(self.children())
+            except (LookupError, TypeError):
+                return None
+        until(lambda: now() == value, f"{value!r}, got {now()!r}")
+
+    def item(self, number):
+        return f"#tree li:nth-child({number})"
+
+    def field(self, key):
+        return f'#panel [data-key="{key}"]'
+
+    def retype(self, key, text):
+        self.ff.click(self.field(key))
+        self.ff.press("Ctrl+A")
+        self.ff.type(text)
+
+    # ---- palette ----
+
+    def test_every_palette_entry_gives_a_valid_draft_and_undo_goes_back(self):
+        self.show(json.dumps({"uikit": 1, "root": {"type": "window", "title": "T", "children": []}}), {})
+        self.ready()
+        types = self.ff.texts("#palette button")
+        self.assertEqual(len(types), 26)
+        for number, name in enumerate(types):
+            with self.subTest(name):
+                if name == "tab":  # goes only into the tabs inserted just before
+                    self.selected("tabs")
+                else:
+                    self.ff.js("document.querySelector('#tree li').click()")
+                    self.selected("window T")
+                self.ff.js("[...document.querySelectorAll('#palette button')][arguments[0]].click()", number)
+                until(lambda: self.ff.text('#tree [aria-selected="true"]').split(" ")[0] == name, f"{name} is selected")
+                until(lambda: name in json.dumps(self.d.preview.template), f"{name} is shown")
+                self.status("Preview shows the current draft")
+                self.assertEqual(self.ff.texts("#problems .error, #problems .warning"), [])
+        for _ in types:
+            self.ff.click("#undo")
+        until(lambda: self.children() == [], "everything undone")
+        self.assertTrue(self.ff.js("return document.getElementById('undo').disabled && document.getElementById('save').disabled"))
+        self.ff.click("#redo")
+        self.shown(lambda c: c[0]["type"], "column")
+
+    # ---- selection, properties ----
+
+    def test_click_in_the_preview_selects_and_the_panel_edits(self):
+        self.show()
+        self.ready()
+        self.in_preview(lambda: self.ff.click('[data-uk="go"]'))
+        self.selected("button Go")
+        self.retype("root.children.1.children.0.text", "Start")
+        self.ff.press("Tab")
+        self.shown(lambda c: c[1]["children"][0]["text"], "Start")
+        self.selected("button Start")
+        self.assertIn(self.ff.js("return document.activeElement.dataset.key ?? ''"), self.ff.js(
+            "return [...document.querySelectorAll('#panel [data-key]')].slice(1).map((n) => n.dataset.key)"))
+        self.assertEqual(self.d.preview.template["root"]["children"][1]["children"][0]["on_click"], "go")
+        self.ff.press("Ctrl+Z")
+        self.shown(lambda c: c[1]["children"][0]["text"], "Go")
+        self.ff.press("Ctrl+Y")
+        self.shown(lambda c: c[1]["children"][0]["text"], "Start")
+        outlined = self.in_preview(lambda: self.ff.js("return document.querySelector('[data-pick]')?.textContent.trim()"))
+        self.assertEqual(outlined, "Start")
+
+    def test_renaming_a_binding_reaches_every_place_and_the_test_data(self):
+        self.show()
+        self.ready()
+        self.ff.click(self.item(2))
+        self.retype("root.children.0.value", "person.first")
+        self.ff.press("Enter")
+        self.shown(lambda c: (c[0]["value"], c[1]["children"][1]["text"]), ("{person.first}", "{person.first}"))
+        until(lambda: self.d.preview.state["person"] == {"first": "Ada"}, "test data renamed")
+
+    def test_wrong_value_is_refused_in_the_field_and_not_saved(self):
+        self.show()
+        self.ready()
+        before = self.path.read_bytes()
+        self.ff.click(self.item(4))
+        self.retype("root.children.1.children.0.on_click", "No Name")
+        self.ff.press("Ctrl+S")
+        self.status("Not saved")
+        self.assertTrue(self.ff.visible("#panel [aria-invalid=true]"))
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_columns_are_edited_as_a_list_right_after_typing(self):
+        self.show()
+        self.ready()
+        self.ff.click(self.item(6))
+        self.selected("table List")
+        self.retype("root.children.2.label", "Log")  # still in the field: the click below must count
+        self.ff.click(self.field("root.children.2.columns.add"))
+        self.shown(lambda c: (c[2]["label"], [x["key"] for x in c[2]["columns"]]), ("Log", ["a", "b", "column1"]))
+        until(lambda: self.d.preview.state["rows"][0].get("column1") == "", "test data for the new column")
+        self.ff.click(self.field("root.children.2.columns.2.key"))  # the new entry is open
+        self.ff.click(self.field("root.children.2.columns.0#"))
+        self.ff.click(self.field("root.children.2.columns.0down"))
+        self.shown(lambda c: [x["key"] for x in c[2]["columns"]], ["b", "a", "column1"])
+
+    # ---- tree ----
+
+    def test_tree_works_with_the_keyboard_alone(self):
+        self.show()
+        self.ready()
+        self.ff.click(self.item(1))
+        self.ff.press("ArrowDown")
+        self.selected("input Name")
+        self.ff.press("Alt+ArrowDown")
+        self.shown(lambda c: [x["type"] for x in c], ["row", "input", "table"])
+        self.selected("input Name")
+        self.ff.press("Alt+ArrowRight")
+        self.shown(lambda c: [x["type"] for x in c[0]["children"]], ["button", "text", "input"])
+        self.selected("input Name")
+        self.ff.press("Alt+ArrowLeft")
+        self.shown(lambda c: [x["type"] for x in c], ["row", "input", "table"])
+        self.selected("input Name")
+        self.ff.press("Ctrl+D")
+        self.shown(lambda c: [x["type"] for x in c], ["row", "input", "input", "table"])
+        self.shown(lambda c: c[1]["value"] != c[2]["value"], True)
+        self.ff.press("Delete")
+        self.shown(lambda c: [x["type"] for x in c], ["row", "input", "table"])
+        self.ff.press("Home")
+        self.selected("window T")
+        self.ff.press("Delete")
+        self.status("cannot be deleted")
+
+    # ---- edit, try ----
+
+    def test_try_works_like_the_application_and_edit_does_not(self):
+        self.show()
+        self.ready()
+        events = []
+        self.d.preview.on("go")(lambda data: events.append("go"))
+        self.in_preview(lambda: self.ff.click('[data-uk="go"]'))
+        self.selected("button Go")
+        self.assertEqual(events, [])
+        self.ff.click("#try")
+        self.in_preview(lambda: until(lambda: self.ff.js(
+            "return !!document.querySelector('#app > *') && !document.querySelector('.uk-pick')"), "the preview starts again"))
+        self.in_preview(lambda: self.ff.click('[data-uk="go"]'))
+        until(lambda: events == ["go"], "the event arrives")
+        self.ff.click("#edit")
+        self.ready()
+
+    def test_selected_dialog_opens_and_the_application_notices_nothing(self):
+        self.show(json.dumps({"uikit": 1, "root": {"type": "window", "title": "T", "on_blur": "left", "children": [
+            {"type": "text", "id": "behind", "text": "Behind"},
+            {"type": "dialog", "id": "about", "title": "About", "open": "{open}", "on_close": "closed", "children": [
+                {"type": "text", "id": "inside", "text": "Inside"}]},
+        ]}}), {"open": False})
+        self.ready()
+        events = []
+        for name in ("left", "closed"):
+            self.d.preview.on(name)(lambda data, name=name: events.append(name))
+        inside = "return !!document.querySelector('[data-uk=inside]')?.checkVisibility()"
+        self.in_preview(lambda: self.assertFalse(self.ff.js(inside)))
+        self.ff.click(self.item(3))
+        self.selected("dialog About")
+        self.in_preview(lambda: until(lambda: self.ff.js(inside), "the dialog opens"))
+        self.in_preview(lambda: self.ff.click('[data-uk="inside"]'))
+        self.selected("text Inside")
+        self.ff.click(self.item(2))
+        self.in_preview(lambda: until(lambda: not self.ff.js(inside), "the dialog closes"))
+        self.assertEqual((events, self.d.preview.state), ([], {"open": False}))
+
+    def test_language_can_go_back_to_default(self):
+        self.show()
+        self.ready()
+        for value in ("de", ""):
+            self.ff.js("const s = document.getElementById('lang'); s.value = arguments[0]; s.dispatchEvent(new Event('change'))", value)
+            until(lambda: (self.d.preview.lang or "") == value, f"language {value!r}")
+
+    # ---- text, saving ----
+
+    def test_save_keeps_the_formatting_and_takes_the_open_field(self):
+        text = '{ "uikit": 1,\n\n  "root": {"type":"window", "title":"T",\n    "children": [ {"type":"text","text":"a"} ] } }\n'
+        self.show(text, {})
+        self.ready()
+        self.ff.click(self.item(2))
+        self.retype("root.children.0.text", "b")
+        self.ff.press("Ctrl+S")
+        self.status("Saved")
+        self.assertEqual(self.path.read_text(encoding="utf-8"), text.replace('"a"', '"b"'))
+        self.assertTrue(self.ff.js("return document.getElementById('save').disabled"))
+
+    def test_broken_text_opens_the_editor_and_typing_repairs_it(self):
+        self.show("{ broken")
+        self.status("last draft without errors")
+        self.assertTrue(self.ff.visible("#text"))
+        self.ff.js("[...document.querySelectorAll('#palette button')][0].click()")
+        self.status("First correct the text")
+        self.ff.click("#editor .view-lines")
+        self.ff.press("Ctrl+A")
+        self.ff.press("Delete")
+        self.ff.press("Ctrl+Z")
+        until(lambda: "broken" in self.ff.text("#editor .view-lines"), "undone in the text editor")
+        self.assertTrue(self.ff.js("return document.getElementById('save').disabled"))
+
+    def test_text_and_dividers(self):
+        self.show()
+        self.ready()
+        self.assertFalse(self.ff.visible("#text"))
+        self.ff.click("#toggle")
+        self.assertTrue(self.ff.visible("#text"))
+        for area in ("side", "text", "panel"):
+            with self.subTest(area):
+                width = f"return document.getElementById('{area}').offsetWidth"
+                before = self.ff.js(width)
+                self.ff.js(f"document.querySelector('.divider[aria-controls={area}]').focus()")
+                self.ff.press("ArrowLeft" if area == "panel" else "ArrowRight")
+                until(lambda: self.ff.js(width) == before + 16, "wider by one step")
+        self.ff.click("#toggle")
+        self.assertFalse(self.ff.visible("#text"))
+
+
+if __name__ == "__main__":
+    unittest.main()

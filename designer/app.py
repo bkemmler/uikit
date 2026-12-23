@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""uikit designer, stage 1: text editor with schema help next to a live web preview;
+"""uikit designer: build a window from a palette, an element tree and a properties panel next to
+a live web preview, or edit the template text itself (button "Text").
 "Native preview" opens the same draft in the native display program as well.
 
     python3 designer/app.py my.ui.json                    edit a template (created on first save)
@@ -40,6 +41,14 @@ class Conflict(Exception):
     """A file was changed on disk after the designer read it."""
 
 
+class Preview(App):
+    """The application in the preview: its page also gets pick.js, so that a click can select."""
+
+    def _index(self, page):
+        script = b'  <script type="module" src="/designer-pick.js"></script>\n</head>'
+        return super()._index(page).replace(b"</head>", script, 1)
+
+
 class Designer:
     def __init__(self, template, state=None, theme=None):
         self.template_path = Path(template).resolve()
@@ -53,8 +62,13 @@ class Designer:
         self._state_text = None
         # The preview starts on a blank template, so that the designer also opens files that
         # are missing or broken; the real draft follows with the first draft() call.
-        self.preview = App(BLANK, theme=theme, token=True)
+        self.preview = Preview(BLANK, theme=theme, token=True)
         self.preview.template_path = self.template_path  # language files relative to the real file
+
+        @self.preview.route("/designer-pick.js", public=True)  # a script tag sends no token
+        def pick(_request):
+            script = (WEB_DIR / "pick.js").read_text(encoding="utf-8")
+            return 200, script.replace("__DESIGNER_ORIGIN__", self.url.rstrip("/")), {"Content-Type": "text/javascript"}
 
         @self.preview.on("*")
         def show_event(name, data):
@@ -99,6 +113,7 @@ class Designer:
                 "template": self._read(self.template_path, self._starter()),
                 "state": self._read(self.state_path, "{}\n"),
                 "schema": self.schema,
+                "rules": {"in_repeat": sorted(check.IN_REPEAT), "window_only": sorted(check.WINDOW_ONLY)},
                 "preview": f"{self.preview.url}#token={self.preview.token}",
                 "mode": self.preview.mode,
             }
@@ -192,6 +207,9 @@ class Designer:
             self.preview.set_mode(mode)
         if lang:
             self.preview.set_lang(lang)
+        elif lang == "":  # "Default": the language the browser or the template asks for
+            self.preview.lang = None
+            self.preview._reinit()
 
     # ---- server -----------------------------------------------------------------------
 

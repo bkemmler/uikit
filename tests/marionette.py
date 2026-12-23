@@ -13,7 +13,7 @@ FIREFOX = shutil.which("firefox") or shutil.which("firefox-esr")
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"  # the key under which WebDriver hands out elements
 KEYS = {"Enter": "\ue007", "Tab": "\ue004", "Escape": "\ue00c", "Ctrl": "\ue009", "F2": "\ue032",
         "Home": "\ue011", "ArrowUp": "\ue013", "ArrowRight": "\ue014", "ArrowDown": "\ue015", "PageDown": "\ue00f",
-        "ArrowLeft": "\ue012", "Shift": "\ue008", "F10": "\ue03a", "Space": " "}
+        "ArrowLeft": "\ue012", "Shift": "\ue008", "F10": "\ue03a", "Space": " ", "Alt": "\ue00a", "Delete": "\ue017"}
 WAIT = 10  # seconds until something expected must have happened
 
 

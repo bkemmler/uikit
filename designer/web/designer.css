@@ -22,12 +22,54 @@ button, select { font: inherit; color: inherit; background: var(--bg); border: 1
 button:not(:disabled) { cursor: pointer; }
 button:disabled { color: var(--muted); }
 button:focus-visible, select:focus-visible, #problems button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-[role="tab"][aria-selected="true"] { border-color: var(--accent); color: var(--accent); }
+[role="tab"][aria-selected="true"], [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 #save:not(:disabled) { background: var(--accent); border-color: var(--accent); color: light-dark(#ffffff, #10131a); }
 
-main { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; }
-#editor { min-width: 0; min-height: 0; border-right: 1px solid var(--border); }
-#preview { width: 100%; height: 100%; border: 0; background: var(--panel); }
+main { display: flex; min-height: 0; overflow-x: auto; }
+main > * { flex: none; }
+main > [hidden] { display: none !important; }
+#preview { flex: 1 1 0; min-width: 240px; height: 100%; border: 0; background: var(--panel); }
+.divider { width: 6px; background: var(--border); cursor: col-resize; touch-action: none; }
+.divider:hover, .divider:focus-visible { background: var(--accent); outline: none; }
+
+#side { width: 270px; display: flex; flex-direction: column; background: var(--panel); }
+#palette { flex: 0 1 auto; max-height: 45%; overflow: auto; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+#palette h2 { font-size: 12px; margin: 6px 0 3px; color: var(--muted); }
+#palette div, #actions { display: flex; flex-wrap: wrap; gap: 4px; }
+#palette button, #actions button, #panel button { padding: 2px 7px; font-size: 13px; }
+#actions { padding: 6px 8px; border-bottom: 1px solid var(--border); }
+#tree { flex: 1; min-height: 80px; overflow: auto; list-style: none; margin: 0; padding: 4px 0; }
+#tree.stale { opacity: .5; }
+#tree li { padding: 2px 8px 2px calc(8px + var(--level) * 14px); white-space: nowrap; cursor: default; }
+#tree li::before { content: ""; display: inline-block; width: 14px; }
+#tree li[aria-expanded="true"]::before { content: "▾"; }
+#tree li[aria-expanded="false"]::before { content: "▸"; }
+#tree li[aria-selected="true"] { background: var(--accent); color: light-dark(#ffffff, #10131a); }
+#tree li:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+#tree small { color: var(--muted); }
+#tree li[aria-selected="true"] small { color: inherit; }
+
+#text { width: 38%; display: flex; flex-direction: column; background: var(--panel); }
+#text [role="tablist"] { display: flex; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+#editor { flex: 1; min-height: 0; }
+
+#panel { width: 310px; overflow: auto; background: var(--panel); padding: 8px 10px; }
+#panel h2 { font-size: 15px; margin: 0 0 2px; }
+#panel p { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+#panel .field { margin: 0 0 8px; }
+#panel .field > label { display: block; font-size: 12px; color: var(--muted); }
+#panel .check > label { font-size: 14px; color: inherit; }
+#panel :is(input:not([type="checkbox"]), select, textarea) { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; }
+#panel textarea { resize: vertical; }
+#panel [aria-invalid="true"] { border-color: var(--error); }
+#panel .field .error { margin: 2px 0 0; color: var(--error); }
+#panel code { display: block; overflow-wrap: anywhere; font-size: 12px; }
+#panel fieldset { border: 1px solid var(--border); border-radius: 4px; margin: 0 0 8px; padding: 6px 8px; min-width: 0; }
+#panel legend { font-size: 12px; color: var(--muted); }
+#panel fieldset details { border-bottom: 1px solid var(--border); margin-bottom: 6px; padding-bottom: 4px; }
+#panel summary { cursor: pointer; margin-bottom: 4px; }
+#panel :is(input, textarea, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.buttons { display: flex; flex-wrap: wrap; gap: 4px; }
 
 footer { max-height: 30vh; overflow: auto; border-top: 1px solid var(--border); background: var(--panel); padding: 4px 10px; }
 #status { margin: 2px 0; color: var(--muted); }

@@ -11,6 +11,7 @@ Flächen und Überlagerungen kommen nie (R1.2).
 | Nr. | Thema | Herkunft | Nächster Schritt | Wartet auf |
 |---|---|---|---|---|
 | OP4 | Bibliothek für Rust | R14.8 | keiner, zurückgestellt | ein Rust-Projekt, das sie meldet |
+| OP27 | Designer Version 2 (Ziehen) und Version 3 (Startseite, PowerShell-Start-Skript) | R6.7, R6.8 | Version 2 bauen | Rückmeldung des Nutzers zu Version 1 (R6.6) |
 
 ## 2 Vorschläge mit dem größten Nutzen
 
@@ -40,7 +41,6 @@ Flächen und Überlagerungen kommen nie (R1.2).
 |---|---|---|---|
 | OP25 | „Rückgängig“ in der Meldung | Knopf mit Ereignis in `notify` | Entscheidung |
 | OP26 | PowerShell auf den Stand von Python: zuerst Download und Dateidialog, dann `route`, Fokus, Fenster, Verbinden/Trennen, Zustand je Nutzer, Login | Download und Dateidialog | Skript, das es braucht |
-| OP27 | Designer Stufe 2: Ziehen und Ablegen | Grill-Runde (R6.5) | zwei laufende Projekte |
 
 ## 6 Prüfungen, die nur der Nutzer machen kann
 

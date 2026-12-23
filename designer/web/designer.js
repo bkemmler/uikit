@@ -1,6 +1,10 @@
-// uikit designer, stage 1: Monaco editor on the left, live web preview on the right.
+// uikit designer: palette, element tree, live web preview and properties around one JSON text.
+// The text is the only source; every change goes through build.js and touches only its place.
 // The server (designer/app.py) checks every draft and shows it in the preview.
-import { locate } from './locate.js';
+import { add, duplicate, elements, erase, PALETTE, shift } from './build.js';
+import { difference, get } from './edit.js';
+import { locate, split } from './locate.js';
+import { createPanel, h } from './panel.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (text, error = false) => {
@@ -27,24 +31,29 @@ async function api(path, body) {
   return data;
 }
 
+const FILES = ['template', 'state'];
+const ROOT = ['root'];
+const same = (a, b) => a.join() === b.join();
+const pathText = (path) => path.reduce((t, k) => (typeof k === 'number' ? `${t}[${k}]` : `${t}.${k}`));
+
 async function main() {
-  const doc = await api('/api/doc');
+  const start = await api('/api/doc');
   window.require.config({ paths: { vs: 'vendor/monaco/vs' } });
   const monaco = await new Promise((resolve, reject) => {
     window.require(['vs/editor/editor.main'], (m) => resolve(globalThis.monaco ?? m), reject);
   });
   const jsonDefaults = (monaco.json ?? monaco.languages.json).jsonDefaults;
 
-  document.title = `${doc.name} – uikit designer`;
-  $('name').textContent = doc.name;
-  $('tab-state').textContent = `Test data (${doc.state_name})`;
-  $('mode').value = doc.mode;
-  $('preview').src = doc.preview;
+  document.title = `${start.name} – uikit designer`;
+  $('name').textContent = start.name;
+  $('tab-state').textContent = `Test data (${start.state_name})`;
+  $('mode').value = start.mode;
 
+  // ---- the text -------------------------------------------------------------------------
   const uri = (name) => monaco.Uri.parse(`${location.origin}/doc/${encodeURIComponent(name)}`);
   const models = {
-    template: monaco.editor.createModel(doc.template, 'json', uri(doc.name)),
-    state: monaco.editor.createModel(doc.state, 'json', uri(`state-${doc.state_name}`)),
+    template: monaco.editor.createModel(start.template, 'json', uri(start.name)),
+    state: monaco.editor.createModel(start.state, 'json', uri(`state-${start.state_name}`)),
   };
   const dark = matchMedia('(prefers-color-scheme: dark)');
   const editor = monaco.editor.create($('editor'), {
@@ -70,19 +79,319 @@ async function main() {
     jsonDefaults.setDiagnosticsOptions({
       validate: true,
       enableSchemaRequest: true,
-      schemas: [{ uri: target, fileMatch: [models.template.uri.toString()], schema: doc.schema }],
+      schemas: [{ uri: target, fileMatch: [models.template.uri.toString()], schema: start.schema }],
     });
   }
 
+  const textShown = () => !$('text').hidden;
+  function showText(on) {
+    $('text').hidden = !on;
+    $('text').nextElementSibling.hidden = !on;
+    $('toggle').setAttribute('aria-pressed', String(on));
+    if (on) reveal();
+  }
+  $('toggle').addEventListener('click', () => showText(!textShown()));
+
   function show(file) {
     editor.setModel(models[file]);
-    for (const name of Object.keys(models)) $(`tab-${name}`).setAttribute('aria-selected', String(name === file));
+    for (const name of FILES) $(`tab-${name}`).setAttribute('aria-selected', String(name === file));
+  }
+  for (const file of FILES) $(`tab-${file}`).addEventListener('click', () => { show(file); editor.focus(); });
+
+  // Open the text at a place of a file and put the cursor there.
+  function goTo(file, path) {
+    if (!textShown()) showText(true);
+    show(file);
+    const span = path && locate(models[file].getValue(), path);
+    if (span) {
+      const at = models[file].getPositionAt(span[0]);
+      editor.setPosition(at);
+      editor.revealLineInCenter(at.lineNumber);
+    }
     editor.focus();
   }
-  $('tab-template').addEventListener('click', () => show('template'));
-  $('tab-state').addEventListener('click', () => show('state'));
 
+  // ---- document, selection, undo ----------------------------------------------------------
+  const texts = () => ({ template: models.template.getValue(), state: models.state.getValue() });
+  let doc = null; // the parsed template; null while one of the texts is broken
+  let selected = ROOT;
+  let saved = texts();
+  let current = { ...saved, selected };
+  const past = [];
+  const future = [];
+  let writing = false;
+  let typedAt = 0;
+  let timer;
+
+  function read() {
+    try {
+      const { template, state } = texts();
+      const parsed = JSON.parse(template);
+      const data = state.trim() ? JSON.parse(state) : {};
+      doc = parsed?.root?.type && data && typeof data === 'object' && !Array.isArray(data) ? parsed : null;
+    } catch {
+      doc = null;
+    }
+    while (doc && selected.length > 1 && !get(doc, selected)?.type) selected = selected.slice(0, -2);
+  }
+  const dirty = () => FILES.some((f) => models[f].getValue() !== saved[f]);
+  const buttons = () => {
+    $('save').disabled = !dirty();
+    $('undo').disabled = !past.length;
+    $('redo').disabled = !future.length;
+  };
+  const remember = () => {
+    past.push(current);
+    if (past.length > 200) past.shift();
+    future.length = 0;
+  };
+
+  function write(next) {
+    writing = true;
+    for (const file of FILES) {
+      const model = models[file];
+      const { start: from, end, text } = difference(model.getValue(), next[file]);
+      if (from === end && !text) continue;
+      const [a, b] = [model.getPositionAt(from), model.getPositionAt(end)];
+      model.applyEdits([{ range: new monaco.Range(a.lineNumber, a.column, b.lineNumber, b.column), text }]);
+    }
+    writing = false;
+    typedAt = 0;
+    selected = next.selected;
+    read();
+    current = { ...texts(), selected };
+    expand();
+    buttons();
+    render();
+    draft();
+  }
+
+  // Apply a change of build.js; the reason why something is not possible goes to the status line.
+  function run(operation) {
+    if (!doc) {
+      status('First correct the text: the template or the test data is not valid.', true);
+      showText(true);
+      return false;
+    }
+    let next;
+    try {
+      next = operation(texts());
+    } catch (e) {
+      status(e.message, true);
+      return false;
+    }
+    if (FILES.every((f) => next[f] === models[f].getValue())) return true;
+    remember();
+    write({ ...next, selected: next.select ?? selected });
+    return true;
+  }
+
+  function step(from, to) {
+    if (!from.length) return;
+    to.push({ ...current, selected });
+    write(from.pop());
+  }
+  const undo = () => step(past, future);
+  const redo = () => step(future, past);
+
+  for (const model of Object.values(models)) {
+    model.onDidChangeContent(() => {
+      if (writing) return;
+      if (Date.now() - typedAt > 1000) remember(); // one step for what is typed without a pause
+      typedAt = Date.now();
+      read();
+      current = { ...texts(), selected };
+      buttons();
+      render();
+      clearTimeout(timer);
+      timer = setTimeout(draft, 400);
+    });
+  }
+
+  function select(path, focus = false) {
+    selected = path;
+    current = { ...current, selected };
+    expand();
+    render(focus);
+    mark();
+    reveal();
+  }
+
+  function reveal() {
+    if (!textShown() || editor.getModel() !== models.template || editor.hasTextFocus()) return;
+    const span = locate(models.template.getValue(), pathText(selected));
+    if (!span) return;
+    const at = models.template.getPositionAt(span[0]);
+    editor.setPosition(at);
+    editor.revealLineInCenterIfOutsideViewport(at.lineNumber);
+  }
+
+  // ---- tree -------------------------------------------------------------------------------
+  // shortcut: folded elements are remembered by path, so a move above them unfolds others;
+  // keep them by identity if anyone minds
+  const folded = new Set();
+  const webOnly = (type) => start.schema.$defs[`el_${type}`]?.['x-target'] === 'web';
+  function expand() {
+    for (let up = selected.slice(0, -2); up.length; up = up.slice(0, -2)) folded.delete(up.join());
+  }
+  const caption = (el) => {
+    const text = ['title', 'label', 'text', 'items', 'rows', 'nodes', 'value', 'id'].map((k) => el[k]).find((v) => typeof v === 'string' && v);
+    return text && text.length > 40 ? `${text.slice(0, 40)}…` : text ?? '';
+  };
+
+  let rows = []; // the paths shown in the tree, in order
+  function renderTree(focus) {
+    const tree = $('tree');
+    tree.classList.toggle('stale', !doc);
+    if (!doc) return;
+    const hadFocus = focus || tree.contains(document.activeElement);
+    rows = elements(doc).map(({ path }) => path)
+      .filter((p) => !p.some((k, i) => k === 'children' && folded.has(p.slice(0, i).join())));
+    let active;
+    tree.replaceChildren(...rows.map((path) => {
+      const el = get(doc, path) ?? {};
+      const on = same(path, selected);
+      const text = caption(el);
+      const node = h('li', {
+        role: 'treeitem', tabIndex: on ? 0 : -1, 'aria-level': (path.length + 1) / 2, 'aria-selected': on,
+        'aria-setsize': path.length > 1 ? get(doc, path.slice(0, -1)).length : 1, 'aria-posinset': path.length > 1 ? path.at(-1) + 1 : 1,
+        ...(el.children?.length ? { 'aria-expanded': !folded.has(path.join()) } : {}),
+      }, String(el.type), text ? h('small', {}, ` ${text}`) : null, webOnly(el.type) ? h('small', { title: 'The native program refuses it' }, ' (web only)') : null);
+      node.style.setProperty('--level', (path.length - 1) / 2);
+      if (on) active = node;
+      return node;
+    }));
+    active?.scrollIntoView({ block: 'nearest' });
+    if (hadFocus) active?.focus();
+  }
+
+  function fold(path, on) {
+    if (on) folded.add(path.join());
+    else folded.delete(path.join());
+    render();
+  }
+  $('tree').addEventListener('click', (e) => {
+    const node = e.target.closest('li');
+    const path = node && rows[[...$('tree').children].indexOf(node)];
+    if (!path || !doc) return;
+    const arrow = e.detail && e.clientX - node.getBoundingClientRect().left < 8 + (path.length - 1) * 7 + 14;
+    if (arrow && node.hasAttribute('aria-expanded')) {
+      const on = !folded.has(path.join());
+      if (on && selected.length > path.length && same(selected.slice(0, path.length), path)) selected = path;
+      fold(path, on);
+      mark();
+    } else {
+      select(path, true);
+    }
+  });
+
+  const STEPS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'out', ArrowRight: 'in' };
+  const move = (to) => run((t) => shift(t, selected, to, start.rules));
+  const copy = () => run((t) => duplicate(t, selected));
+  const remove = () => run((t) => erase(t, selected));
+  $('tree').addEventListener('keydown', (e) => {
+    if (!doc) return;
+    const at = rows.findIndex((p) => same(p, selected));
+    const el = get(doc, selected);
+    const open = el?.children?.length && !folded.has(selected.join());
+    const action = e.altKey && !e.ctrlKey && !e.shiftKey ? STEPS[e.key] && (() => move(STEPS[e.key]))
+      : (e.ctrlKey || e.metaKey) && !e.altKey ? e.key === 'd' && copy
+        : {
+          Delete: remove,
+          ArrowUp: () => rows[at - 1] && select(rows[at - 1], true),
+          ArrowDown: () => rows[at + 1] && select(rows[at + 1], true),
+          Home: () => select(rows[0], true),
+          End: () => select(rows.at(-1), true),
+          ArrowLeft: () => (open ? fold(selected, true) : selected.length > 1 && select(selected.slice(0, -2), true)),
+          ArrowRight: () => (open ? select(rows[at + 1], true) : el?.children?.length && fold(selected, false)),
+        }[e.key];
+    if (!action) return;
+    e.preventDefault();
+    action();
+  });
+  for (const button of document.querySelectorAll('[data-step]')) button.addEventListener('click', () => move(button.dataset.step));
+  $('copy').addEventListener('click', copy);
+  $('delete').addEventListener('click', remove);
+
+  $('palette').append(...Object.entries(PALETTE).flatMap(([group, types]) => [
+    h('h2', {}, group),
+    h('div', { role: 'group', 'aria-label': `Insert: ${group}` }, ...types.map((type) => h('button', {
+      type: 'button',
+      title: `Insert: ${start.schema.$defs[`el_${type}`]?.description ?? type}`,
+      onclick: () => run((t) => add(t, type, selected, start.rules)),
+    }, type))),
+  ]));
+
+  // ---- tree and properties are drawn after the event that changed them: a field that loses the
+  // focus must not take the button away under the mouse, nor the field the focus goes to
+  const panel = createPanel($('panel'), start.schema, run, (path) => goTo('template', pathText(path)));
+  let held = false;
+  let waiting = false;
+  let wantFocus = false;
+  function render(focus = false) {
+    wantFocus ||= focus;
+    if (waiting) return;
+    waiting = true;
+    if (!held) setTimeout(paint, 0);
+  }
+  function paint() {
+    if (held || !waiting) return;
+    waiting = false;
+    renderTree(wantFocus);
+    wantFocus = false;
+    if (doc) panel(doc, selected);
+    $('panel').inert = !doc;
+  }
+  addEventListener('pointerdown', () => { held = true; }, true);
+  for (const type of ['pointerup', 'pointercancel', 'blur']) {
+    addEventListener(type, (e) => {
+      if (type === 'blur' && e.target !== window) return; // a field, not the window
+      held = false;
+      setTimeout(paint, 0);
+    }, true);
+  }
+
+  // ---- preview: selection and Edit/Try ------------------------------------------------------
+  const preview = $('preview');
+  const origin = new URL(start.preview).origin;
+  let editing = true;
+  let shown = null; // the document the preview shows
+  function mark() {
+    const no = shown ? elements(shown).findIndex(({ el, path }) => same(path, selected) && el.type === get(doc, path)?.type) : -1;
+    preview.contentWindow.postMessage({ uikit: 'edit', on: editing, no }, origin);
+  }
+  addEventListener('message', (e) => {
+    if (e.source !== preview.contentWindow || e.origin !== origin) return;
+    if (e.data?.uikit === 'ready') mark();
+    if (e.data?.uikit !== 'pick' || !editing || !shown || !doc) return;
+    const hit = elements(shown)[e.data.no];
+    if (hit && get(doc, hit.path)?.type === hit.el.type) select(hit.path, true);
+    else status('The preview shows an older draft: select the element in the list.', true);
+  });
+  function setEditing(on) {
+    editing = on;
+    $('edit').setAttribute('aria-pressed', String(on));
+    $('try').setAttribute('aria-pressed', String(!on));
+    mark();
+  }
+  $('edit').addEventListener('click', () => setEditing(true));
+  $('try').addEventListener('click', () => setEditing(false));
+  preview.src = start.preview;
+
+  // ---- check, save ------------------------------------------------------------------------
   const SEVERITY = { error: monaco.MarkerSeverity.Error, warning: monaco.MarkerSeverity.Warning, info: monaco.MarkerSeverity.Info };
+
+  // The element a problem belongs to: the innermost one on its path.
+  function elementAt(path) {
+    const parts = split(path);
+    if (!doc || parts[0] !== 'root') return null;
+    let at = ROOT;
+    for (let i = 1; parts[i] === 'children' && get(doc, [...at, 'children', Number(parts[i + 1])])?.type; i += 2) {
+      at = [...at, 'children', Number(parts[i + 1])];
+    }
+    return at;
+  }
+
   function showProblems(problems) {
     const list = $('problems');
     list.replaceChildren();
@@ -98,83 +407,152 @@ async function main() {
           endLineNumber: at.lineNumber, endColumn: model.getLineMaxColumn(at.lineNumber),
         });
       }
-      const item = document.createElement('li');
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = p.level;
-      button.textContent = `${p.file}${p.path ? ` ${p.path}` : ''}: ${p.message}${at ? ` (line ${at.lineNumber})` : ''}`;
-      button.addEventListener('click', () => {
-        show(p.file);
-        if (at) { editor.setPosition(at); editor.revealLineInCenter(at.lineNumber); }
-      });
-      item.append(button);
-      list.append(item);
+      list.append(h('li', {}, h('button', {
+        type: 'button',
+        className: p.level,
+        onclick: () => {
+          const path = p.file === 'template' ? elementAt(p.path) : null;
+          if (path) select(path, !textShown());
+          if (!path || textShown()) goTo(p.file, p.path);
+        },
+      }, `${p.file}${p.path ? ` ${p.path}` : ''}: ${p.message}${at ? ` (line ${at.lineNumber})` : ''}`)));
     }
     for (const [file, model] of Object.entries(models)) monaco.editor.setModelMarkers(model, 'uikit', markers[file]);
   }
 
-  function showResult(result, prefix = '') {
+  function showResult(result, sent, prefix = '') {
     showProblems(result.problems);
     const errors = result.problems.filter((p) => p.level === 'error').length;
     status(prefix + (result.shown
       ? 'Preview shows the current draft.'
       : `Preview shows the last draft without errors (${errors} error${errors === 1 ? '' : 's'} now).`), !result.shown);
-    const select = $('lang');
+    if (result.shown) shown = sent;
+    mark();
+    const choice = $('lang');
     const langs = result.langs.join();
-    if (select.dataset.langs !== langs) {
-      const current = select.value;
-      select.replaceChildren(new Option('Default', ''), ...result.langs.map((l) => new Option(l, l)));
-      select.value = result.langs.includes(current) ? current : '';
-      select.dataset.langs = langs;
+    if (choice.dataset.langs !== langs) {
+      const before = choice.value;
+      choice.replaceChildren(new Option('Default', ''), ...result.langs.map((l) => new Option(l, l)));
+      choice.value = result.langs.includes(before) ? before : '';
+      choice.dataset.langs = langs;
     }
   }
 
-  const texts = () => ({ template: models.template.getValue(), state: models.state.getValue() });
-  let dirty = false;
-  let latest = 0;
-  async function draft() {
-    const mine = ++latest;
-    registerSchema();
-    try {
-      const result = await api('/api/draft', texts());
-      if (mine === latest) showResult(result); // an older answer must not overwrite a newer one
-    } catch (e) {
-      status(`Check failed: ${e.message}`, true);
+  // One request at a time: the server shows drafts in the order they arrive.
+  let running = null;
+  let again = false;
+  function draft() {
+    clearTimeout(timer);
+    again = true;
+    running ??= check();
+    return running;
+  }
+  async function check() {
+    while (again) {
+      again = false;
+      registerSchema();
+      const sent = doc;
+      try {
+        const result = await api('/api/draft', texts());
+        if (!again) showResult(result, sent);
+        else if (result.shown) shown = sent;
+      } catch (e) {
+        status(`Check failed: ${e.message}`, true);
+      }
     }
+    running = null;
+  }
+
+  // A value typed into the properties counts once the field is left; saving must not miss it.
+  function flush() {
+    const field = document.activeElement;
+    if ($('panel').contains(field) && 'defaultValue' in field && field.value !== field.defaultValue) field.dispatchEvent(new Event('change'));
+    const wrong = $('panel').querySelector('[aria-invalid="true"]');
+    if (!wrong) return true;
+    wrong.focus();
+    status('Not saved: this property is not valid.', true);
+    return false;
   }
 
   async function save(force = false) {
+    if (!flush()) return;
+    await draft(); // its answer must not come after "Saved" and replace it
+    const sent = texts();
+    const sentDoc = doc;
     try {
-      const result = await api('/api/save', { ...texts(), force });
-      dirty = false;
-      $('save').disabled = true;
-      showResult(result, 'Saved. ');
+      const result = await api('/api/save', { ...sent, force });
+      saved = sent;
+      buttons();
+      showResult(result, sentDoc, 'Saved. ');
     } catch (e) {
       if (e.status === 409 && confirm(`${e.message}.\nOverwrite it with the text in the designer?`)) return save(true);
       status(`Not saved: ${e.message}`, true);
     }
   }
   $('save').addEventListener('click', () => save());
-  editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => save());
+  $('undo').addEventListener('click', undo);
+  $('redo').addEventListener('click', redo);
 
-  let timer;
-  for (const model of Object.values(models)) {
-    model.onDidChangeContent(() => {
-      dirty = true;
-      $('save').disabled = false;
-      clearTimeout(timer);
-      timer = setTimeout(draft, 400);
+  // One undo for everything: the text editor uses it as well.
+  const { CtrlCmd, Shift } = monaco.KeyMod;
+  const { KeyS, KeyY, KeyZ } = monaco.KeyCode;
+  editor.addCommand(CtrlCmd | KeyS, () => save());
+  editor.addCommand(CtrlCmd | KeyZ, undo, 'editorTextFocus');
+  editor.addCommand(CtrlCmd | KeyY, redo, 'editorTextFocus');
+  editor.addCommand(CtrlCmd | Shift | KeyZ, redo, 'editorTextFocus');
+  addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.defaultPrevented) return;
+    const key = e.key.toLowerCase();
+    if (key === 's') {
+      e.preventDefault();
+      save();
+    }
+    if ((key !== 'z' && key !== 'y') || $('editor').contains(e.target)) return;
+    if ('defaultValue' in e.target && e.target.value !== e.target.defaultValue) return; // still typing: the field's own undo
+    e.preventDefault();
+    if (key === 'z' && !e.shiftKey) undo();
+    else redo();
+  });
+  addEventListener('beforeunload', (e) => { if (dirty()) e.preventDefault(); });
+
+  // ---- dividers ---------------------------------------------------------------------------
+  for (const divider of document.querySelectorAll('.divider')) {
+    const area = $(divider.getAttribute('aria-controls'));
+    const sign = divider.dataset.side === 'right' ? -1 : 1;
+    const max = () => Math.max(160, Math.round(innerWidth * 0.6));
+    const resize = (width) => {
+      const px = Math.min(max(), Math.max(160, Math.round(width)));
+      area.style.width = `${px}px`;
+      divider.setAttribute('aria-valuenow', px);
+    };
+    divider.setAttribute('aria-valuemin', 160);
+    divider.setAttribute('aria-valuemax', max());
+    new ResizeObserver(() => area.offsetWidth && divider.setAttribute('aria-valuenow', area.offsetWidth)).observe(area);
+    divider.addEventListener('pointerdown', (e) => {
+      const from = area.offsetWidth - sign * e.clientX;
+      const drag = (m) => resize(from + sign * m.clientX);
+      divider.setPointerCapture(e.pointerId);
+      divider.addEventListener('pointermove', drag);
+      divider.addEventListener('lostpointercapture', () => divider.removeEventListener('pointermove', drag), { once: true });
+    });
+    divider.addEventListener('keydown', (e) => {
+      const by = { ArrowLeft: -16, ArrowRight: 16 }[e.key];
+      if (!by) return;
+      e.preventDefault();
+      resize(area.offsetWidth + sign * by);
     });
   }
-  addEventListener('beforeunload', (e) => { if (dirty) e.preventDefault(); });
 
   const view = (body) => api('/api/view', body).catch((e) => status(`View not changed: ${e.message}`, true));
-  $('lang').addEventListener('change', () => $('lang').value && view({ lang: $('lang').value }));
+  $('lang').addEventListener('change', () => view({ lang: $('lang').value }));
   $('mode').addEventListener('change', () => view({ mode: $('mode').value }));
   $('native').addEventListener('click', () => api('/api/native', {})
     .then(() => status('Native preview opened. It follows the editor like the web preview.'))
     .catch((e) => status(`No native preview: ${e.message}`, true)));
 
+  read();
+  render();
+  if (!doc) showText(true);
   await draft();
 }
 

@@ -398,6 +398,7 @@ function render(el, scope) {
   const node = ELEMENTS[el.type](el, scope);
   const ctl = controls.get(node) ?? node;
   if (el.id) node.dataset.uk = el.id;
+  node.ukNo = el._no; // tells the designer's preview which element was clicked
   if (el.grow) node.style.flex = `${el.grow} 1 0`;
   if (el.tooltip) bindText(el.tooltip, (v) => { node.title = v; });
   if (el.visible !== undefined) watch(core.condDeps(el.visible), () => { node.hidden = !core.cond(el.visible, ctx.state); });
@@ -558,6 +559,7 @@ const ELEMENTS = {
       const panel = h('wa-tab-panel', '', { name: `t${i}` });
       const body = h('div', 'uk-column uk-gap-m uk-tabbody');
       kids(tab, body, scope);
+      head.ukNo = panel.ukNo = tab._no;
       panel.append(body);
       group.append(head, panel);
       return head;

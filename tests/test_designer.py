@@ -5,6 +5,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,6 +13,7 @@ sys.path.insert(0, str(ROOT / "designer"))
 sys.path.insert(0, str(ROOT / "python"))
 
 import app as designer_app  # noqa: E402
+from uikit import App  # noqa: E402
 
 GOOD = json.dumps({"uikit": 1, "root": {"type": "window", "title": "T", "children": [
     {"type": "input", "label": "Name", "value": "{form.name}"},
@@ -122,17 +124,33 @@ class DesignerTest(unittest.TestCase):
         self.assertEqual(self.d.preview.mode, "dark")
         self.assertEqual(self.request("POST", "/api/view", {"mode": "pink"})[0], 400)
         self.assertEqual(self.request("POST", "/api/view", {"lang": "xx"})[0], 400)
+        self.d.preview.lang = "de"
+        self.assertEqual(self.request("POST", "/api/view", {"lang": ""})[0], 200)
+        self.assertIsNone(self.d.preview.lang)  # back to the default
         self.assertEqual(self.request("POST", "/api/draft", {"template": 5, "state": ""})[0], 400)
         status, data = self.request("POST", "/api/native", {})  # GOOD holds a tree, which is web only
         self.assertEqual((status, "tree" in json.loads(data)["error"]), (409, True))
         self.assertEqual(self.request("POST", "/api/nope", {})[0], 404)
 
     def test_static_files_schema_and_no_traversal(self):
-        for path in ("/", "/designer.js", "/locate.js", "/vendor/monaco/vs/loader.js",
+        for path in ("/", "/designer.js", "/locate.js", "/edit.js", "/build.js", "/panel.js",
+"/vendor/monaco/vs/loader.js",
                      "/vendor/monaco/vs/editor/editor.main.js", "/schema/template.schema.json"):
             self.assertEqual(self.request("GET", path, token=False)[0], 200, path)
         for path in ("/../app.py", "/%2e%2e/app.py", "/../blank.ui.json", "/nope.js"):
             self.assertEqual(self.request("GET", path, token=False)[0], 404, path)
+
+    def test_only_the_preview_gets_the_selection_script(self):
+        def get(url):
+            with urllib.request.urlopen(url, timeout=5) as resp:
+                return resp.read().decode()
+        self.assertIn("/designer-pick.js", get(self.d.preview.url))
+        self.assertIn(f"const DESIGNER = '{self.d.url.rstrip('/')}'", get(f"{self.d.preview.url}designer-pick.js"))
+        normal = App(ROOT / "designer" / "blank.ui.json")
+        normal.start()
+        self.addCleanup(normal.close)
+        self.assertNotIn("designer-pick", get(normal.url))
+        self.assertEqual(self.d.doc()["rules"]["window_only"], ["dialog", "menu", "statusbar", "toolbar", "tray"])
 
     def test_existing_broken_file_can_be_opened(self):
         self.d.close()

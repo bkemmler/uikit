@@ -10,9 +10,9 @@ library exist. The catalog application runs in the browser. The native display p
 Windows program can be built too but has not been run there, macOS is only prepared. The
 PowerShell library (`powershell/uikit/`) passes its self-test on Linux; it has not been run on
 Windows or macOS and not yet been looked at in a real browser. The Go library (`go/uikit/`) passes
-its tests on Linux and compiles for Windows and macOS. Still missing: designer stage 2
-(drag and drop). The designer (stage 1) is
-built and was reviewed in a browser on Linux (2026-12-19). The web renderer has logic tests, click
+its tests on Linux and compiles for Windows and macOS. The designer has an
+element tree, a palette and a properties panel; it passes its click tests in Firefox on Linux.
+Still missing there: dragging, a start page and a start script for PowerShell. The web renderer has logic tests, click
 tests in Firefox and was reviewed by hand with the catalog.
 
 ## Quick start
@@ -54,7 +54,7 @@ after a visible change. The native display program is not pictured.
 | `go.mod`, `assets.go` | Go module; embeds `web/`, `themes/` and `schema/` into Go programs. |
 | `web/` | Web renderer (`index.html`, `uikit.js`, `uikit.css`, `core.js`, `diagnostics.js`) and vendored libraries (`vendor/`). |
 | `catalog/app.py` | Catalog application: example for every part of the Python library. |
-| `designer/` | Designer, stage 1: text editor with schema help and live preview (`app.py`, `web/`). |
+| `designer/` | Designer: palette, element tree, properties and live preview, plus the JSON text with schema help (`app.py`, `web/`). |
 | `native/` | Native display program `uikit-native` (Rust + egui), see "Native display program". |
 | `.github/workflows/native.yml` | Builds and tests `uikit-native` for Windows and macOS on GitHub, started by hand. |
 | `schema/template.schema.json` | Template format, version 1 (JSON Schema). Point your editor at it for completion. |
@@ -1151,11 +1151,12 @@ For real reports (all records, page numbers, letterhead) the application creates
 hands it out with `download`, in the native program with `choose_file(mode="save")`. The native
 program cannot print its window.
 
-## Designer (stage 1)
+## Designer
 
-Text editor (Monaco, the editor of VS Code) with completion, hover help and error marks from
-the template schema, next to a live preview in the web renderer. Runs on Linux and macOS in
-the browser. Prerequisite: Python 3.9 or newer, no packages.
+Build a window by clicking: palette and element tree on the left, live preview in the middle,
+properties of the selected element on the right. No knowledge of the template format is needed.
+Runs in the browser; tested with Firefox on Linux, not yet tried on Windows. Prerequisite:
+Python 3.9 or newer, no packages.
 
 ```bash
 python3 designer/app.py catalog/catalog.ui.json --state catalog/state.json
@@ -1170,15 +1171,43 @@ python3 designer/app.py catalog/catalog.ui.json --state catalog/state.json
 | `--no-browser` | Print the address (it contains the access token) instead of opening the browser. |
 | `--verbose` | Debug log. |
 
+How to use it:
+
+- **Insert**: select an element in the tree or the preview, then click a type in the palette.
+  Elements always land in a container (window, row, column, tab, ...), never at a pixel position.
+  The designer assigns ids, bindings and event names and adds matching test data.
+- **Select**: with `Edit` a click in the preview selects the element. With `Try` the preview
+  works like the real application.
+- **Properties**: the most important ones first, the rest under `More`. Columns, options and menu
+  entries have their own list. Rarely used nested values are shown with a link to the text.
+  Renaming an id, a binding or an event changes every place in the template and the test data,
+  but not the language files.
+- **Move, duplicate, delete** with the buttons above the tree or the keyboard:
+
+| Key | In the tree |
+|---|---|
+| Up, Down, Home, End | Select another element |
+| Left, Right | Fold, unfold |
+| Alt+Up, Alt+Down | Move within the container |
+| Alt+Left, Alt+Right | Move out of the container, into the element above |
+| Ctrl+D, Del | Duplicate, delete |
+
+- **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y) cover everything, including typed text and test data.
+- **`Text`** shows the JSON of template and test data (Monaco, the editor of VS Code) with
+  completion, hover help and error marks from the template schema. The text stays the only source:
+  a change in the tree or the properties touches only its place, the formatting stays.
+- The dividers between the areas can be dragged, or moved with the arrow keys.
+
 How it works:
 
 - Every change is checked after a short pause (same checks as the check command). A draft
   without errors appears in the preview at once, **without saving**. With errors the preview
   keeps the last good draft.
-- Problems are listed below the editor and marked in the text; a click jumps to the place.
+- Problems are listed at the bottom and marked in the text; a click selects the element or jumps
+  to the place in the text.
   Web-only elements are listed as notes, because the native renderer refuses such a template.
   A binding without test data is a warning, not an error.
-- The preview is a real renderer: inputs change the test state, events appear as messages
+- The preview is a real renderer. With `Try`, inputs change the test state, events appear as messages
   (`event form.save {...}`), paged tables get 1000 generated sample rows.
 - `Language` and `Mode` switch the preview. Language files are read from disk next to the
   template; they are not edited in the designer.
@@ -1196,8 +1225,8 @@ Monaco marks as deprecated; a later Monaco version may need a different way of l
 (the program must be built, see below). A draft with web-only elements is refused with the
 list of those elements.
 
-Not in stage 1: drag and drop, editing of language and theme files, resizing the split
-between editor and preview.
+Not yet: dragging elements, a start page, a start script for PowerShell. Not planned: editing of
+language and theme files.
 
 ## Native display program
 
@@ -1319,7 +1348,7 @@ python3 -m unittest discover tests
 ```
 
 ```bash
-node --test tests/test_core.mjs tests/test_locate.mjs
+node --test tests/test_core.mjs tests/test_locate.mjs tests/test_edit.mjs tests/test_build.mjs
 ```
 
 ```bash
@@ -1333,12 +1362,13 @@ self-test of the script GUI example (`tests/Test-DemoReportUi.ps1`) and drives t
 catalog with the Python test client; without `pwsh` these are skipped. Where `go` is installed it
 also runs the Go library's own tests (`go test ./...`), compiles for Windows and macOS and drives
 the Go catalog (`tests/test_go.py`).
-The second covers the template logic of the web renderer (`web/core.js`) and the
-problem locator of the designer (Node 20 or newer). Where Firefox is installed, the first
+The second covers the template logic of the web renderer (`web/core.js`) and how
+the designer finds and changes places in the text (Node 20 or newer). Where Firefox is installed, the first
 command also loads the catalog in a headless Firefox and fails on any error in the page's
 console (`tests/test_browser.py`), and operates small templates with real mouse and key presses
 (`tests/test_clicks.py`: inputs, table and its cells, filter and CSV file, remembered view, dialog, nested `repeat`, lost connection, the
 Content-Security-Policy from "Go library", printing). It drives
 Firefox over its built-in remote control (`tests/marionette.py`), nothing has to be installed for
-that; only the print tests need `pdftotext` (package `poppler-utils`) and are skipped without it. `designer/web/designer.js` has no automated test. The native program has its own unit tests
+that; only the print tests need `pdftotext` (package `poppler-utils`) and are skipped without it. The
+designer is operated the same way (`tests/test_designer_clicks.py`). The native program has its own unit tests
 (`cargo test`, see above).
