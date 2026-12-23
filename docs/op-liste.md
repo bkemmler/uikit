@@ -64,4 +64,4 @@ Flächen und Überlagerungen kommen nie (R1.2).
 | OP38 | Drucken, Tabellenfilter und „Als CSV speichern“ in Chrome oder Edge | R14.5, R14.12, R14.13 |
 | OP39 | Zwei native Fenster gleichzeitig, Tray nur im Hauptfenster | R14.6 |
 | OP40 | Brücke mit der echten Dashboard-Erweiterung | R14.9 |
-| OP41 | Durchgang mit Orca am Katalog in Firefox | R14.21 bis R14.24 |
+| OP41 | Durchgang mit Orca am Katalog in Firefox und nativ | R14.22 bis R14.24, R14.26 |

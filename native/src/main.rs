@@ -370,21 +370,64 @@ fn context_items(items: &[J], i18n: &J, state: &J) -> Vec<J> {
         .collect()
 }
 
-/// Draws a context menu from `context_items`; returns the entry picked.
-fn context_menu(ui: &mut egui::Ui, items: &[J]) -> Option<J> {
-    let mut pick = None;
+/// Draws a context menu from `context_items`; returns the entry picked. `take`: the first entry gets
+/// the focus, for a menu opened by a key; the up and down keys go round in it.
+fn context_menu(ui: &mut egui::Ui, items: &[J], take: bool) -> Option<J> {
+    let (mut pick, mut ids) = (None, Vec::new());
     for item in items {
         let text = item["text"].as_str().unwrap_or("");
         if item["separator"] == true {
             ui.separator();
         } else if let Some(sub) = item["items"].as_array() {
-            pick = pick.or(ui.menu_button(text, |ui| context_menu(ui, sub)).inner.flatten());
-        } else if ui.add_enabled(item["enabled"] == true, egui::Button::new(text)).clicked() {
-            pick = Some(item.clone());
-            ui.close();
+            let menu = ui.menu_button(text, |ui| context_menu(ui, sub, false));
+            ids.push(menu.response.id);
+            pick = pick.or(menu.inner.flatten());
+        } else {
+            let on = item["enabled"] == true;
+            let entry = ui.add_enabled(on, egui::Button::new(text));
+            if on {
+                ids.push(entry.id);
+            }
+            if entry.clicked() {
+                pick = Some(item.clone());
+                ui.close();
+            }
         }
     }
+    let to = match ids.iter().position(|&id| ui.memory(|m| m.has_focus(id))) {
+        Some(at) => {
+            // otherwise egui would leave the menu at its ends
+            let keys = egui::EventFilter { tab: false, escape: false, horizontal_arrows: false, vertical_arrows: true };
+            ui.memory_mut(|m| m.set_focus_lock_filter(ids[at], keys));
+            let step = ui.input_mut(|i| {
+                if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
+                    1
+                } else if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
+                    ids.len() - 1
+                } else {
+                    0
+                }
+            });
+            (step > 0).then(|| (at + step) % ids.len())
+        }
+        // the first frame of a menu only measures it
+        None => (take && !ids.is_empty() && !ui.is_sizing_pass()).then_some(0),
+    };
+    if let Some(to) = to {
+        ui.memory_mut(|m| m.request_focus(ids[to]));
+        ui.ctx().request_repaint();
+    }
     pick
+}
+
+/// A field's message: read out when it appears, and with the field.
+fn error_text(ui: &mut egui::Ui, field: egui::Id, message: &str) {
+    let text = ui.colored_label(ui.visuals().error_fg_color, message);
+    let _ = ui.ctx().accesskit_node_builder(text.id, |node| node.set_live(egui::accesskit::Live::Polite));
+    let _ = ui.ctx().accesskit_node_builder(field, |node| {
+        node.set_invalid(egui::accesskit::Invalid::True);
+        node.set_description(message);
+    });
 }
 
 /// Pixels as the tray wants them: ARGB32, network byte order (StatusNotifierItem).
@@ -725,6 +768,9 @@ struct Rt {
     /// Selection of each table in the last frame, to scroll to a new one (R3.34).
     last_sel: HashMap<usize, J>,
     paged: HashMap<usize, Paged>,
+    /// Last text for the screen reader, and the table that had the keyboard focus in the last frame.
+    said: String,
+    heard: Option<usize>,
     /// Natural size of each child of a row or column with growing children, from the last frame (R12.8).
     sizes: HashMap<usize, egui::Vec2>,
     /// Ratio of each split the user dragged, until the next `init` (R3.4).
@@ -796,6 +842,8 @@ impl Rt {
             tray_on: None,
             clicks: channel(),
             paged: HashMap::new(),
+            said: String::new(),
+            heard: None,
             focus: None,
             editing: None,
             toast: None,
@@ -1124,14 +1172,39 @@ impl Rt {
         self.commit_cell(nodes);
     }
 
-    /// Opens a text cell of table `n` for typing; nothing happens when the row is not there.
-    fn open_cell(&mut self, n: usize, el: &J, row: J, column: &str) {
-        let mine = |d: &J| !row.is_null() && rules::same(&d[row_key(el)], &row);
-        let data = match self.paged.get(&n) {
+    /// The row of table `n` with this key, if it is shown or its page is loaded.
+    fn row_of(&self, n: usize, el: &J, row: &J) -> Option<J> {
+        let mine = |d: &J| !row.is_null() && rules::same(&d[row_key(el)], row);
+        match self.paged.get(&n) {
             Some(p) => p.pages.values().flatten().find(|d| mine(d)).cloned(),
             None => self.rows(n, el).into_iter().find(|d| mine(d)),
-        };
-        let Some(data) = data else { return };
+        }
+    }
+
+    /// Hands a text to the screen reader; it only notices a changed one.
+    fn say(&mut self, mut text: String) {
+        if text == self.said {
+            text.push(' ');
+        }
+        self.said = text;
+    }
+
+    /// What is read out of a row, as in the web: the values of the visible columns, a set checkbox by its title.
+    fn spoken(&self, el: &J, data: &J) -> String {
+        let cells = self.columns(el).into_iter().map(|c| {
+            let value = data.get(c["key"].as_str().unwrap_or(""));
+            match c.get("badges") {
+                _ if c["edit"] == "checkbox" => if rules::truthy(value) { self.txt(&c["title"]) } else { String::new() },
+                Some(map) => badges(value, map).into_iter().map(|(text, _)| text).collect::<Vec<_>>().join(" "),
+                None => rules::show(value),
+            }
+        });
+        cells.filter(|text| !text.is_empty()).collect::<Vec<_>>().join(", ")
+    }
+
+    /// Opens a text cell of table `n` for typing; nothing happens when the row is not there.
+    fn open_cell(&mut self, n: usize, el: &J, row: J, column: &str) {
+        let Some(data) = self.row_of(n, el, &row) else { return };
         let before = rules::show(data.get(column));
         self.editing = Some(Edit { table: n, row, column: column.to_string(), text: before.clone(), before, fresh: true, drawn: true, left: false, key: None });
     }
@@ -1197,9 +1270,9 @@ impl Rt {
         self.fire(el, "on_select", Some(json!({"row_key": k})));
     }
 
-    /// An arrow or page key in an input with `navigates` moves the selection of that table (R3.46).
-    fn navigate(&mut self, table: &J, key: egui::Key, nodes: &[Node]) {
-        let Some(n) = nodes.iter().position(|x| x.el["type"] == "table" && x.el["id"] == *table) else { return };
+    /// An arrow or page key moves the selection of table `n`, from the table or from an input with
+    /// `navigates` (R3.46), and has the row read out.
+    fn navigate(&mut self, n: usize, key: egui::Key, nodes: &[Node]) {
         let el = &nodes[n].el;
         let page = self.pages.get(&n).copied().unwrap_or(1);
         let step = match key {
@@ -1210,16 +1283,24 @@ impl Rt {
             _ => return,
         };
         let id = row_key(el);
-        // shortcut: in a paged table only loaded rows can be reached and the view does not follow; upgrade when Clipboard pages
         let keys: Vec<Option<J>> = match self.paged.get(&n) {
             Some(p) => (0..p.total).map(|r| p.peek(r).and_then(|d| d.get(id).cloned())).collect(),
             None => self.rows(n, el).iter().map(|d| d.get(id).cloned()).collect(),
         };
         let selected = self.selected(n, el);
         let at = keys.iter().position(|k| k.as_ref().is_some_and(|k| rules::same(k, &selected)));
-        if let Some(k) = next_row(at, step, keys.len()).and_then(|t| keys[t].clone()) {
-            self.select_row(n, el, k, nodes, true);
+        let Some(to) = next_row(at, step, keys.len()) else { return };
+        if let Some(p) = self.paged.get_mut(&n) {
+            p.row(to); // asks for its page if that is missing
         }
+        // a row not loaded yet: as far as the loaded ones go, the next key press gets further
+        let from = at.unwrap_or(to);
+        let near = if to < from { (to..=from).find(|&r| keys[r].is_some()) } else { (from..=to).rev().find(|&r| keys[r].is_some()) };
+        let Some(k) = near.and_then(|r| keys[r].clone()).filter(|k| !rules::same(k, &selected)) else { return };
+        if let Some(data) = self.row_of(n, el, &k) {
+            self.say(self.spoken(el, &data));
+        }
+        self.select_row(n, el, k, nodes, true);
     }
 
     /// A `window` message of the application (R5.17), in the order size, position, on_top, maximized, visible, focus.
@@ -1918,8 +1999,8 @@ impl Rt {
         }
     }
 
-    /// Two panes along `orientation`, sized by `ratio` and a divider the user drags (R3.4); each child fills its pane.
-    // shortcut: mouse only, no arrow keys on a focused divider as in the web; add them when someone works without a mouse
+    /// Two panes along `orientation`, each filled by its child, sized by `ratio` and a divider the user drags (R3.4)
+    /// or moves with the arrow keys, with Shift in bigger steps.
     fn split(&mut self, ui: &mut egui::Ui, n: usize, nodes: &[Node]) {
         let el = &nodes[n].el;
         let vertical = el["orientation"] == "vertical";
@@ -1946,14 +2027,49 @@ impl Rt {
                         let pointer = if vertical { p.y - start.y } else { p.x - start.x };
                         self.ratios.insert(n, drag_ratio(pointer, length));
                     }
-                    if response.drag_stopped() && el["view"].is_string() {
+                    let focused = response.has_focus();
+                    let mut by = 0.0;
+                    if focused {
+                        let keys = egui::EventFilter { tab: false, escape: false, horizontal_arrows: !vertical, vertical_arrows: vertical };
+                        ui.memory_mut(|m| m.set_focus_lock_filter(response.id, keys));
+                        let (less, more) = if vertical { (egui::Key::ArrowUp, egui::Key::ArrowDown) } else { (egui::Key::ArrowLeft, egui::Key::ArrowRight) };
+                        by = ui.input_mut(|i| {
+                            // Shift first: egui takes a key with Shift for one without, too
+                            let mut step = |key: egui::Key| -> f32 {
+                                if i.consume_key(egui::Modifiers::SHIFT, key) {
+                                    0.1
+                                } else if i.consume_key(egui::Modifiers::NONE, key) {
+                                    0.01
+                                } else {
+                                    0.0
+                                }
+                            };
+                            step(more) - step(less)
+                        });
+                    }
+                    if by != 0.0 {
+                        self.ratios.insert(n, (ratio + by).clamp(0.1, 0.9));
+                        ui.ctx().request_repaint();
+                    }
+                    let resize = if self.lang == "de" { "Größe ändern" } else { "Resize" };
+                    let _ = ui.ctx().accesskit_node_builder(response.id, |node| {
+                        use egui::accesskit::Orientation;
+                        node.set_role(egui::Role::Splitter);
+                        node.set_label(resize);
+                        // the divider's own direction, not that of the panes
+                        node.set_orientation(if vertical { Orientation::Horizontal } else { Orientation::Vertical });
+                        node.set_numeric_value(f64::from(ratio * 100.0).round());
+                        node.set_min_numeric_value(10.0);
+                        node.set_max_numeric_value(90.0);
+                    });
+                    if (response.drag_stopped() || by != 0.0) && el["view"].is_string() {
                         if let Some(ratio) = self.ratios.remove(&n) {
                             self.remember(el, "ratio", json!((f64::from(ratio) * 1000.0).round() / 1000.0));
                         }
                     }
-                    // border colour, stronger while the pointer is on it
+                    // border colour, stronger while the pointer or the keyboard focus is on it
                     let v = ui.visuals();
-                    let color = if response.hovered() || response.dragged() { v.selection.bg_fill } else { v.widgets.noninteractive.bg_stroke.color };
+                    let color = if focused { v.widgets.hovered.bg_stroke.color } else if response.hovered() || response.dragged() { v.selection.bg_fill } else { v.widgets.noninteractive.bg_stroke.color };
                     ui.painter().rect_filled(rect, 0.0, color);
                 }
                 let size = if vertical { egui::vec2(width, sizes[i]) } else { egui::vec2(sizes[i], height) };
@@ -2036,7 +2152,7 @@ impl Rt {
                 };
                 let own = self.errors.get(&n).filter(|m| !m.is_empty()).cloned();
                 if let Some(message) = own.or((!app_error.is_empty()).then_some(app_error)) {
-                    ui.colored_label(ui.visuals().error_fg_color, message);
+                    error_text(ui, id, &message);
                 }
                 // so a screen reader reads the label with the field
                 match caption {
@@ -2052,8 +2168,8 @@ impl Rt {
         if picked {
             self.commit(n, el); // the same path as a typed date
         }
-        if let Some(key) = nav {
-            self.navigate(&el["navigates"], key, nodes);
+        if let Some((key, table)) = nav.zip(nodes.iter().position(|x| x.el["type"] == "table" && x.el["id"] == el["navigates"])) {
+            self.navigate(table, key, nodes);
         }
         if self.focus == Some(n) {
             response.request_focus();
@@ -2116,7 +2232,7 @@ impl Rt {
                     })
                     .response;
                 if !error.is_empty() {
-                    ui.colored_label(ui.visuals().error_fg_color, error);
+                    error_text(ui, response.id, &error);
                 }
                 match caption {
                     Some(id) => response.labelled_by(id),
@@ -2274,7 +2390,10 @@ impl Rt {
         // R3.34: a selection the application made is scrolled into view
         let scroll_to = match self.last_sel.insert(n, selected.clone()) {
             Some(last) if rules::same(&last, &selected) => None,
-            _ => rows.iter().position(|r| rules::same(&r[key], &selected)),
+            _ => match self.paged.get(&n) {
+                Some(p) => p.pages.iter().find_map(|(offset, page)| page.iter().position(|r| rules::same(&r[key], &selected)).map(|i| offset + i)),
+                None => rows.iter().position(|r| rules::same(&r[key], &selected)),
+            },
         };
         let dark = ui.visuals().dark_mode;
         let palette = self.theme[if dark { "dark" } else { "light" }].clone();
@@ -2294,6 +2413,19 @@ impl Rt {
         self.pages.insert(n, ((body / row_height) as i64 - 1).max(1));
         let context = context_items(el["context_menu"].as_array().map(Vec::as_slice).unwrap_or(&[]), &self.i18n, &self.state);
         let filtering = !self.words(el).is_empty();
+        // the table as a whole is one Tab stop and has the keys; its rows are none
+        let size = egui::vec2(ui.available_width(), header + ui.spacing().item_spacing.y + body);
+        let area = egui::Rect::from_min_size(ui.available_rect_before_wrap().min, size);
+        let area = ui.interact(area, ui.make_persistent_id(("table keys", n)), egui::Sense::focusable_noninteractive());
+        let focused = area.has_focus();
+        let name = self.txt(&el["label"]);
+        let _ = ui.ctx().accesskit_node_builder(area.id, |node| {
+            node.set_role(egui::Role::Table);
+            if !name.is_empty() {
+                node.set_label(name);
+            }
+        });
+        let mut spot = None; // below the selected row, for the menu key
         let mut paged = self.paged.get_mut(&n);
         let mut editing = self.editing.as_mut().filter(|e| e.table == n);
         let total = paged.as_ref().map_or(rows.len(), |p| p.total);
@@ -2304,7 +2436,7 @@ impl Rt {
         let mut builder = TableBuilder::new(ui)
             .id_salt(("table", n))
             .striped(true)
-            .sense(egui::Sense::click())
+            .sense(egui::Sense::CLICK) // unlike click() no Tab stop per cell
             .auto_shrink([false, fit])
             .vscroll(!fit)
             .min_scrolled_height(body)
@@ -2396,13 +2528,16 @@ impl Rt {
                         }
                     }
                     let response = row.response();
+                    if chosen {
+                        spot = Some(response.rect.left_bottom());
+                    }
                     if response.secondary_clicked() {
                         select = Some(i);
                     }
                     // the right click above has selected the row already, as in the web
                     if !context.is_empty() {
                         response.context_menu(|ui| {
-                            if let Some(item) = context_menu(ui, &context) {
+                            if let Some(item) = context_menu(ui, &context, false) {
                                 picked = Some((i, item));
                             }
                         });
@@ -2426,17 +2561,98 @@ impl Rt {
                 ui.ctx().request_repaint();
             }
         }
+        // R14.26: the keys of the web table
+        let menu = egui::Popup::default_response_id(&area);
+        let was_open = egui::Popup::is_id_open(ui.ctx(), menu);
+        let mut open_menu = false;
+        if focused {
+            ui.painter().rect_stroke(area.rect, 0.0, egui::Stroke::new(2.0, ui.visuals().widgets.hovered.bg_stroke.color), egui::StrokeKind::Inside);
+            // the arrows are the table's, egui must not move the focus with them
+            let keys = egui::EventFilter { tab: false, escape: false, horizontal_arrows: true, vertical_arrows: true };
+            ui.memory_mut(|m| m.set_focus_lock_filter(area.id, keys));
+            let current = self.row_of(n, el, &selected);
+            if self.heard.replace(n) != Some(n) {
+                ui.scroll_to_rect(area.rect, None);
+                if let Some(data) = &current {
+                    self.say(self.spoken(el, data));
+                }
+                ui.ctx().request_repaint(); // the arrows are the table's from the next frame on
+            }
+            // nor below a menu opened with the mouse
+            if !egui::Popup::is_any_open(ui.ctx()) {
+                use egui::{Key::*, Modifiers};
+                let hit = ui.input_mut(|i| {
+                    if i.consume_key(Modifiers::SHIFT, F10) {
+                        return Some(Menu);
+                    }
+                    [Menu, ArrowUp, ArrowDown, PageUp, PageDown, ArrowLeft, ArrowRight, Enter, F2].into_iter().find(|&k| i.consume_key(Modifiers::NONE, k))
+                });
+                match (hit, current) {
+                    (Some(k @ (ArrowUp | ArrowDown | PageUp | PageDown)), _) => self.navigate(n, k, nodes),
+                    (Some(Menu), Some(_)) if !context.is_empty() => {
+                        self.last_sel.remove(&n); // scrolls the row into view
+                        open_menu = true;
+                    }
+                    (Some(k @ (ArrowLeft | ArrowRight)), Some(data)) if tree && !filtering && data["_kids"] == true => {
+                        let (row, expand) = (data[key].to_string(), k == ArrowRight);
+                        if self.open.get(&n).is_some_and(|o| o.contains(&row)) != expand {
+                            toggle = Some(row);
+                            self.say(match (self.lang == "de", expand) {
+                                (true, true) => "aufgeklappt",
+                                (true, false) => "zugeklappt",
+                                (false, true) => "expanded",
+                                (false, false) => "collapsed",
+                            }.to_string());
+                        }
+                    }
+                    (Some(Enter), Some(data)) => {
+                        self.flush(nodes);
+                        self.fire(el, "on_activate", Some(json!({"row_key": data[key]})));
+                    }
+                    (Some(F2), Some(data)) => {
+                        if let Some(c) = columns.iter().find(|c| c["edit"] == "text") {
+                            // shortcut: a row out of view is only scrolled to, a second F2 opens the cell; keep it open until it is drawn if that annoys
+                            self.last_sel.remove(&n);
+                            self.flush(nodes);
+                            self.open_cell(n, el, data[key].clone(), c["key"].as_str().unwrap_or(""));
+                        }
+                    }
+                    _ => {}
+                }
+                if hit.is_some() {
+                    ui.ctx().request_repaint();
+                }
+            }
+        } else if self.heard == Some(n) && !was_open {
+            self.heard = None;
+        }
+        let mut by_key = None;
+        if was_open || open_menu {
+            let popup = egui::Popup::context_menu(&area).open_memory(open_menu.then_some(egui::containers::SetOpenCommand::Bool(true)));
+            let popup = popup.at_position(spot.unwrap_or(area.rect.left_top()));
+            by_key = popup.show(|ui| context_menu(ui, &context, area.has_focus())).and_then(|shown| shown.inner);
+            // closed by a key: back to the table; a click has put the focus where it belongs
+            if !egui::Popup::is_id_open(ui.ctx(), menu) && !ui.input(|i| i.pointer.any_click()) {
+                area.request_focus();
+                ui.ctx().request_repaint();
+            }
+        }
         // R14.3: Enter, Tab and leaving take the open cell over, Escape drops it
         if let Some(e) = self.editing.as_ref().filter(|e| e.table == n && e.drawn && (e.left || e.key.is_some())) {
             match e.key {
-                Some((egui::Key::Escape, _)) => self.editing = None,
+                Some((egui::Key::Escape, _)) => {
+                    self.editing = None;
+                    self.focus_table(n, &area);
+                }
                 Some((k, shift)) => {
                     let (row, column) = (e.row.clone(), e.column.clone());
                     let mut later = columns.iter().skip_while(|c| c["key"] != column.as_str()).skip(1);
                     let next = later.find(|c| c["edit"] == "text").filter(|_| k == egui::Key::Tab && !shift);
-                    if self.commit_cell(nodes) {
-                        if let Some(c) = next {
-                            self.open_cell(n, el, row, c["key"].as_str().unwrap_or(""));
+                    match next.filter(|_| self.commit_cell(nodes)) {
+                        Some(c) => self.open_cell(n, el, row, c["key"].as_str().unwrap_or("")),
+                        None => {
+                            self.commit_cell(nodes); // nothing left to do if it was taken over above
+                            self.focus_table(n, &area);
                         }
                     }
                 }
@@ -2477,20 +2693,26 @@ impl Rt {
         }
         if let Some(k) = select.and_then(|row| self.key_at(n, el, row)) {
             self.select_row(n, el, k.clone(), nodes, false);
-            if let Some((_, ci)) = opened {
-                self.open_cell(n, el, k, columns[ci]["key"].as_str().unwrap_or(""));
-                ui.ctx().request_repaint();
+            match opened {
+                Some((_, ci)) => self.open_cell(n, el, k, columns[ci]["key"].as_str().unwrap_or("")),
+                None => self.focus_table(n, &area), // so the arrow keys go on from here
             }
+            ui.ctx().request_repaint();
         }
         if let Some(k) = activate.and_then(|row| self.key_at(n, el, row)) {
             self.fire(el, "on_activate", Some(json!({"row_key": k})));
         }
-        if let Some((row, item)) = picked {
-            if let Some(k) = self.key_at(n, el, row) {
-                self.flush(nodes);
-                self.act(&item, &el["id"], indexed(el, Some(json!({"row_key": k}))), nodes);
-            }
+        let picked = picked.and_then(|(row, item)| Some((self.key_at(n, el, row)?, item)));
+        if let Some((k, item)) = picked.or(by_key.map(|item| (selected, item))) {
+            self.flush(nodes);
+            self.act(&item, &el["id"], indexed(el, Some(json!({"row_key": k}))), nodes);
         }
+    }
+
+    /// The keyboard focus goes to table `n` without its row being read out, as after a click.
+    fn focus_table(&mut self, n: usize, area: &egui::Response) {
+        area.request_focus();
+        self.heard = Some(n);
     }
 }
 
@@ -2764,7 +2986,9 @@ impl Rt {
                                 "warning" => ui.visuals().warn_fg_color,
                                 _ => ui.visuals().text_color(),
                             };
-                            ui.colored_label(color, text);
+                            let text = ui.colored_label(color, text);
+                            let live = if level == "error" { egui::accesskit::Live::Assertive } else { egui::accesskit::Live::Polite };
+                            let _ = ui.ctx().accesskit_node_builder(text.id, |node| node.set_live(live));
                             if ui.button("✕").clicked() {
                                 self.toast = None;
                             }
@@ -2787,6 +3011,16 @@ impl Rt {
         // the open cell was scrolled away or its table is hidden
         if self.editing.as_ref().is_some_and(|e| !e.drawn) {
             self.commit_cell(&nodes);
+        }
+        // shows nothing: the screen reader reads its text whenever it changes
+        if !self.said.is_empty() {
+            let spot = egui::Rect::from_min_size(ui.ctx().content_rect().min, egui::Vec2::splat(1.0));
+            let said = ui.interact(spot, ui.make_persistent_id("said"), egui::Sense::hover());
+            let _ = ui.ctx().accesskit_node_builder(said.id, |node| {
+                node.set_role(egui::Role::Label);
+                node.set_value(self.said.as_str());
+                node.set_live(egui::accesskit::Live::Polite);
+            });
         }
         if self.diag.drawn(start, [size.x, size.y]) {
             ui.ctx().request_repaint();
@@ -3762,6 +3996,102 @@ mod tests {
         h.state_mut().state["me"]["s"] = json!({"ratio": 7});
         h.run();
         assert!(seen(&h, "two").rect().left() > two.left() + 120.0);
+        assert!(told(&sent).is_empty());
+    }
+
+    /// R14.26: a table is one Tab stop with a name; its keys select, activate, edit and open the menu.
+    #[test]
+    fn table_works_with_the_keyboard() {
+        use egui::Key;
+        let (mut table, mut state) = parts();
+        table["label"] = json!("Stock");
+        table["on_activate"] = json!("opened");
+        table["context_menu"] = json!([{"text": "Copy", "on_click": "copy"}, {"text": "Remove", "on_click": "remove"}]);
+        state["rows"].as_array_mut().unwrap().push(json!({"id": 2, "name": "Screw", "ok": true, "unit": "box", "no": "B2", "note": "long"}));
+        let (mut h, sent) = shown(json!([table]), state);
+        let picked = |k: i32| json!(["picked", {"row_key": k}]);
+        press(&mut h, Key::Tab);
+        assert!(h.get_by_label("Stock").is_focused());
+        press(&mut h, Key::ArrowDown);
+        assert_eq!((told(&sent), h.state().said.as_str()), (vec![picked(1)], "Bolt, pcs, A7, hello"));
+        press(&mut h, Key::ArrowDown);
+        assert_eq!((told(&sent), h.state().said.as_str()), (vec![picked(2)], "Screw, Checked, box, B2, long"));
+        press(&mut h, Key::ArrowDown); // the last row
+        assert!(told(&sent).is_empty());
+        press(&mut h, Key::Enter);
+        assert_eq!(told(&sent), [json!(["opened", {"row_key": 2}])]);
+
+        // the menu: by both keys, round with the arrows, Escape goes back to the table
+        press(&mut h, Key::Menu);
+        assert!(h.get_by_label("Copy").is_focused());
+        press(&mut h, Key::Escape);
+        assert!(h.query_by_label("Copy").is_none() && h.get_by_label("Stock").is_focused());
+        h.key_press_modifiers(egui::Modifiers::SHIFT, Key::F10);
+        h.run();
+        press(&mut h, Key::ArrowUp);
+        assert!(h.get_by_label("Remove").is_focused());
+        press(&mut h, Key::Enter);
+        assert_eq!(told(&sent), [json!(["remove", {"row_key": 2}])]);
+        assert!(h.query_by_label("Copy").is_none() && h.get_by_label("Stock").is_focused());
+
+        press(&mut h, Key::F2);
+        assert_eq!(open_column(&h), Some("name".into()));
+        press(&mut h, Key::Escape);
+        assert!(open_column(&h).is_none() && h.get_by_label("Stock").is_focused());
+        press(&mut h, Key::ArrowUp);
+        assert_eq!(told(&sent), [picked(1)]);
+    }
+
+    /// R14.26: right opens a tree row, left closes it.
+    #[test]
+    fn tree_opens_and_closes_with_the_arrow_keys() {
+        use egui::Key;
+        let table = json!({"type": "table", "id": "t", "rows": "{rows}", "tree": true, "columns": [{"key": "name", "title": "Name"}, {"key": "no", "title": "No"}]});
+        let rows = json!([{"id": 1, "name": "office", "no": 10, "children": [{"id": 2, "name": "printer", "no": 11}]}]);
+        let (mut h, _sent) = shown(json!([table]), json!({"rows": rows}));
+        let opened = |h: &Harness<'static, Rt>| h.query_by_label("printer").or_else(|| h.query_by_value("printer")).is_some();
+        press(&mut h, Key::Tab);
+        press(&mut h, Key::ArrowDown);
+        press(&mut h, Key::ArrowLeft); // closed already
+        assert!(!opened(&h));
+        press(&mut h, Key::ArrowRight);
+        assert!(opened(&h) && h.state().said == "expanded");
+        press(&mut h, Key::ArrowLeft);
+        assert!(!opened(&h) && h.state().said == "collapsed");
+    }
+
+    /// R14.26: the keys get past the loaded rows of a paged table.
+    #[test]
+    fn keys_ask_for_the_missing_page() {
+        let table = json!({"type": "table", "id": "log", "paged": true, "columns": [{"key": "a", "title": "A"}, {"key": "b", "title": "B"}]});
+        let (mut h, sent) = shown(json!([table]), json!({}));
+        let rows: Vec<J> = (0..PAGE).map(|i| json!({"id": i, "a": format!("a{i}"), "b": "x"})).collect();
+        h.state_mut().on_message(&json!({"type": "rows", "id": "log", "offset": 0, "total": PAGE * 3, "rows": rows}).to_string());
+        h.step();
+        h.run();
+        press(&mut h, egui::Key::Tab);
+        h.state_mut().sel.insert(1, json!(PAGE - 1));
+        sent.try_iter().for_each(drop);
+        press(&mut h, egui::Key::ArrowDown);
+        let asked: Vec<J> = sent.try_iter().map(|m| serde_json::from_str::<J>(&m).unwrap()).collect();
+        assert!(h.state().paged[&1].asked.contains(&PAGE), "{asked:?}");
+        assert!(rules::same(&h.state().sel[&1], &json!(PAGE - 1)), "stays until the page is there");
+    }
+
+    /// R14.26: the arrow keys move a focused divider, with Shift further, and `view` keeps it.
+    #[test]
+    fn divider_moves_with_the_arrow_keys() {
+        let split = json!({"type": "split", "view": "{me.s}", "ratio": 0.5, "children": [{"type": "text", "text": "one"}, {"type": "text", "text": "two"}]});
+        let (mut h, sent) = shown(json!([split]), json!({"me": {}}));
+        press(&mut h, egui::Key::Tab);
+        assert!(h.get_by_label("Resize").is_focused());
+        h.run(); // from the second frame with the focus on the arrows are the divider's
+        press(&mut h, egui::Key::ArrowRight);
+        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowLeft);
+        h.run();
+        let kept: Vec<f64> = told(&sent).iter().map(|m| m[2]["ratio"].as_f64().unwrap()).collect();
+        assert_eq!(kept, [0.51, 0.41]);
+        press(&mut h, egui::Key::ArrowDown); // not its direction
         assert!(told(&sent).is_empty());
     }
 

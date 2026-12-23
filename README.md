@@ -195,7 +195,7 @@ or, for a `paged` table, calls `refresh_rows`. The catalog's devices table shows
 (`device.edit` in `catalog/app.py`).
 
 A click on a text cell selects the row and opens the field; F2 opens the first text cell of the
-selected row (web only). Enter or leaving the field commits, Escape discards, Tab commits and opens the next
+selected row. Enter or leaving the field commits, Escape discards, Tab commits and opens the next
 text cell of the row. Unchanged text sends nothing, and text for a row that was deleted meanwhile
 is dropped (with `paged` the application has to check that). Checkboxes and buttons do not select the row.
 
@@ -971,25 +971,29 @@ A table in a `repeat` entry has no height property: a long list makes the entry 
 
 ### Accessibility
 
-Built towards WCAG 2.2 AA; this is no statement of conformance. Checked in Firefox
-by keyboard tests and by axe-core 4.14.1 (MPL-2.0, `tests/vendor/axe/`, for tests only) over the
-catalog in light and dark, not yet with a screen reader. The points below are for the web renderer; the native program has
-the colours only so far.
+Built towards WCAG 2.2 AA; this is no statement of conformance. The web renderer is checked in
+Firefox by keyboard tests and by axe-core 4.14.1 (MPL-2.0, `tests/vendor/axe/`, for tests only)
+over the catalog in light and dark. Neither renderer is checked with a screen reader yet. The
+points below are for both renderers unless they say otherwise.
 
 - Give every `table`, `tree` and `chart` a `label`: it is not shown, screen readers announce it.
   `uikit-check` warns where it is missing. A chart also carries its numbers as a hidden table.
 - Table: arrow keys move the selection and the values of the visible columns are read out.
   Shift+F10 or the menu key opens the `context_menu` (arrows, Enter, Escape). Arrow right/left
   expands and collapses the rows of a `tree` table. Tab reaches sortable headers, Enter or
-  Space sorts.
+  Space sorts. Native: the table is one Tab stop with a frame around it; Enter sends
+  `on_activate`, F2 opens the first text cell of the row.
 - `error` texts and `suggestions` are linked to their field (Firefox 136, Chrome 135, Safari 16.4
-  or newer; older browsers ignore the link).
+  or newer; older browsers ignore the link). Native: `error` texts are linked and read out when
+  they appear; there are no `suggestions`.
+- The divider of a `split` moves with the arrow keys, with Shift in bigger steps.
 - Theme: `border_input` (optional, otherwise `border`) is the colour of field borders, so they can
   be stronger than dividers. `uikit-check` warns about weak contrasts in a theme file; a theme
   with warnings still works.
 
 Known deviations: column widths can be changed by dragging only, and the divider of a `split` by
-dragging or arrow keys, not by single clicks.
+dragging or arrow keys, not by single clicks. Native: a scrolling area without fields or buttons
+cannot be scrolled with the keyboard.
 
 ### Printing
 
@@ -1126,8 +1130,7 @@ Known limits:
 - Layout follows the web: `grow` shares the free space, `gap`/`padding` use the theme's
   `spacing` (s/m/l), tables are 240 px high or fill the space with `grow`. A row with growing
   children does not wrap.
-- A split's divider is dragged with the mouse only (no arrow keys); without `view` the
-  dragged ratio lasts until the application sends a new template.
+- Without `view` the changed ratio of a split lasts until the application sends a new template.
 - `choose_file` opens the system's file dialog through the XDG desktop portal; the window waits while it is open. Without a running `xdg-desktop-portal` the
   application gets `{"path": null}`, the same as a cancel.
 - Shortcuts work as in the web; a button also counts its parents' `enabled`. Tooltips on buttons,
@@ -1142,7 +1145,8 @@ Known limits:
   text still works).
 - A new `init` (language or light/dark switch) forgets typed text and local table settings, except
   what `view` remembers.
-- `navigates` on a `paged` table reaches the rows loaded so far only and does not scroll.
+- Keys in a `paged` table (also through `navigates`) stop at the last loaded row until the next
+  page has arrived; the next key press goes on.
 - `app.window` keeps the window on one monitor that starts at 0,0; `"pointer"` reads the mouse
   through X11 (`x11rb`). Wayland: position, `"pointer"` and focus have no effect.
 - A menu entry with `checked` shows a tick box instead of its shortcut text (the shortcut still
