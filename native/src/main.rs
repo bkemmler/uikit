@@ -455,6 +455,7 @@ fn error_text(ui: &mut egui::Ui, field: egui::Id, message: &str) {
 }
 
 /// Pixels as the tray wants them: ARGB32, network byte order (StatusNotifierItem).
+#[cfg(any(target_os = "linux", test))]
 fn argb(picture: &egui::ColorImage) -> Vec<u8> {
     picture.pixels().iter().flat_map(|c| {
         let [r, g, b, a] = c.to_srgba_unmultiplied();
@@ -475,8 +476,6 @@ struct Tray {
 
 #[cfg(target_os = "linux")]
 type TrayHandle = ksni::blocking::Handle<Tray>;
-#[cfg(not(target_os = "linux"))]
-type TrayHandle = ();
 
 #[cfg(target_os = "linux")]
 impl Tray {
@@ -865,6 +864,7 @@ struct Rt {
     noted: bool,
     /// The tray as last worked out, its running service, and the clicks it sends back (R3.48).
     tray: Option<J>,
+    #[cfg(target_os = "linux")]
     tray_on: Option<TrayHandle>,
     clicks: (Sender<(J, J)>, Receiver<(J, J)>),
     /// System messages for the next frame, and the thread that shows them (R14.35).
@@ -922,6 +922,7 @@ impl Rt {
             focused: None,
             noted: false,
             tray: None,
+            #[cfg(target_os = "linux")]
             tray_on: None,
             clicks: channel(),
             notes: Vec::new(),

@@ -7,7 +7,7 @@ Requirements and status: [REQUIREMENTS.md](REQUIREMENTS.md) (German).
 **State of the project:** format, protocol, check command, the web renderer and the Python
 library exist. The catalog application runs in the browser. The native display program
 (Rust + egui, `native/`) builds and runs the catalog on Linux/X11 (2026-12-20); a
-build for Windows and macOS is prepared but has not been run. The
+Windows program can be built too but has not been run there, macOS is only prepared. The
 PowerShell library (`powershell/uikit/`) passes its self-test on Linux; it has not been run on
 Windows or macOS and not yet been looked at in a real browser. The Go library (`go/uikit/`) passes
 its tests on Linux and compiles for Windows and macOS. Still missing: designer stage 2
@@ -1226,7 +1226,8 @@ cargo deny --manifest-path native/Cargo.toml check licenses
 The licence check allows only permissive licences in the whole dependency tree
 (`native/deny.toml`); a new dependency that fails it has to be replaced.
 
-**Windows and macOS** (prepared, not yet run on either). Two ways to get the program:
+**Windows and macOS** (the Windows program was built on Linux, 25 MB, one file; not yet run on either
+system). Two ways to get the program:
 
 - GitHub: Actions > native > Run workflow (`.github/workflows/native.yml`, started by hand only).
   It builds Windows x64 and macOS arm64, attaches both programs to the run for 14 days and then
