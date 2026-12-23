@@ -120,6 +120,7 @@ wa-tab-panel::part(base) { flex: 1 1 0; min-height: 0; display: flex; flex-direc
 /* --- split ------------------------------------------------------------ */
 wa-split-panel { min-height: 200px; --min: 10%; --max: 90%; }
 .uk-pane { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; overflow: auto; padding: var(--uk-s); }
+.uk-pane:focus-visible { outline: 2px solid var(--uk-focus); outline-offset: -2px; }
 .uk-pane > * { flex: 1 0 auto; min-height: 0; } /* fills the pane, so children with grow (tables) get its height */
 
 /* --- dialog with a height (R3.57): the body fills it, the content scrolls or grows in it --- */

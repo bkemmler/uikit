@@ -584,6 +584,13 @@ const ELEMENTS = {
     el.children.forEach((child, i) => {
       const pane = h('div', 'uk-pane', { slot: i ? 'end' : 'start' });
       pane.append(render(child, scope));
+      // the arrow keys must reach what is out of sight, not every browser cares for that itself
+      const sized = new ResizeObserver(() => {
+        if (pane.scrollHeight > pane.clientHeight || pane.scrollWidth > pane.clientWidth) pane.tabIndex = 0;
+        else pane.removeAttribute('tabindex');
+      });
+      sized.observe(pane);
+      sized.observe(pane.firstElementChild);
       split.append(pane);
     });
     return split;
@@ -1155,6 +1162,9 @@ const ELEMENTS = {
       tab.on('dataTreeRowCollapsed', (row) => filtering() || open.delete(keyOf(row)));
       tab.on('tableBuilt', () => {
         ready = true;
+        // a grid may only hold row groups, and Tabulator's focusable scroll box is none
+        node.querySelector('.tabulator-tableholder').setAttribute('role', 'rowgroup');
+        node.querySelector('.tabulator-table').setAttribute('role', 'presentation');
         showColumns();
         if (el.rows) tab.replaceData(rows());
         el.columns.filter((c) => c.sortable).forEach((c) => { tab.getColumn(c.key).getElement().tabIndex = 0; });
@@ -1299,7 +1309,6 @@ const ELEMENTS = {
 
   menu(el, scope) {
     const bar = h('div', 'uk-menu');
-    bar.setAttribute('role', 'menubar');
     const entries = new WeakMap();
     // hidden or inside a hidden entry: its shortcut does nothing
     const off = (node) => node.disabled || node.closest('[hidden]');
@@ -1383,8 +1392,10 @@ const ELEMENTS = {
     const node = h('div', 'uk-chart');
     const canvas = h('canvas');
     canvas.setAttribute('role', 'img');
-    const table = h('table', 'uk-hidden'); // the same numbers for screen readers
-    node.append(canvas, table);
+    const table = h('table'); // the same numbers for screen readers
+    const hidden = h('div', 'uk-hidden'); // around it: a table itself ignores height and would make the page scroll
+    hidden.append(table);
+    node.append(canvas, hidden);
     // Nodes only, no value becomes HTML.
     const describe = () => {
       const name = el.label ? T(el.label) : el.y.map((s) => T(s.label)).join(', ');

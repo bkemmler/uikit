@@ -971,8 +971,9 @@ A table in a `repeat` entry has no height property: a long list makes the entry 
 
 ### Accessibility
 
-Built towards WCAG 2.2 AA; this is no statement of conformance. Checked by keyboard tests in Firefox,
-not yet with a screen reader. The points below are for the web renderer; the native program has
+Built towards WCAG 2.2 AA; this is no statement of conformance. Checked in Firefox
+by keyboard tests and by axe-core 4.14.1 (MPL-2.0, `tests/vendor/axe/`, for tests only) over the
+catalog in light and dark, not yet with a screen reader. The points below are for the web renderer; the native program has
 the colours only so far.
 
 - Give every `table`, `tree` and `chart` a `label`: it is not shown, screen readers announce it.

@@ -310,8 +310,20 @@ class ClickTest(unittest.TestCase):
         self.assertEqual(self.ff.js("return document.querySelector('canvas').ariaLabel"), "Load")
         rows = "return [...document.querySelectorAll('.uk-chart tr')].map((r) => [...r.cells].map((c) => c.textContent))"
         self.assertEqual(self.ff.js(rows), [["", "CPU"], ["10:00", "idle"], ["<i>", "busy"], ["10:02", ""]])
+        self.app.set("d", [{"t": str(i), "v": i} for i in range(50)])
+        until(lambda: len(self.ff.js(rows)) == 51, "the table follows the data")
+        self.assertLessEqual(*self.ff.js("const c = document.querySelector('.uk-chart'); return [c.scrollHeight, c.clientHeight]"))
         self.app.set("d", [])
-        until(lambda: len(self.ff.js(rows)) == 1, "the table follows the data")
+        until(lambda: len(self.ff.js(rows)) == 1, "the table is empty again")
+
+    def test_split_pane_is_reached_by_keyboard_only_while_it_scrolls(self):
+        self.show([{"type": "split", "id": "s", "grow": 1, "children": [
+            {"type": "text", "text": "a"}, {"type": "repeat", "items": "{l}", "children": [{"type": "text", "text": "x"}]}]}],
+                  {"l": [{}] * 100})
+        reached = "return [...document.querySelectorAll('.uk-pane')].map((p) => p.tabIndex)"
+        until(lambda: self.ff.js(reached) == [-1, 0], "the long side is reached")
+        self.app.set("l", [{}])
+        until(lambda: self.ff.js(reached) == [-1, -1], "nothing scrolls any more")
 
     def test_paged_table_loads_more_while_scrolling(self):
         asked = []
@@ -1130,6 +1142,44 @@ class ClickTest(unittest.TestCase):
         self.app.notify("hi", "info")
         time.sleep(1)  # reports have no end that could be waited for
         self.assertEqual(reports, set())
+
+    # ---- automatic accessibility check (R14.25) ----
+
+    def axe(self, where):
+        """What axe-core finds against WCAG 2.2 A and AA, one line per element."""
+        source = (ROOT / "tests" / "vendor" / "axe" / "axe.min.js").read_text(encoding="utf-8")
+        found = self.ff.call("WebDriver:ExecuteAsyncScript", {"args": [], "script": source + """;
+            const done = arguments[arguments.length - 1];
+            window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] })
+              .then((r) => done({ checked: r.passes.length, bad: r.violations.flatMap((v) => v.nodes.map((n) =>
+                `${v.id}: ${n.target.flat().join(' ')}: ${n.failureSummary.replace(/\\s+/g, ' ')}`)) }),
+                (e) => done({ checked: 0, bad: [String(e)] }));"""})["value"]
+        self.assertGreater(found["checked"], 5, where)
+        return [f"{where}: {line}" for line in found["bad"]]
+
+    def test_axe_finds_nothing_in_the_catalog(self):
+        state = json.loads((ROOT / "catalog" / "state.json").read_text(encoding="utf-8"))
+        for mode in ("light", "dark"):
+            with self.subTest(mode=mode):
+                self.app = app = App(ROOT / "catalog" / "catalog.ui.json", state=copy.deepcopy(state), mode=mode, lang="en")
+                app.on("*")(lambda name, data: None)
+                app.rows("log")(lambda offset, count, sort: (1, [{"id": 1, "time": "12:00", "level": "info", "msg": "m"}]))
+                app.start()
+                self.addCleanup(app.close)
+                self.ff.open(app)
+                tabs = 'wa-tab-group:not(wa-tab-group *) > wa-tab'
+                until(lambda: self.ff.js("return document.querySelectorAll(arguments[0]).length", tabs), "the tabs")
+                found = []
+                for i in range(self.ff.js("return document.querySelectorAll(arguments[0]).length", tabs)):
+                    self.ff.click(f'{tabs}[panel="t{i}"]')
+                    until(lambda: self.ff.js("return document.querySelector(arguments[0]).active", f'{tabs}[panel="t{i}"]'), "the tab")
+                    time.sleep(0.5)  # colours fade in, half faded ones have no contrast
+                    found += self.axe(f"tab {i}")
+                app.set("ui.about_open", True)
+                self.ff.find("wa-dialog[open]")
+                time.sleep(0.5)
+                found += self.axe("dialog")
+                self.assertEqual(found, [], "\n" + "\n".join(found))
 
 
 if __name__ == "__main__":
