@@ -6,7 +6,8 @@ Requirements and status: [REQUIREMENTS.md](REQUIREMENTS.md) (German).
 
 **State of the project:** format, protocol, check command, the web renderer and the Python
 library exist. The catalog application runs in the browser. The native display program
-(Rust + egui, `native/`) builds and runs the catalog on Linux/X11 (2026-12-20). The
+(Rust + egui, `native/`) builds and runs the catalog on Linux/X11 (2026-12-20); a
+build for Windows and macOS is prepared but has not been run. The
 PowerShell library (`powershell/uikit/`) passes its self-test on Linux; it has not been run on
 Windows or macOS and not yet been looked at in a real browser. The Go library (`go/uikit/`) passes
 its tests on Linux and compiles for Windows and macOS. Still missing: designer stage 2
@@ -55,6 +56,7 @@ after a visible change. The native display program is not pictured.
 | `catalog/app.py` | Catalog application: example for every part of the Python library. |
 | `designer/` | Designer, stage 1: text editor with schema help and live preview (`app.py`, `web/`). |
 | `native/` | Native display program `uikit-native` (Rust + egui), see "Native display program". |
+| `.github/workflows/native.yml` | Builds and tests `uikit-native` for Windows and macOS on GitHub, started by hand. |
 | `schema/template.schema.json` | Template format, version 1 (JSON Schema). Point your editor at it for completion. |
 | `schema/theme.schema.json` | Theme format, version 1. |
 | `themes/default.theme.json` | Default theme, light and dark. |
@@ -608,6 +610,9 @@ argument) Cancel stops the script hard.
 - Everybody who has the window open sees the run, its log and its result. Log no secrets.
 - **A Python function that never looks at `run.cancelled` cannot be stopped.** The phase stays
   `cancelling` until it returns. If it calls a program with `subprocess`, end that program yourself.
+- PowerShell: to do something when a run is over (read files again, show a message), register a
+  handler named `<area>.ended`, e.g. `$app.On('run.ended', { param($data, $app) … })`. It sees the final
+  state. In Python, do it at the end of the function.
 - PowerShell: a script that has not ended 10 s after Cancel is stopped hard (`finally` blocks get
   2 s, then the process and its children are killed). The library removes the cancel file.
 - An exception in Python shows only as `failed`; the details go to the application's log. In
@@ -1201,10 +1206,10 @@ MIT/Apache-2.0; it replaced the earlier Slint program on 2026-12-20, REQUIREMENT
 the same WebSocket protocol the browser uses.
 
 Prerequisites: Rust (stable, via rustup) and on Debian/Ubuntu roughly these packages (list
-not verified): `build-essential pkg-config libxkbcommon-dev libwayland-dev`. Linux only for
-now. It needs a system font: DejaVu Sans, Noto Sans or Liberation Sans under
-`/usr/share/fonts` (egui's bundled fonts are switched off for the licence check). Without one
-it exits with code 1 and lists the paths it tried.
+not verified): `build-essential pkg-config libxkbcommon-dev libwayland-dev`. It needs a system
+font (egui's bundled fonts are switched off for the licence check): on Linux DejaVu Sans, Noto Sans
+or Liberation Sans under `/usr/share/fonts`, on Windows Segoe UI or Arial, on macOS Arial. Without
+one it exits with code 1 and lists the paths it tried.
 
 ```bash
 cargo build --release --manifest-path native/Cargo.toml
@@ -1220,6 +1225,26 @@ cargo deny --manifest-path native/Cargo.toml check licenses
 
 The licence check allows only permissive licences in the whole dependency tree
 (`native/deny.toml`); a new dependency that fails it has to be replaced.
+
+**Windows and macOS** (prepared, not yet run on either). Two ways to get the program:
+
+- GitHub: Actions > native > Run workflow (`.github/workflows/native.yml`, started by hand only).
+  It builds Windows x64 and macOS arm64, attaches both programs to the run for 14 days and then
+  runs the tests there. macOS can only be built this way or on a Mac.
+- Windows on a Debian/Ubuntu machine: install `gcc-mingw-w64-x86-64`, then the two commands below.
+  The program is `native/target/x86_64-pc-windows-gnu/release/uikit-native.exe`.
+
+```bash
+rustup target add x86_64-pc-windows-gnu
+```
+
+```bash
+cargo build --release --target x86_64-pc-windows-gnu --manifest-path native/Cargo.toml
+```
+
+The programs are not signed, so Windows SmartScreen or macOS Gatekeeper may warn or block them. On
+macOS the file from GitHub also needs `chmod +x uikit-native`. There is no tray icon and no desktop
+message on either system, and `position="pointer"` has no effect there.
 
 Use:
 

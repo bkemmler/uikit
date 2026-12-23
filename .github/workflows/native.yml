@@ -1,0 +1,31 @@
+# Builds the native display program for Windows and macOS (R14.36). Started by hand only:
+# GitHub > Actions > native > Run workflow. The programs hang on the run as artifacts for 14 days.
+name: native
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: uikit-native-windows-x64, file: uikit-native.exe }
+          - { os: macos-latest, name: uikit-native-macos-arm64, file: uikit-native }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: cargo build --release --locked --manifest-path native/Cargo.toml
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: native/target/release/${{ matrix.file }}
+          if-no-files-found: error
+          retention-days: 14
+      # last, so that a failing test does not keep the program from being tried out
+      - run: cargo test --locked --manifest-path native/Cargo.toml

@@ -1,7 +1,7 @@
 // Diagnostics recording (R14.17): how fast the renderer is and which errors it has, in a file the
 // user saves. Nothing of the application may get into that file. So this module copies nothing:
 // it only writes numbers and words from the lists below. Whatever is not in a list becomes "other".
-export const VERSION = '0.17.0';
+export const VERSION = '0.18.0';
 
 const TYPES = [
   'window', 'row', 'column', 'grid', 'tabs', 'tab', 'split', 'text', 'input', 'select', 'checkbox', 'switch',

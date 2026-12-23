@@ -1,6 +1,6 @@
 [package]
 name = "uikit-native"
-version = "0.17.0"
+version = "0.18.0"
 edition = "2021"
 description = "uikit native display program (egui, REQUIREMENTS.md R12): shows a uikit template in a native window"
 publish = false
@@ -12,9 +12,9 @@ eframe = { version = "0.38", default-features = false, features = ["glow", "wayl
 egui_extras = { version = "0.38", default-features = false, features = ["datepicker"] }
 # input kind "date": egui_extras' date picker works on jiff dates (R3.55); same version as
 # egui_extras pulls in. tzdb-zoneinfo reads the system's time zone files (no further crate): without
-# it a set TZ variable is not understood and "today" is the UTC day (R14.20).
-# shortcut: Windows has no such files, add tzdb-bundle-platform when the program is used there
-jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+# it a set TZ variable is not understood and "today" is the UTC day (R14.20). Windows has no such
+# files: tzdb-bundle-platform builds them in, there only (R14.36).
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 # eframe turns winit's defaults off; they hold the Wayland title bar (client-side decorations)
 # and loading libwayland at run time. Same version range as eframe 0.38 uses.
 winit = "0.30.13"

@@ -9,7 +9,8 @@
 #     $app.On('count.up', { param($data, $app) $app.Set('count', $app.Get('count') + 1) })
 #     $app.Run()
 #
-# Version 0.5.0
+# Version 0.6.0
+# 0.6.0 - long runs: a handler named '<area>.ended' is called when a run is over
 # 0.5.0 - icon (browser tab, installable without token), NotifyDesktop
 # 0.4.0 - the renderer may write view (column widths, sorting, divider position)
 # 0.3.0 - long runs: StartRun and CancelRun run an unchanged script in its own process
@@ -583,6 +584,11 @@ class UikitApp {
                 $this.Log('INFO', "run ${area}: $phase, exit code $($news["$area.exit_code"])")
             }
             if ($news.Count -gt 0) { $this.Update($news) }
+            if ($ended -and $this.Handlers.ContainsKey("$area.ended")) {
+                $handler = $this.Handlers["$area.ended"]
+                try { $null = & $handler @{} $this }
+                catch { $this.Log('ERROR', "handler for '$area.ended' failed: $($_ | Out-String)$($_.ScriptStackTrace)") }
+            }
         }
     }
 
@@ -1045,7 +1051,8 @@ function New-UikitApp {
       RefreshRows(tableId)            paged rows changed; renderers request them again
       StartRun(area, scriptPath, params [, cancelFile])  run an unchanged script in its own process
                                       and show progress, log and result in the state below area;
-                                      $false if one is still running there
+                                      $false if one is still running there; a handler named
+                                      '<area>.ended' is called when it is over
       CancelRun(area)                 create the cancel file, stop hard after 10 s (without a
                                       cancel file at once)
       SetLang(lang), SetMode(mode)    switch language or light/dark/system for all renderers

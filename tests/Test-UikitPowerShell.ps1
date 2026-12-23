@@ -10,7 +10,8 @@ Exit code 0: all checks passed; 1: at least one failed.
 .EXAMPLE
 pwsh -NoProfile -File tests/Test-UikitPowerShell.ps1
 .NOTES
-Version 0.5.0
+Version 0.6.0
+0.6.0 - handler for the end of a run
 0.5.0 - icon, NotifyDesktop
 0.4.0 - view: what the user arranged in a table or split
 0.3.0 - long runs: end, failure, cancel, hard stop, Close during a run
@@ -341,6 +342,8 @@ try {
     $cancel = Join-Path $folder 'stop.cancel'
     $doc = @{ uikit = 1; root = @{ type = 'window'; title = 'Runs'; children = @(@{ type = 'text'; text = '{run.phase}' }) } }
     $script:app = New-UikitApp -Template (Join-Path $tmp 'not-there.ui.json') -Document $doc -State @{ run = @{ folder = 'own' } } -LogPath $logFile
+    $script:app.On('run.ended', { param($data, $app) $app.Set('seen', "$($app.Get('run.phase')) $($app.Get('run.running'))") })
+    $script:app.On('jobs.code.ended', { param($data, $app) throw 'broken handler' })
     $null = $script:app.Start()
 
     function Wait-State {
@@ -377,6 +380,7 @@ try {
     $null = Wait-State 'run.running' $false
     $run = $script:app.Get('run')
     Assert-Equal @($run['phase'], $run['percent'], $run['status'], $run['result'], $run['exit_code'], $run['folder']) @('done', 100, 'half', 'report.csv', 0, 'own') 'end of a good run'
+    Assert-Equal $script:app.Get('seen') 'done False' 'the handler run.ended sees the final state'
     Assert-Equal @($run['log'].Count, $run['last'], $run['log'][199]['nr'], $run['log'][198]['line']) @(200, 251, 251, 'line 250') 'the last 200 log lines, newest last'
     Assert-Equal $run['log'][199]['line'].StartsWith('ERROR: ') $true 'errors of the script are in the log'
     $null = Wait-State 'jobs.code.running' $false

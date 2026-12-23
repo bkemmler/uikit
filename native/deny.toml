@@ -3,7 +3,13 @@
 # Nothing is allowed by exception: a crate outside this list fails the check and has to be
 # replaced or decided on by hand (REQUIREMENTS.md). No MPL, no GPL/LGPL.
 [graph]
-targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-apple-darwin",
+]
 
 [licenses]
 allow = [

@@ -45,9 +45,14 @@ const TYPES: &[&str] = &[
     "tray", "repeat", "richtext",
 ];
 const LIVE: Duration = Duration::from_millis(150);
-// Only fonts under free licences that need no notice in the program (R12.2); egui's bundled
-// fonts are switched off in Cargo.toml.
+// Read from the system, never shipped (R12.2); egui's bundled fonts are switched off in Cargo.toml.
+// shortcut: Windows only on drive C:, macOS only its own fonts; ask the system if that is not enough
 const SANS: &[&str] = &[
+    r"C:\Windows\Fonts\segoeui.ttf",
+    r"C:\Windows\Fonts\arial.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+    "/Library/Fonts/Arial Unicode.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
     "/usr/share/fonts/dejavu/DejaVuSans.ttf",
@@ -56,7 +61,15 @@ const SANS: &[&str] = &[
     "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
 ];
+/// Second choice for signs the text font lacks (▸ ▾ ✕); DejaVu Sans has them itself.
+const SYMBOLS: &[&str] = &[
+    r"C:\Windows\Fonts\seguisym.ttf",
+    "/System/Library/Fonts/Apple Symbols.ttf",
+];
 const MONO: &[&str] = &[
+    r"C:\Windows\Fonts\consola.ttf",
+    "/System/Library/Fonts/Menlo.ttc",
+    "/System/Library/Fonts/Supplemental/Courier New.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
     "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
     "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
@@ -3277,16 +3290,21 @@ fn die(code: i32, message: &str) -> ! {
 fn fonts() -> egui::FontDefinitions {
     let load = |paths: &[&str]| paths.iter().find_map(|p| std::fs::read(p).ok());
     let Some(sans) = load(SANS) else {
-        die(1, &format!("no usable font found; looked for:\n  {}\nInstall e.g. fonts-dejavu-core.", SANS.join("\n  ")));
+        die(1, &format!("no usable font found; looked for:\n  {}\nInstall one of them (Linux: e.g. fonts-dejavu-core).", SANS.join("\n  ")));
     };
     let mut fonts = egui::FontDefinitions::empty();
     fonts.font_data.insert("sans".into(), Arc::new(egui::FontData::from_owned(sans)));
-    let mut mono = vec!["sans".to_string()];
+    let mut text = vec!["sans".to_string()];
+    if let Some(bytes) = load(SYMBOLS) {
+        fonts.font_data.insert("symbols".into(), Arc::new(egui::FontData::from_owned(bytes)));
+        text.push("symbols".into());
+    }
+    let mut mono = text.clone();
     if let Some(bytes) = load(MONO) {
         fonts.font_data.insert("mono".into(), Arc::new(egui::FontData::from_owned(bytes)));
         mono.insert(0, "mono".into());
     }
-    fonts.families.insert(egui::FontFamily::Proportional, vec!["sans".into()]);
+    fonts.families.insert(egui::FontFamily::Proportional, text);
     fonts.families.insert(egui::FontFamily::Monospace, mono);
     fonts
 }
