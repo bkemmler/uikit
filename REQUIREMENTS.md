@@ -280,7 +280,7 @@ Kleinere Lücken aus den Projekten (OP14 bis OP18). Grill-Runde 2026-12-23, Vers
 - 🔧 R14.35 Systemmeldung nativ unter Linux über D-Bus: `notify(..., desktop=True, event=...)`, in Go und PowerShell `NotifyDesktop`. Auch bei verstecktem Fenster und ohne Tray; ein Klick schickt nur das Ereignis, ohne Daten. Wo es nicht geht (Web, macOS, Windows, kein Meldungsdienst), erscheint die normale Meldung. Texte stehen nie in uikits Log oder der Diagnosedatei. Tests der Bibliotheken und `cargo test` (64 von 64) grün; nicht geprüft: echte Systemmeldung.
 
 Oberfläche für ein Windows-Skript (2026-12-23), Version 0.18.0.
-- 🔧 R14.36 Natives Programm für Windows (x64) und macOS (arm64): Schriften und Symbolzeichen des Systems, unter Windows eingebaute Zeitzonendaten. Gebaut wird über GitHub Actions (`.github/workflows/native.yml`, nur von Hand gestartet, danach Tests auf beiden Systemen) oder für Windows auf diesem Rechner mit MinGW. Nicht signiert. Noch nichts davon gebaut oder gestartet.
+- 🔧 R14.36 Natives Programm für Windows (x64) und macOS (arm64): Schriften und Symbolzeichen des Systems, unter Windows eingebaute Zeitzonendaten. Gebaut wird über GitHub Actions (`.github/workflows/native.yml`, nur von Hand gestartet, danach Tests auf beiden Systemen) oder für Windows auf diesem Rechner mit MinGW. Nicht signiert. Unter Linux `cargo test` 64 von 64 grün; für Windows und macOS noch nichts gebaut oder gestartet.
 - ✅ R14.37 PowerShell: Ist ein Lauf zu Ende, ruft die Bibliothek (0.6.0) einen Handler `<bereich>.ended` auf. Ein Fehler darin landet im Log und stört die Anwendung nicht. Selbsttest grün.
 
 ## Bewusst akzeptiert
