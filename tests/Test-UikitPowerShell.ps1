@@ -10,7 +10,8 @@ Exit code 0: all checks passed; 1: at least one failed.
 .EXAMPLE
 pwsh -NoProfile -File tests/Test-UikitPowerShell.ps1
 .NOTES
-Version 0.6.0
+Version 0.6.1
+0.6.1 - Close waits for the renderers; refusals by Windows itself
 0.6.0 - handler for the end of a run
 0.5.0 - icon, NotifyDesktop
 0.4.0 - view: what the user arranged in a table or split
@@ -236,8 +237,25 @@ try {
     Assert-Equal (Receive-Message $c)['mode'] 'dark' 'SetMode sends init again'
     $script:app.RefreshRows('log')
     Assert-Equal (Receive-Message $c)['reset'] $true 'RefreshRows reaches the renderer'
+    # like a real renderer, the client is already reading when the application ends
+    $buffer = [byte[]]::new(1024)
+    $task = $c.ReceiveAsync([System.ArraySegment[byte]]::new($buffer), $none)
     $script:app.Close()
-    Assert-Equal (Receive-Message $c)['type'] 'close' 'Close tells the renderer'
+    Wait-Task $task
+    $text = if ($task.IsCompletedSuccessfully) { [System.Text.Encoding]::UTF8.GetString($buffer, 0, $task.Result.Count) } else { "$($task.Exception)" }
+    Assert-Equal $text '{"type":"close"}' 'Close tells the renderer'
+
+    # a handler that ends the application, and a renderer that answers: no waiting for the time limit
+    Start-TestApp
+    $script:app.On('app.quit', { param($data, $app) $watch = [System.Diagnostics.Stopwatch]::StartNew(); $app.Close(); $script:closing = $watch.ElapsedMilliseconds })
+    $c = (Connect-Renderer).Client
+    Send-Message $c @{ type = 'event'; name = 'app.quit' }
+    $task = $c.ReceiveAsync([System.ArraySegment[byte]]::new($buffer), $none)
+    $answer = $c.CloseOutputAsync('NormalClosure', '', $none)
+    Wait-Task $task
+    Wait-Task $answer
+    Assert-Equal ([System.Text.Encoding]::UTF8.GetString($buffer, 0, $task.Result.Count)) '{"type":"close"}' 'Close in a handler tells the renderer'
+    Assert-Equal ($script:closing -lt 450) $true "Close does not wait longer than the renderer needs (took $($script:closing) ms)"
 
     # ---- web files and origin ---------------------------------------------------------
     Start-TestApp
@@ -247,7 +265,9 @@ try {
     Assert-Equal (Get-Http '/core.js').Type 'text/javascript' 'scripts have the right type'
     Assert-Equal (Get-Http '/vendor/webawesome/components/button/button.js').Status 200 'vendor files are served'
     foreach ($path in '/../python/uikit/app.py', '/../catalog/state.json', '/%2e%2e/README.md', '/..%2fREADME.md', '/nope.js', '/vendor') {
-        Assert-Equal ((Get-Http $path).Status -in 400, 404) $true "nothing outside web/ is served: $path"
+        # any refusal is right: Windows itself answers '..' before the request reaches the application
+        $status = (Get-Http $path).Status
+        Assert-Equal ($status -ge 400 -and $status -lt 500) $true "nothing outside web/ is served: $path (status $status)"
     }
     Assert-Equal (Connect-Client -Origin 'http://evil.example').State.ToString() 'Closed' 'websocket from another site is refused'
     Assert-Equal (Connect-Client -Origin "http://127.0.0.1:$($script:app.Port)").State.ToString() 'Open' 'websocket from the own page is accepted'

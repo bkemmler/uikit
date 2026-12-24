@@ -9,7 +9,8 @@
 #     $app.On('count.up', { param($data, $app) $app.Set('count', $app.Get('count') + 1) })
 #     $app.Run()
 #
-# Version 0.6.1
+# Version 0.6.2
+# 0.6.2 - Close() waits up to half a second until the renderers have read the end (Windows)
 # 0.6.1 - an '<area>.ended' handler may call Close(); no new run starts while the application ends
 # 0.6.0 - long runs: a handler named '<area>.ended' is called when a run is over
 # 0.5.0 - icon (browser tab, installable without token), NotifyDesktop
@@ -1022,6 +1023,21 @@ class UikitApp {
             Start-Sleep -Milliseconds 50
         }
         $this.Broadcast(@{ type = 'close' }, $null)
+        # Wait shortly until the renderers have answered the end of the connection: on Windows,
+        # stopping the listener discards what they have not read yet.
+        $answers = [System.Collections.Generic.List[System.Threading.Tasks.Task]]::new()
+        foreach ($conn in $this.Conns.ToArray()) {
+            try {
+                $null = $conn.Socket.CloseOutputAsync([System.Net.WebSockets.WebSocketCloseStatus]::NormalClosure, [NullString]::Value,
+                    [System.Threading.CancellationToken]::None).Wait(1000)
+                # called by a handler: the message that led here has been read, nothing is waiting for the next one
+                if ($conn.Task.IsCompleted) {
+                    $conn.Task = $conn.Socket.ReceiveAsync([System.ArraySegment[byte]]::new($conn.Buffer), [System.Threading.CancellationToken]::None)
+                }
+                $answers.Add($conn.Task)
+            } catch { $null = $_ }   # already gone
+        }
+        try { $null = [System.Threading.Tasks.Task]::WaitAll($answers.ToArray(), 500) } catch { $null = $_ }
         foreach ($conn in $this.Conns.ToArray()) { $this.Drop($conn) }
         if ($null -ne $this.Listener) {
             try { $this.Listener.Stop(); $this.Listener.Close() } catch { $this.Log('WARN', "stopping failed: $($_.Exception.Message)") }

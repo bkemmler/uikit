@@ -25,6 +25,7 @@ DOC = {"uikit": 1, "i18n": {"de": "de.json", "en": "en.json"}, "default_lang": "
 STATE = {"person": {"name": "Ada"}, "rows": [{"id": 1, "a": "x", "b": "y"}]}
 
 
+@unittest.skipUnless(sys.platform == "linux", "click tests press the keys of Linux: Ctrl+A and Home do something else on macOS")
 @unittest.skipUnless(FIREFOX, "firefox not installed")
 class DesignerClickTest(unittest.TestCase):
     @classmethod

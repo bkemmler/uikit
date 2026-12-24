@@ -21,7 +21,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -q -y poppler-utils
       - run: node --test tests/test_core.mjs tests/test_locate.mjs tests/test_edit.mjs tests/test_build.mjs
-      # names every test that was skipped, and why, and shows failures as annotations; the click tests need Firefox on the PATH: Linux only
+      # names every test that was skipped, and why, and shows failures as annotations; the click tests run on Linux only
       - if: ${{ !cancelled() }}
         run: uv run --no-project --python 3.13 python tests/run_github.py
       # the oldest Python the library promises to run on (the other tests use newer test helpers)

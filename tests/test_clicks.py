@@ -34,6 +34,7 @@ def cell(row, field, table="t"):
     return uk(table, f'.tabulator-row:nth-child({row + 1}) .tabulator-cell[tabulator-field="{field}"]')
 
 
+@unittest.skipUnless(sys.platform == "linux", "click tests press the keys of Linux: Ctrl+A and Home do something else on macOS")
 @unittest.skipUnless(FIREFOX, "firefox not installed")
 class ClickTest(unittest.TestCase):
     @classmethod
