@@ -204,6 +204,90 @@ class DesignerClickTest(unittest.TestCase):
         self.ff.press("Delete")
         self.status("cannot be deleted")
 
+    # ---- dragging ----
+
+    def at(self, css, down=0.5, right=0.5, number=0):
+        """A point of an element, as parts of its height and width."""
+        x, y, w, h = self.ff.js("const r = document.querySelectorAll(arguments[0])[arguments[1]].getBoundingClientRect();"
+                                "return [r.x, r.y, r.width, r.height]", css, number)
+        return x + w * right, y + h * down
+
+    def inside(self, css, down=0.5, right=0.5):
+        """The same for an element in the preview, as a point of the whole window."""
+        x, y = self.at("#preview", 0, 0)
+        dx, dy = self.in_preview(lambda: self.at(css, down, right))
+        return x + dx, y + dy
+
+    def palette(self, name):
+        return self.at("#palette button", number=self.ff.texts("#palette button").index(name))
+
+    def drag(self, *points):
+        """Drags and waits for the hint that it can be dropped here, then releases."""
+        (x, y), *_ = points
+        self.ff.pull(points[0], (x + 4, y + 8), *points[1:])
+        self.status("Drop it here")
+        self.ff.release()
+
+    def types(self, value, get=lambda c: c):
+        self.shown(lambda c: [x["type"] for x in get(c)], value)
+
+    def test_dragging_in_the_list(self):
+        self.show()
+        self.ready()
+        self.ff.pull(self.at(self.item(2)), self.at(self.item(3)), self.at(self.item(6), 0.9))
+        until(lambda: self.ff.js("return document.querySelector('[data-drop=after]')?.textContent") == "table List", "the line")
+        self.assertEqual(self.ff.texts("[data-drop]"), ["table List"])
+        self.in_preview(lambda: until(lambda: self.ff.visible("#uk-drop"), "the line in the preview"))
+        self.ff.release()
+        self.types(["row", "table", "input"])
+        self.selected("input Name")
+        self.assertEqual(self.ff.texts("[data-drop]"), [])
+        self.in_preview(lambda: until(lambda: not self.ff.visible("#uk-drop"), "no line any more"))
+        self.ready()
+        self.drag(self.at(self.item(6)), self.at(self.item(2)))  # on the row: into it
+        self.types(["button", "text", "input"], lambda c: c[0]["children"])
+        self.ff.press("Ctrl+Z")
+        self.types(["row", "table", "input"])
+        self.drag(self.palette("checkbox"), self.at(self.item(2), 0.9))  # between the row and its first child
+        self.types(["checkbox", "button", "text"], lambda c: c[0]["children"])
+
+    def test_dragging_that_changes_nothing(self):
+        self.show()
+        self.ready()
+        before = self.ff.js("return document.getElementById('undo').disabled")
+        self.ff.pull(self.at(self.item(2)), self.at(self.item(3)), self.at(self.item(6)))
+        self.status("Drop it here")
+        self.ff.press("Escape")
+        self.status("Nothing changed")
+        self.ff.release()
+        self.ff.pull(self.at(self.item(3)), self.at(self.item(4)), self.at(self.item(5)))
+        self.status("It stays where it is")
+        self.ff.release()
+        self.ff.pull(self.palette("tab"), self.at(self.item(1)), self.at(self.item(3)))
+        self.status('only goes into "tabs"')
+        self.ff.release()
+        self.assertTrue(before and self.ff.js("return document.getElementById('undo').disabled"))
+        self.ff.click(self.item(4))  # the next click counts again
+        self.selected("button Go")
+
+    def test_dragging_into_and_inside_the_preview(self):
+        self.show()
+        self.ready()
+        self.drag(self.palette("checkbox"), self.inside('[data-uk="go"]', right=0.2))
+        self.types(["checkbox", "button", "text"], lambda c: c[1]["children"])
+        self.ready()
+        self.drag(self.inside('[data-uk="go"]'), self.inside('[data-uk="name"]', 0.1))
+        self.types(["button", "input", "row", "table"])
+        self.selected("button Go")
+        self.ready()
+        self.drag(self.at(self.item(2)), self.inside('[data-uk="list"]', 0.01))
+        self.types(["input", "row", "button", "table"])
+        self.ready()
+        self.drag(self.inside('[data-uk="go"]'), self.at(self.item(2), 0.1))  # out of the preview into the list
+        self.types(["button", "input", "row", "table"])
+        self.ff.press("Delete")  # the keyboard works on it at once
+        self.types(["input", "row", "table"])
+
     # ---- edit, try ----
 
     def test_try_works_like_the_application_and_edit_does_not(self):

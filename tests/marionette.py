@@ -137,6 +137,7 @@ class Marionette:
                 const n = [...document.querySelectorAll(arguments[0])].find((e) => e.checkVisibility());
                 if (!n) return null;
                 n.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                if (!n.isConnected) return null;  // scrolling made a table draw its rows again
                 const r = n.getBoundingClientRect();
                 return [n, r.x, r.y, r.width, r.height];""", css)
             before, last[0] = last[0], found and found[1:]
@@ -148,6 +149,18 @@ class Marionette:
         press = [{"type": "pointerDown", "button": button}, {"type": "pointerUp", "button": button}] * count
         self._act({"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"}, "actions": [
             {"type": "pointerMove", "x": 0, "y": 0, "origin": self.find(css)}, *press]})
+
+    def pull(self, *points):
+        """Presses at the first point (x, y in the window) and moves over the others; release() ends it."""
+        (x, y), *others = points
+        self._perform({"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"}, "actions": [
+            {"type": "pointerMove", "x": int(x), "y": int(y)}, {"type": "pointerDown", "button": 0},
+            *({"type": "pointerMove", "x": int(x), "y": int(y), "duration": 60} for x, y in others)]})
+
+    def release(self):
+        self._perform({"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"},
+                       "actions": [{"type": "pointerUp", "button": 0}]})
+        self.call("WebDriver:ReleaseActions", {})
 
     def type(self, text):
         """Types into whatever has the focus."""
@@ -161,6 +174,9 @@ class Marionette:
             *({"type": "keyDown", "value": k} for k in keys),
             *({"type": "keyUp", "value": k} for k in reversed(keys))]})
 
-    def _act(self, source):
+    def _perform(self, source):
         self.call("WebDriver:PerformActions", {"actions": [source]})
+
+    def _act(self, source):
+        self._perform(source)
         self.call("WebDriver:ReleaseActions", {})  # also ends a series of clicks: the next is no double click

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  PALETTE, add, addItem, bindings, change, duplicate, elements, erase, moveItem, removeItem, shift,
+  PALETTE, add, addItem, aim, bindings, change, drop, duplicate, elements, erase, moveItem, removeItem, shift,
 } from '../designer/web/build.js';
 import { get } from '../designer/web/edit.js';
 
@@ -85,6 +85,31 @@ test('move up, down, in and out', () => {
   assert.throws(() => shift(t, kid(0), 'in', rules), /no element above/);
   assert.throws(() => shift(t, kid(1), 'out', rules), /directly in the window/);
   assert.throws(() => shift(build('text', 'tree'), kid(2), 'in', rules), /cannot contain/);
+});
+
+test('a dragged element lands where it is pointed at', () => {
+  const t = build('column', 'text', 'split', 'tabs'); // 0 is the text of the blank template
+  const to = (source, path, want) => aim(doc(t), source, path, want, rules);
+  const text = { path: kid(2) };
+  assert.deepEqual(to(text, kid(1)), { at: kid(1), index: 0 }); // into the column
+  assert.deepEqual(to(text, kid(1), { edge: true, before: true }), { at: root, index: 1 });
+  assert.deepEqual(to(text, kid(0), { before: true }), { at: root, index: 0 }); // a text takes nothing: beside it
+  for (const want of [{}, { before: true }]) assert.equal(to(text, kid(2), want), null);
+  assert.equal(to(text, kid(1), { edge: true }), null); // it is there already
+  assert.equal(to({ path: kid(3) }, kid(3, 0)), null); // not into itself
+  assert.deepEqual(to({ path: kid(3, 0) }, kid(3, 1), { edge: true }), { at: kid(3), index: 2 }); // swap in a split
+  assert.throws(() => to({ path: kid(3, 0) }, kid(1)), /exactly two/);
+  assert.deepEqual(to({ path: kid(4, 0) }, kid(4, 1)), { at: kid(4), index: 2 }); // tabs change places
+  assert.throws(() => to({ path: kid(4, 0) }, kid(1)), /only goes into "tabs"/);
+  assert.throws(() => to({ path: root }, kid(1)), /window itself/);
+  assert.deepEqual(to({ type: 'menu' }, kid(4, 0)), { at: root, index: 0 });
+  assert.deepEqual(to({ type: 'text' }, root, { next: 2 }), { at: root, index: 2 });
+
+  const moved = drop(t, text, to(text, kid(4, 1)));
+  assert.deepEqual(moved.select, kid(3, 1, 0)); // the tabs moved up by one
+  assert.equal(el(moved, moved.select).type, 'text');
+  const made = drop(t, { type: 'input' }, to({ type: 'input' }, kid(3, 1)));
+  assert.deepEqual([made.select, data(made)], [kid(3, 1, 0), { input1: '' }]);
 });
 
 test('a copy has its own names, the rest is shared', () => {

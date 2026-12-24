@@ -200,19 +200,52 @@ function lastIndex(el, type) {
   return kids.findLastIndex((k) => !['statusbar', 'dialog', 'tray'].includes(k.type)) + 1;
 }
 
-// Insert a new element into the selected container, or after the selected element in the
-// nearest container around it that takes it.
-export function add(texts, type, selected, rules) {
-  const { doc, data } = parse(texts);
-  let at = selected;
-  let index = null;
-  for (let reason; (reason = refuse(doc, at, [type], rules));) {
-    if (at.length === 1) throw new Error(reason);
-    index = at.at(-1) + 1;
+const starts = (path, prefix) => prefix.every((key, i) => path[i] === key);
+
+// Where an element lands that is pointed at the element at path: {at: container, index}, or null
+// if it would stay where it is. source is {type} for a new element, {path} for an existing one.
+// It goes into that element (in front of its child number next, or to the end); at its edge, or
+// if it cannot go in, beside it in the nearest container around it that takes it.
+export function aim(doc, source, path, { before = false, edge = false, next } = {}, rules) {
+  const from = source.path;
+  if (from?.length === 1) throw new Error('The window itself cannot be moved');
+  const types = from ? typesIn(get(doc, from)) : [source.type];
+  const home = from && parentOf(from);
+  const isHome = (p) => from && p.length === home.length && starts(p, home);
+  let at = path;
+  let index = next;
+  const out = () => {
+    index = at.at(-1) + (before ? 0 : 1);
     at = parentOf(at);
+  };
+  if (edge && at.length > 1) out();
+  for (let reason; !isHome(at) && (reason = refuse(doc, at, types, rules));) {
+    if (at.length === 1) throw new Error(reason);
+    out();
   }
+  if (from && starts(at, from)) return null; // over itself
+  const el = get(doc, at);
+  if (!from && rules.window_only.includes(source.type)) index = undefined; // these have their usual place
+  index ??= lastIndex(el, types[0]);
+  if (isHome(at)) return index === from.at(-1) || index === from.at(-1) + 1 ? null : { at, index };
+  const left = from && get(doc, home);
+  if (FIXED[left?.type]) throw new Error(FIXED[left.type]);
+  if (left?.type === 'tabs' && left.children.length === 1) throw new Error('"tabs" needs at least one tab');
+  return { at, index };
+}
+
+// Insert a new element into the selected container, or after the selected element.
+export const add = (texts, type, selected, rules) =>
+  drop(texts, { type }, aim(parse(texts).doc, { type }, selected, {}, rules));
+
+// Insert or move an element to a place found by aim().
+export function drop(texts, { type, path }, { at, index }) {
   const to = [...at, 'children'];
-  index ??= lastIndex(get(doc, at), type);
+  if (path) {
+    const [template, select] = move(texts.template, path, to, index);
+    return { ...texts, template, select };
+  }
+  const { doc, data } = parse(texts);
   const scope = scopeAt(doc, to);
   const made = create(type, words(doc, data), inRepeat(doc, to));
   return {

@@ -11,8 +11,8 @@ Windows program can be built too but has not been run there, macOS is only prepa
 PowerShell library (`powershell/uikit/`) passes its self-test on Linux; it has not been run on
 Windows or macOS and not yet been looked at in a real browser. The Go library (`go/uikit/`) passes
 its tests on Linux and compiles for Windows and macOS. The designer has an
-element tree, a palette and a properties panel; it passes its click tests in Firefox on Linux.
-Still missing there: dragging, a start page and a start script for PowerShell. The web renderer has logic tests, click
+element tree, a palette, a properties panel and dragging; it passes its click tests in Firefox on Linux.
+Still missing there: a start page and a start script for PowerShell. The web renderer has logic tests, click
 tests in Firefox and was reviewed by hand with the catalog.
 
 ## Quick start
@@ -1176,6 +1176,10 @@ How to use it:
 - **Insert**: select an element in the tree or the preview, then click a type in the palette.
   Elements always land in a container (window, row, column, tab, ...), never at a pixel position.
   The designer assigns ids, bindings and event names and adds matching test data.
+- **Drag** with the mouse: from the palette, the tree or the preview (with `Edit`) into the tree or
+  the preview. A line shows where the element would land, a dashed frame the empty container it
+  would go into. In the tree, the middle of a row means into that element, its edges beside it.
+  If something is not possible, the status line says why. Esc cancels. With a finger use the buttons.
 - **Select**: with `Edit` a click in the preview selects the element. With `Try` the preview
   works like the real application.
 - **Properties**: the most important ones first, the rest under `More`. Columns, options and menu
@@ -1225,7 +1229,7 @@ Monaco marks as deprecated; a later Monaco version may need a different way of l
 (the program must be built, see below). A draft with web-only elements is refused with the
 list of those elements.
 
-Not yet: dragging elements, a start page, a start script for PowerShell. Not planned: editing of
+Not yet: a start page, a start script for PowerShell. Not planned: editing of
 language and theme files.
 
 ## Native display program

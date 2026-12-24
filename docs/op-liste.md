@@ -1,6 +1,6 @@
 # OP-Liste
 
-Stand 2026-12-23. Offene Punkte, die gerade niemand umsetzt. Den Stand entschiedener Anforderungen führt nur
+Stand 2026-12-24. Offene Punkte, die gerade niemand umsetzt. Den Stand entschiedener Anforderungen führt nur
 `REQUIREMENTS.md`; hier steht dann nur der Verweis. Wird ein Punkt umgesetzt, bekommt er dort eine Nummer und fällt hier weg.
 
 Zwei Regeln gelten für alle Punkte: Neue Elemente kommen erst, wenn ein Projekt sie braucht (R3.20). Frei gezeichnete
@@ -11,7 +11,7 @@ Flächen und Überlagerungen kommen nie (R1.2).
 | Nr. | Thema | Herkunft | Nächster Schritt | Wartet auf |
 |---|---|---|---|---|
 | OP4 | Bibliothek für Rust | R14.8 | keiner, zurückgestellt | ein Rust-Projekt, das sie meldet |
-| OP27 | Designer Version 2 (Ziehen) und Version 3 (Startseite, PowerShell-Start-Skript) | R6.7, R6.8 | Version 2 bauen | Rückmeldung des Nutzers zu Version 1 (R6.6) |
+| OP27 | Designer Version 3 (Startseite, PowerShell-Start-Skript) | R6.8 | Version 3 bauen | Rückmeldung des Nutzers zu Version 1 und 2 (R6.6, R6.7) |
 
 ## 2 Vorschläge mit dem größten Nutzen
 

@@ -1,7 +1,7 @@
 // uikit designer: palette, element tree, live web preview and properties around one JSON text.
 // The text is the only source; every change goes through build.js and touches only its place.
 // The server (designer/app.py) checks every draft and shows it in the preview.
-import { add, duplicate, elements, erase, PALETTE, shift } from './build.js';
+import { add, aim, drop, duplicate, elements, erase, PALETTE, shift } from './build.js';
 import { difference, get } from './edit.js';
 import { locate, split } from './locate.js';
 import { createPanel, h } from './panel.js';
@@ -363,7 +363,8 @@ async function main() {
   addEventListener('message', (e) => {
     if (e.source !== preview.contentWindow || e.origin !== origin) return;
     if (e.data?.uikit === 'ready') mark();
-    if (e.data?.uikit !== 'pick' || !editing || !shown || !doc) return;
+    dragMessage(e.data ?? {});
+    if (e.data?.uikit !== 'pick' ||!editing || !shown || !doc) return;
     const hit = elements(shown)[e.data.no];
     if (hit && get(doc, hit.path)?.type === hit.el.type) select(hit.path, true);
     else status('The preview shows an older draft: select the element in the list.', true);
@@ -376,6 +377,165 @@ async function main() {
   }
   $('edit').addEventListener('click', () => setEditing(true));
   $('try').addEventListener('click', () => setEditing(false));
+
+  // ---- dragging: from the palette, the tree or the preview into the tree or the preview -----
+  // Pointer events instead of the browser's drag and drop: that one ends at the frame's border.
+  // For the preview the pointer's position goes to pick.js, which answers what is there.
+  let press = null; // pressed on something that can be dragged, not moved yet
+  let drag = null; // {source, x, y, spot: where it would land, frame: over the preview, last: released}
+  let asked = 0;
+  let dragged = false; // the click that ends a drag means nothing
+
+  // Does the preview show the same elements as the text? Their properties may be newer already.
+  const outline = (d) => elements(d).map(({ el, path }) => `${path.join()} ${el.type}`).join('\n');
+  const upToDate = () => shown === doc || Boolean(shown && doc && outline(shown) === outline(doc));
+
+  function begin(source, x, y) {
+    const field = document.activeElement;
+    if ($('panel').contains(field)) field.blur(); // what is typed there counts first
+    if (!doc) return void run();
+    drag = { source, x, y, spot: null, timer: setInterval(track, 40) }; // the timer also scrolls at the edges
+    dragged = true;
+    held = true;
+    track();
+  }
+  function end() {
+    if (!drag) return;
+    clearInterval(drag.timer);
+    drag = null;
+    held = false;
+    document.body.classList.remove('dragging');
+    showSpot(null);
+    render();
+  }
+  function track() {
+    const { x, y } = drag;
+    const over = (node) => {
+      const r = node.getBoundingClientRect();
+      return x >= r.left && x < r.right && y >= r.top && y < r.bottom && r;
+    };
+    const tree = $('tree');
+    const frame = over(preview);
+    const list = over(tree);
+    drag.frame = Boolean(frame);
+    if (frame) {
+      if (editing && upToDate()) {
+        preview.contentWindow.postMessage({ uikit: 'over', x: x - frame.left, y: y - frame.top, id: ++asked }, origin);
+        return; // goes on in dragMessage()
+      }
+      aimAt(null, {}, editing ? 'The preview shows an older draft: use the list.' : 'Choose "Edit" to drop into the preview.');
+    } else if (list) {
+      tree.scrollTop += y < list.top + 20 ? -10 : y > list.bottom - 20 ? 10 : 0;
+      const at = [...tree.children].findIndex((n) => y < n.getBoundingClientRect().bottom);
+      const r = tree.children[at]?.getBoundingClientRect();
+      const part = r && (y - r.top) / r.height;
+      const first = part > 0.75 && tree.children[at].getAttribute('aria-expanded') === 'true'; // between it and its first child
+      aimAt(rows[at] ?? ROOT, first ? { next: 0 } : { before: part < 0.5, edge: part < 0.25 || part > 0.75 });
+    } else {
+      aimAt(null, {}, 'Drop it in the list or the preview, Esc cancels.');
+    }
+    if (drag.last) finish();
+  }
+  function aimAt(path, want, reason = '') {
+    let spot = null;
+    try {
+      spot = path && aim(doc, drag.source, path, want, start.rules);
+    } catch (e) {
+      reason = e.message;
+    }
+    drag.spot = spot;
+    const text = reason || (spot ? 'Drop it here, Esc cancels.' : 'It stays where it is.');
+    if ($('status').textContent !== text) status(text, Boolean(path && reason));
+    showSpot(spot);
+  }
+  // The mark: a line before or after a neighbour, or a frame around an empty (or folded) container.
+  function showSpot(spot) {
+    for (const node of $('tree').querySelectorAll('[data-drop]')) node.removeAttribute('data-drop');
+    const count = spot ? get(doc, spot.at).children?.length ?? 0 : 0;
+    const child = (i) => (i >= 0 && i < count ? [...spot.at, 'children', i] : null);
+    const [next, prev] = spot ? [child(spot.index), child(spot.index - 1)] : [];
+    const all = spot ? elements(doc) : [];
+    const no = (path) => (path ? all.findIndex((e) => same(e.path, path)) : -1);
+    preview.contentWindow.postMessage({ uikit: 'line', no: no(spot?.at), next: no(next), prev: no(prev) }, origin);
+    if (!spot) return;
+    const row = (path) => (path ? rows.findIndex((p) => same(p, path)) : -1);
+    const [at, kind] = row(next) >= 0 ? [row(next), 'before']
+      : row(prev) >= 0 ? [rows.findLastIndex((p) => same(p.slice(0, prev.length), prev)), 'after'] : [row(spot.at), 'inside'];
+    const node = $('tree').children[at];
+    node?.setAttribute('data-drop', kind);
+    node?.style.setProperty('--drop', (spot.at.length + 1) / 2);
+  }
+  function finish() {
+    const { source, spot } = drag;
+    end();
+    if (spot && run((t) => drop(t, source, spot))) render(true);
+    else if (!$('status').classList.contains('error')) status('Nothing changed.');
+  }
+  function release(x, y) {
+    clearInterval(drag.timer);
+    Object.assign(drag, { x, y, last: true });
+    track();
+  }
+  function cancel() {
+    if (drag) status('Nothing changed.');
+    end();
+  }
+
+  addEventListener('pointerdown', (e) => {
+    end();
+    dragged = false;
+    press = null;
+    if (e.button || e.pointerType === 'touch') return; // a finger scrolls the list; the buttons do the same
+    const button = e.target.closest('#palette button');
+    const path = rows[[...$('tree').children].indexOf(e.target.closest('#tree li'))];
+    if (button || path) press = { source: button ? { type: button.textContent } : { path }, x: e.clientX, y: e.clientY, node: e.target };
+  });
+  addEventListener('pointermove', (e) => {
+    if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 5) {
+      const { source, node } = press;
+      press = null;
+      node.setPointerCapture(e.pointerId);
+      begin(source, e.clientX, e.clientY);
+      if (drag) document.body.classList.add('dragging');
+    } else if (drag && !drag.last) {
+      Object.assign(drag, { x: e.clientX, y: e.clientY });
+    }
+  });
+  addEventListener('pointerup', (e) => {
+    press = null;
+    if (drag && !drag.last) release(e.clientX, e.clientY);
+  });
+  addEventListener('pointercancel', () => { press = null; cancel(); });
+  addEventListener('blur', (e) => { if (e.target === window && document.activeElement !== preview) cancel(); });
+  addEventListener('click', (e) => {
+    if (!dragged || !e.detail) return; // detail 0: pressed with the keyboard
+    dragged = false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+  addEventListener('keydown', (e) => {
+    if (!drag) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.key === 'Escape') cancel();
+  }, true);
+
+  function dragMessage({ uikit, no, x, y, id, before, edge, next }) {
+    const at = preview.getBoundingClientRect();
+    if (uikit === 'drag') {
+      if (!editing || !doc || !upToDate()) status('The preview shows an older draft: use the list.', true);
+      else if (elements(doc)[no]) begin({ path: elements(doc)[no].path }, x + at.left, y + at.top);
+    }
+    if (!drag) return;
+    if (uikit === 'move') Object.assign(drag, { x: x + at.left, y: y + at.top });
+    if (uikit === 'up' && !drag.last) release(x + at.left, y + at.top);
+    if (uikit === 'cancel') cancel();
+    if (uikit !== 'over' || !drag?.frame || (drag.last && id !== asked)) return;
+    const list = upToDate() ? elements(doc) : [];
+    const child = list[next]?.path.at(-1);
+    aimAt(list[no]?.path ?? null, { before, edge, next: child });
+    if (drag.last) finish();
+  }
   preview.src = start.preview;
 
   // ---- check, save ------------------------------------------------------------------------

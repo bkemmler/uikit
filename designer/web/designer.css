@@ -49,6 +49,15 @@ main > [hidden] { display: none !important; }
 #tree small { color: var(--muted); }
 #tree li[aria-selected="true"] small { color: inherit; }
 
+/* dragging: a line where the element would land, a frame around the container it would go into */
+#tree li { position: relative; user-select: none; }
+#tree li[data-drop]::after { content: ""; position: absolute; left: calc(8px + var(--drop) * 14px); right: 0; border-top: 3px solid var(--text); pointer-events: none; }
+#tree li[data-drop="before"]::after { top: -1px; }
+#tree li[data-drop="after"]::after { bottom: -1px; }
+#tree li[data-drop="inside"]::after { inset: 0; border: 2px dashed var(--text); }
+.dragging, .dragging * { cursor: grabbing !important; }
+.dragging #preview { pointer-events: none; }
+
 #text { width: 38%; display: flex; flex-direction: column; background: var(--panel); }
 #text [role="tablist"] { display: flex; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var(--border); }
 #editor { flex: 1; min-height: 0; }
