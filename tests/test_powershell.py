@@ -35,9 +35,9 @@ class PowerShellTest(unittest.TestCase):
     def self_test(self, script):
         run = subprocess.run([PWSH, "-NoProfile", "-File", str(ROOT / "tests" / script)],
                              capture_output=True, encoding="utf-8", errors="replace", timeout=180)
-        # the failed checks first (name, got, expected), they may stand far above the end
+        # the failed checks (name, got, expected) once more at the end, where a shortened log still has them
         failed = "\n".join(re.findall(r"FAIL .*\n.*\n.*", run.stdout))
-        self.assertEqual(run.returncode, 0, f"\n{failed}\n--- end of the output\n{run.stdout[-3000:]}{run.stderr[-1000:]}")
+        self.assertEqual(run.returncode, 0, f"\n{run.stdout[-3000:]}{run.stderr[-1000:]}\n--- failed checks\n{failed}")
 
     def test_self_test_of_the_library(self):
         self.self_test("Test-UikitPowerShell.ps1")
