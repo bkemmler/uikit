@@ -1094,7 +1094,7 @@ class ClickTest(unittest.TestCase):
                 until(lambda: self.ff.visible(uk("after")), "the dialog")
                 size = "return document.querySelector(arguments[0]).getBoundingClientRect()[arguments[1]]"
                 until(lambda: self.ff.js(size, uk("t"), "height") >= 150, "the table to grow")  # layout may settle after the button shows
-                self.assertLessEqual(self.ff.js(size, uk("t"), "bottom"), self.ff.js(size, uk("after"), "top"))
+                until(lambda: self.ff.js(size, uk("t"), "bottom") <= self.ff.js(size, uk("after"), "top"), "the button below the table")
                 self.ff.click(cell(1, "name"))
                 self.expect(("select", {"row_key": 2}))
 
@@ -1234,7 +1234,7 @@ class ClickTest(unittest.TestCase):
     # every word that may be in the file, apart from "<browser> <number>"
     DIAG_WORDS = set("""uikit renderer browser os window build tables inputs entries script connected init built shown elements
         table rows columns input type longest_ms t kind element no drawn_ms answer_ms kb ms code error file line
-        web Linux 0.23.1 action message rows_request connection_lost text button entry submit select patch notify
+        web Linux 0.23.2 action message rows_request connection_lost text button entry submit select patch notify
         TypeError other uikit bad_message""".split())
 
     def diagnostics(self):

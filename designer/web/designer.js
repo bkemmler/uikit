@@ -185,6 +185,7 @@ async function main() {
       next = operation(texts());
     } catch (e) {
       status(e.message, true);
+      refused = true;
       return false;
     }
     if (FILES.every((f) => next[f] === models[f].getValue())) return true;
@@ -591,7 +592,7 @@ async function main() {
   function showResult(result, sent, prefix = '') {
     showProblems(result.problems);
     const errors = result.problems.filter((p) => p.level === 'error').length;
-    status(prefix + (result.shown
+    if (!refused || !result.shown) status(prefix + (result.shown
       ? 'Preview shows the current draft.'
       : `Preview shows the last draft without errors (${errors} error${errors === 1 ? '' : 's'} now).`), !result.shown);
     if (result.shown) shown = sent;
@@ -609,8 +610,10 @@ async function main() {
   // One request at a time: the server shows drafts in the order they arrive.
   let running = null;
   let again = false;
+  let refused = false; // since the last change: the answer to that change must not replace the reason
   function draft() {
     clearTimeout(timer);
+    refused = false;
     again = true;
     running ??= check();
     return running;

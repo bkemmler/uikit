@@ -205,6 +205,18 @@ class DesignerClickTest(unittest.TestCase):
         self.ff.press("Delete")
         self.status("cannot be deleted")
 
+    def test_a_refusal_stays_when_the_answer_to_the_change_before_arrives(self):
+        self.show()
+        self.ready()
+        count = "return performance.getEntriesByType('resource').filter((e) => e.name.endsWith('/api/draft')).length"
+        before = self.ff.js(count)
+        self.ff.js("document.querySelector('#palette button').click(); document.querySelector('#tree li').click();"
+                   "document.getElementById('delete').click()")  # all before the server can answer
+        until(lambda: self.ff.js(count) > before, "the answer")
+        self.status("cannot be deleted")
+        self.in_preview(lambda: until(lambda: self.ff.js("return !!document.querySelector('[data-pick]')"), "the answer is shown"))
+        self.status("cannot be deleted")
+
     # ---- dragging ----
 
     def at(self, css, down=0.5, right=0.5, number=0):
