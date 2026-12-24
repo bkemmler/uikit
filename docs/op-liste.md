@@ -49,7 +49,7 @@ Flächen und Überlagerungen kommen nie (R1.2).
 | OP30 | Texteingabe und Fenster unter Wayland | R12.5, R12.7 |
 | OP27 | Designer ansehen; danach baut ein Kollege ohne Formatkenntnis ein kleines Formular und startet es; `designer.cmd` unter Windows | R6.5 bis R6.8 |
 | OP31 | Native Vorschau im Designer | R6.3 |
-| OP32 | PowerShell-Bibliothek unter Windows und macOS | R5.6 |
+| OP32 | PowerShell-Bibliothek unter Windows und macOS ansehen (Selbsttests unter Windows sind grün, R7.10) | R5.6 |
 | OP33 | Pilot-Umstellungen der Projekte | R10.3, R10.5, R10.6 |
 | OP34 | `geometry` beim Verbinden | R5.17 |
 | OP35 | Fenster mit `on_close` und `hidden` | R3.47 |
