@@ -2,6 +2,7 @@
 the catalog started with powershell/Start-UikitCatalog.ps1 and driven by the WebSocket client
 of test_app.py. Skipped where PowerShell 7 is not installed."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -31,15 +32,18 @@ class PowerShellTest(unittest.TestCase):
         self.addCleanup(proc.kill)
         return proc
 
-    def test_self_test_of_the_library(self):
-        run = subprocess.run([PWSH, "-NoProfile", "-File", str(ROOT / "tests" / "Test-UikitPowerShell.ps1")],
+    def self_test(self, script):
+        run = subprocess.run([PWSH, "-NoProfile", "-File", str(ROOT / "tests" / script)],
                              capture_output=True, encoding="utf-8", errors="replace", timeout=180)
-        self.assertEqual(run.returncode, 0, run.stdout[-3000:] + run.stderr[-1000:])
+        # the failed checks first (name, got, expected), they may stand far above the end
+        failed = "\n".join(re.findall(r"FAIL .*\n.*\n.*", run.stdout))
+        self.assertEqual(run.returncode, 0, f"\n{failed}\n--- end of the output\n{run.stdout[-3000:]}{run.stderr[-1000:]}")
+
+    def test_self_test_of_the_library(self):
+        self.self_test("Test-UikitPowerShell.ps1")
 
     def test_self_test_of_the_demo_report_ui(self):
-        run = subprocess.run([PWSH, "-NoProfile", "-File", str(ROOT / "tests" / "Test-DemoReportUi.ps1")],
-                             capture_output=True, encoding="utf-8", errors="replace", timeout=180)
-        self.assertEqual(run.returncode, 0, run.stdout[-3000:] + run.stderr[-1000:])
+        self.self_test("Test-DemoReportUi.ps1")
 
     def test_catalog_answers_a_renderer(self):
         proc = self.catalog("-NoBrowser")

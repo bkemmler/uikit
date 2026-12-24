@@ -437,6 +437,51 @@ class ClickTest(unittest.TestCase):
         self.ff.js(scroll, 0)
         until(lambda: self.ff.text(cell(0, "name")) == "row 0", "back at the top")
         self.assertEqual(self.ff.texts(uk("t", ".uk-selected")), [])
+        self.app.set("sel", 0)
+        self.ff.js(scroll, 900)
+        self.app.set("sel", 100)  # drawn before, and out of sight at this moment
+        until(lambda: self.ff.text(uk("t", ".uk-selected [tabulator-field=n]")) == "100", "marked again")
+
+    # ---- only changed rows are drawn again (R14.38) ----
+
+    def test_changed_rows_are_drawn_again_and_the_others_stay(self):
+        columns = [*self.COLS, {"key": "on", "title": "On", "edit": "checkbox"}, {"key": "tag", "title": "Tag", "badges": {"x": "success"}}]
+        rows = [{"id": i, "name": f"row {i}", "n": i, "on": False, "tag": "x"} for i in range(5)]
+        self.show([{**self.TABLE, "columns": columns, "on_edit": "edit"}], {"rows": rows, "sel": 1})
+        until(lambda: self.ff.text(cell(4, "name")) == "row 4", "the rows")
+        # a mark on every cell: it is gone where the cell was drawn again
+        self.ff.js("document.querySelectorAll('.tabulator-row .tabulator-cell').forEach((c) => c.append(document.createElement('s')))")
+        marks = "return [...document.querySelectorAll('.tabulator-row')].map((r) => r.querySelectorAll('s').length)"
+        self.assertEqual(self.ff.js(marks), [4] * 5)
+        changed = [dict(r) for r in rows]
+        changed[1].update(name="new", on=True, tag=["x", "y"])
+        del changed[1]["n"]
+        self.app.set("rows", changed)
+        until(lambda: self.ff.text(cell(1, "name")) == "new", "the new value")
+        self.assertEqual(self.ff.js(marks), [4, 0, 4, 4, 4])
+        self.assertEqual(self.ff.text(cell(1, "n")).strip(), "")  # the field is gone from the row
+        self.assertTrue(self.ff.js("return document.querySelector(arguments[0]).checked", cell(1, "on") + " input"))
+        self.assertEqual(self.ff.texts(cell(1, "tag") + " .uk-badge"), ["x", "y"])
+        self.assertEqual(self.ff.texts(uk("t", ".uk-selected [tabulator-field=name]")), ["new"])
+        # other rows or another order: the whole list
+        self.app.set("rows", [rows[3], rows[0]])
+        self.names("row 3", "row 0")
+        self.app.set("rows", rows[:3])
+        self.names("row 0", "row 1", "row 2")
+        self.expect()
+
+    def test_rows_changed_in_a_hidden_tab_are_shown_afterwards(self):
+        self.show([{"type": "tabs", "grow": 1, "children": [
+            {"type": "tab", "title": "A", "children": [self.TABLE]},
+            {"type": "tab", "title": "B", "children": [{"type": "text", "text": "b"}]}]}],
+                  {"rows": self.ROWS, "sel": None})
+        self.names(*[r["name"] for r in self.ROWS])
+        self.ff.click("wa-tab:nth-of-type(2)")
+        until(lambda: not self.ff.js("return document.querySelector('.uk-table').offsetWidth"), "the table is hidden")
+        self.app.set("rows", [{**r, "name": r["name"] + "!"} for r in self.ROWS])
+        time.sleep(0.3)
+        self.ff.click("wa-tab:nth-of-type(1)")
+        self.names(*[r["name"] + "!" for r in self.ROWS])
 
     # ---- remembered view (R14.15) ----
 
@@ -1188,7 +1233,7 @@ class ClickTest(unittest.TestCase):
     # every word that may be in the file, apart from "<browser> <number>"
     DIAG_WORDS = set("""uikit renderer browser os window build tables inputs entries script connected init built shown elements
         table rows columns input type longest_ms t kind element no drawn_ms answer_ms kb ms code error file line
-        web Linux 0.23.0 action message rows_request connection_lost text button entry submit select patch notify
+        web Linux 0.23.1 action message rows_request connection_lost text button entry submit select patch notify
         TypeError other uikit bad_message""".split())
 
     def diagnostics(self):

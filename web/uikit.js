@@ -953,7 +953,21 @@ const ELEMENTS = {
       (again ?? node).focus({ preventScroll: true });
     };
     const hold = (f) => { waiting.add(f); onRelease(flush); };
-    const reload = () => (el.paged ? tab.setData() : tab.replaceData(rows()));
+    const rebuild = () => tab.replaceData(rows());
+    // R14.38: the same rows with other values: only those that differ are drawn again
+    const reload = () => {
+      if (el.paged) return tab.setData();
+      const next = shownRows(el);
+      const old = tab.getRows();
+      // Tabulator does not draw a changed row again that has no size (hidden tab)
+      if (el.tree || !node.offsetWidth || next.length !== old.length || next.some((r, i) => r[key] !== keyOf(old[i]))) return rebuild();
+      const changed = old.flatMap((row, i) => (JSON.stringify(row.getData()) === JSON.stringify(next[i]) ? [] : [[row, next[i]]]));
+      if (changed.length > 1000) return rebuild(); // measured: from there on the whole table is faster
+      return Promise.all(changed.map(([row, r]) => {
+        const gone = Object.keys(row.getData()).filter((k) => !(k in r)); // update() only adds and replaces
+        return row.update({ ...structuredClone(r), ...Object.fromEntries(gone.map((k) => [k, undefined])) });
+      }));
+    };
     const restore = () => tab.getRows('visible').forEach((r) => r.reformat());
 
     // Cells never write: they send an event, the application changes the row or leaves it.
@@ -1044,6 +1058,7 @@ const ELEMENTS = {
       if (!ready) return;
       if (marked?.getElement()) mark(marked);
       marked = rowOf(selected);
+      if (marked) mark(marked); // drawn before and out of sight: Tabulator does not format it again
       tab.getRows('visible').forEach(mark);
     };
     const select = (k) => {
@@ -1113,7 +1128,7 @@ const ELEMENTS = {
     const maps = el.columns.map((c) => c.badges).filter((m) => typeof m === 'string').map(core.bindingPath);
     // the loaded rows of a paged table stay, they only get their colours again
     const recolour = () => list().forEach((row) => row.reformat());
-    if (maps.length) watch(maps, () => hold(el.paged ? recolour : reload));
+    if (maps.length) watch(maps, () => hold(el.paged ? recolour : rebuild));
 
     // shortcut: a paged table loads its pages one after the other while scrolling (no jump to
     // row 80,000 without loading what is before it); replace by a windowed model if a project needs it.
@@ -1232,7 +1247,7 @@ const ELEMENTS = {
         node.querySelector('.tabulator-tableholder').setAttribute('role', 'rowgroup');
         node.querySelector('.tabulator-table').setAttribute('role', 'presentation');
         showColumns();
-        if (el.rows) tab.replaceData(rows());
+        if (el.rows) rebuild();
         el.columns.filter((c) => c.sortable).forEach((c) => { tab.getColumn(c.key).getElement().tabIndex = 0; });
       });
       let menuGone;

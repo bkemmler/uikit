@@ -29,15 +29,14 @@ class Package(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         tmp = Path(cls.tmp.name)
-        subprocess.run([UV, "build", "--wheel", "--out-dir", str(tmp / "dist"), str(ROOT)],
-                       check=True, capture_output=True)
+        # not captured: with -q uv only writes why it failed
+        subprocess.run([UV, "build", "-q", "--wheel", "--out-dir", str(tmp / "dist"), str(ROOT)], check=True)
         cls.wheel = next((tmp / "dist").glob("uikit-*.whl"))
-        subprocess.run([UV, "venv", "-q", str(tmp / "venv")], check=True, capture_output=True)
-        bindir = tmp / "venv" / ("Scripts" if os.name == "nt" else "bin")
-        cls.python = bindir / "python"
-        cls.uikit_check = bindir / "uikit-check"
-        subprocess.run([UV, "pip", "install", "-q", "--python", str(cls.python), str(cls.wheel)],
-                       check=True, capture_output=True)
+        subprocess.run([UV, "venv", "-q", str(tmp / "venv")], check=True)
+        bindir, exe = (tmp / "venv" / "Scripts", ".exe") if os.name == "nt" else (tmp / "venv" / "bin", "")
+        cls.python = bindir / f"python{exe}"
+        cls.uikit_check = bindir / f"uikit-check{exe}"
+        subprocess.run([UV, "pip", "install", "-q", "--python", str(cls.python), str(cls.wheel)], check=True)
 
     @classmethod
     def tearDownClass(cls):

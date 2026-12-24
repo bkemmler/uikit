@@ -51,8 +51,8 @@ class DesignerClickTest(unittest.TestCase):
         self.d = designer_app.Designer(self.path)
         self.d.start()
         self.addCleanup(self.d.close)
+        self.ff.open(self.d)  # first: a new Firefox starts on a page of its own that has no frames to switch
         self.ff.call("WebDriver:SwitchToFrame", {"id": None})
-        self.ff.open(self.d)
 
     def ready(self):
         self.status("Preview shows")
