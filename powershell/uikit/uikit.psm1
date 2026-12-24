@@ -9,7 +9,8 @@
 #     $app.On('count.up', { param($data, $app) $app.Set('count', $app.Get('count') + 1) })
 #     $app.Run()
 #
-# Version 0.6.3
+# Version 0.6.4
+# 0.6.4 - the log line 'stopped' says how long each part of Close() took
 # 0.6.3 - Close() ends as soon as all renderers have answered, after one second at the latest
 # 0.6.2 - Close() waits until the renderers have read the end (Windows)
 # 0.6.1 - an '<area>.ended' handler may call Close(); no new run starts while the application ends
@@ -1023,10 +1024,11 @@ class UikitApp {
             $this.PollRuns()
             Start-Sleep -Milliseconds 50
         }
+        $total = [System.Diagnostics.Stopwatch]::StartNew()
         $this.Broadcast(@{ type = 'close' }, $null)
+        $told = $total.ElapsedMilliseconds
         # Wait shortly until the renderers have answered the end of the connection: on Windows,
-        # stopping the listener discards what they have not read yet. The state tells it, not the
-        # tasks: on Windows these also wait until the renderer has closed the network connection.
+        # stopping the listener discards what they have not read yet.
         $wait = [System.Diagnostics.Stopwatch]::StartNew()
         foreach ($conn in $this.Conns.ToArray()) {
             try {
@@ -1036,17 +1038,21 @@ class UikitApp {
                 if ($conn.Task.IsCompleted) {
                     $conn.Task = $conn.Socket.ReceiveAsync([System.ArraySegment[byte]]::new($conn.Buffer), [System.Threading.CancellationToken]::None)
                 }
-            } catch { $null = $_ }   # already gone
+            } catch { $this.Log('INFO', "ending a connection: $($_.Exception.Message)") }   # already gone
         }
         while ($wait.ElapsedMilliseconds -lt 1000 -and
             @($this.Conns | Where-Object { $_.Socket.State -notin 'Closed', 'Aborted' }).Count -gt 0) {
             Start-Sleep -Milliseconds 10
         }
+        $answered = $total.ElapsedMilliseconds
+        $states = @($this.Conns | ForEach-Object { $_.Socket.State }) -join ' '
         foreach ($conn in $this.Conns.ToArray()) { $this.Drop($conn) }
+        $dropped = $total.ElapsedMilliseconds
         if ($null -ne $this.Listener) {
             try { $this.Listener.Stop(); $this.Listener.Close() } catch { $this.Log('WARN', "stopping failed: $($_.Exception.Message)") }
             $this.Listener = $null
-            $this.Log('INFO', 'stopped')
+            $this.Log('INFO', ("stopped (ms: renderers told {0}, answered {1} [{2}], dropped {3}, listener closed {4})" -f
+                $told, $answered, $states, $dropped, $total.ElapsedMilliseconds))
         }
     }
 }

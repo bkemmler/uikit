@@ -255,7 +255,7 @@ try {
     Wait-Task $task
     Wait-Task $answer
     Assert-Equal ([System.Text.Encoding]::UTF8.GetString($buffer, 0, $task.Result.Count)) '{"type":"close"}' 'Close in a handler tells the renderer'
-    Assert-Equal ($script:closing -lt 900) $true "Close does not wait longer than the renderer needs (took $($script:closing) ms)"
+    Assert-Equal ($script:closing -lt 900) $true "Close does not wait longer than the renderer needs (took $($script:closing) ms): $((Get-Content -LiteralPath $logFile -Tail 4) -join ' | ')"
 
     # ---- web files and origin ---------------------------------------------------------
     Start-TestApp
