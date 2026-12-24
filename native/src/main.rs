@@ -4161,6 +4161,7 @@ mod tests {
         h.get_by_role(egui::Role::TextInput).click();
         h.run();
         type_in(&mut h, "att");
+        press(&mut h, egui::Key::Enter); // the field hands over its text when it is left
         assert_eq!(names(&h), ["attic"]);
         let init = json!({"type": "init", "protocol": 1, "mode": "light", "lang": "en", "i18n": {}, "theme": h.state().theme.clone(),
             "template": {"uikit": 1, "root": {"type": "window", "title": "t", "children": children}},
