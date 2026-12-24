@@ -1233,6 +1233,15 @@ How to use it:
   script runs at a time: closing the output leaves it running, `Run` shows it again, `Stop` ends it.
   It also ends when the designer ends or another template is opened. `Stop` ends it at once; code in
   the script that cleans up at the end may not run.
+- **`Hand over`** writes a zip file for a colleague, `<Name>.zip` in the project folder: the saved
+  template, its start script, the test data, the language files, the uikit library with the licence
+  texts of the parts it uses, and start files for Windows (`Start.cmd`), macOS (`Start.command`) and
+  Linux (`start.sh`) with a short `README.txt`. First it lists the files; check the test data, it
+  goes along as it is. The other computer needs PowerShell 7.5 or newer and a browser, but no Python
+  and no installation of uikit. Your own script stays as it is, only the copy gets the path to the
+  library in the package; for that the script must keep the line `$library = '...'`. Other files that
+  your script uses are not found and have to be added by hand. The package is not signed: Windows and
+  macOS may warn about files from the internet.
 
 How it works:
 
@@ -1252,7 +1261,8 @@ How it works:
 
 Security: bound to 127.0.0.1, access token in the address, requests from other sites refused.
 With a project folder the designer opens and creates templates only in there. It writes only the open
-template, its test data and, on request, a start script that does not exist yet. `Run` starts only the
+template, its test data and, on request, a start script that does not exist yet and the zip file of
+`Hand over` (an existing one only after the dialog said so). `Run` starts only the
 start script of the open template (`Start-<Name>.ps1` next to it), with your rights and only on a
 click. Look into a script you got from someone else before you run it. Its output is not logged.
 
@@ -1264,7 +1274,7 @@ Monaco marks as deprecated; a later Monaco version may need a different way of l
 (the program must be built, see below). A draft with web-only elements is refused with the
 list of those elements.
 
-Not planned: editing of language and theme files, start scripts for Python and Go.
+Not planned: editing of language and theme files, start scripts and packages for Python and Go.
 
 ## Native display program
 

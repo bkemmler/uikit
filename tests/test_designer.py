@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 import urllib.request
+import zipfile
 from pathlib import Path
 from unittest import mock
 from urllib.parse import urlsplit
@@ -233,7 +234,7 @@ class DesignerTest(unittest.TestCase):
         self.d.draft(GOOD, STATE)
         self.post("/api/open", name="other", kind="form")
         self.assertEqual(self.d.preview.state, {})  # nothing of the template before stays
-        for path in ("/api/save", "/api/draft", "/api/script", "/api/run", "/api/output", "/api/stop"):
+        for path in ("/api/save", "/api/draft", "/api/script", "/api/run", "/api/output", "/api/stop", "/api/package"):
             status, data = self.post(path, name="my.ui.json", template="{}", state="{}", force=True)
             self.assertEqual((status, "another template" in data["error"]), (400, True), path)
         self.assertEqual([p.name for p in self.dir.iterdir()], ["my.ui.json"])
@@ -338,10 +339,19 @@ class DesignerTest(unittest.TestCase):
         text = script.read_text(encoding="utf-8")
         at = text.index("# your code", text.index("$app.On('form.save'"))
         script.write_text(text[:at] + "$app.Close()" + text[at + len("# your code"):], encoding="utf-8")
-        proc = subprocess.Popen([shutil.which("pwsh"), "-NoProfile", "-File", str(script), "-NoBrowser",
-                                 "-LogPath", str(self.dir / "x.log")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                encoding="utf-8", errors="replace")
+        proc, c, init = self.started([shutil.which("pwsh"), "-NoProfile", "-File", str(script), "-NoBrowser",
+                                      "-LogPath", str(self.dir / "x.log")])
+        self.assertEqual(init["state"]["form"], json.loads(doc["state"])["form"])
+        c.send({"type": "event", "name": "form.cancel"})  # an empty function: no answer, no error
+        c.send({"type": "event", "name": "form.save"})
+        self.assertEqual(c.recv()["type"], "close")
+        self.assertEqual(proc.wait(timeout=20), 0)
+
+    def started(self, command):
+        """Start a window without a browser: (process, connected client, its first message)."""
+        proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
         self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.wait)
         self.addCleanup(proc.kill)
         seen = []
         for line in proc.stdout:
@@ -353,12 +363,113 @@ class DesignerTest(unittest.TestCase):
         url = line.split(": ", 1)[1].strip()
         c = Client(urlsplit(url).port)
         self.addCleanup(c.close)
-        init = c.hello(url.split("#token=")[1])
-        self.assertEqual(init["state"]["form"], json.loads(doc["state"])["form"])
-        c.send({"type": "event", "name": "form.cancel"})  # an empty function: no answer, no error
-        c.send({"type": "event", "name": "form.save"})
+        return proc, c, c.hello(url.split("#token=")[1])
+
+    # ---- package for a colleague ----
+
+    def handed_over(self):
+        """A project with a language file beside the template folder; the template is open."""
+        (self.dir / "ui app").mkdir()
+        (self.dir / "lang").mkdir()
+        (self.dir / "lang" / "de.json").write_text('{"title": "Titel"}', encoding="utf-8")
+        (self.dir / "secret.txt").write_text("not named anywhere", encoding="utf-8")
+        text = json.dumps({"uikit": 1, "i18n": {"de": "../lang/de.json"}, "default_lang": "de", "root": {
+            "type": "window", "title": "@title", "on_close": "end",
+            "children": [{"type": "input", "label": "N", "value": "{form.name}"}]}})
+        (self.dir / "ui app" / "my.ui.json").write_text(text, encoding="utf-8")
+        (self.dir / "ui app" / "my.state.json").write_text('{"form": {"name": "J\u00fcrgen"}}', encoding="utf-8")
+        self.in_folder()
+        self.post("/api/open", name="ui app/my.ui.json")
+        return self.dir / "ui app" / "Start-My.ps1"
+
+    def package(self, **body):
+        return self.post("/api/package", name="ui app/my.ui.json", **body)
+
+    def test_package_shows_its_files_first_and_asks_before_replacing(self):
+        script = self.handed_over()
+        status, data = self.package()
+        self.assertEqual((status, "PowerShell" in data["error"]), (400, True))
+        self.post("/api/script", name="ui app/my.ui.json")
+        before = script.read_bytes()
+        target = self.dir / "My.zip"
+        status, data = self.package()
+        self.assertEqual((status, data["exists"], target.exists()), (200, False, False))
+        self.assertEqual([f["name"] for f in data["files"]],
+                         ["ui app/my.ui.json", "ui app/Start-My.ps1", "lang/de.json", "ui app/my.state.json"])
+        self.assertEqual(self.package(write=True)[0], 200)
+        self.assertEqual(script.read_bytes(), before)  # only the copy gets another path
+
+        with zipfile.ZipFile(target) as z:
+            names = z.namelist()
+            self.assertEqual({n.split("/")[0] for n in names}, {"My"})
+            self.assertFalse([n for n in names if "secret" in n or n.endswith((".py", ".pyc")) or "/." in n])
+            for name in ("uikit/web/index.html", "uikit/web/vendor/webawesome/LICENSE.md", "uikit/web/vendor/chart/LICENSE.md",
+                         "uikit/web/vendor/tabulator/LICENSE", "uikit/schema/template.schema.json"):
+                self.assertIn(f"My/{name}", names)
+            self.assertIn(b"$library = '../../uikit/powershell/uikit' ", z.read("My/app/ui app/Start-My.ps1"))
+            for name in ("Start.command", "start.sh"):
+                self.assertEqual(z.getinfo(f"My/{name}").external_attr >> 16, 0o100755)
+                self.assertNotIn(b"\r", z.read(f"My/{name}"))
+            command = z.read("My/Start.cmd").decode("ascii")
+            self.assertEqual(command.count("\n"), command.count("\r\n"))
+            self.assertIn('-File "app\\ui app\\Start-My.ps1" %*', command)
+            for name in ("Start.cmd", "start.sh", "README.txt"):
+                self.assertNotRegex(z.read(f"My/{name}").decode(), r"__[A-Z]+__")
+
+        target.write_bytes(b"other")
+        self.assertEqual((self.package(write=True)[0], target.read_bytes()), (409, b"other"))
+        self.assertTrue(self.package()[1]["exists"])
+        self.assertEqual(self.package(write=True, force=True)[0], 200)
+        self.assertTrue(zipfile.is_zipfile(target))
+        self.assertEqual(list(self.dir.glob("*.tmp")), [])
+
+    def test_package_needs_a_library_line_and_relative_files(self):
+        script = self.handed_over()
+        for text in ("Import-Module uikit", "$library = 'a'\n$library = 'b'\n", "# $library = 'a'\n$library = Join-Path 'a' 'b'\n"):
+            script.write_text(text, encoding="utf-8")
+            status, data = self.package(write=True)
+            self.assertEqual((status, "$library" in data["error"]), (400, True), text)
+        own = b"\xef\xbb\xbf# \xfc\r\n  $Library = %s # mine\r\n"  # other bytes stay as they are
+        script.write_bytes(own % b'"C:\\it\'s"')
+        self.assertEqual(self.package(write=True)[0], 200)
+        with zipfile.ZipFile(self.dir / "My.zip") as z:
+            self.assertEqual(z.read("My/app/ui app/Start-My.ps1"), own % b"'../../uikit/powershell/uikit'")
+        path = self.dir / "ui app" / "my.ui.json"
+        absolute = json.dumps((self.dir / "lang" / "de.json").as_posix())
+        path.write_text(path.read_text(encoding="utf-8").replace('"../lang/de.json"', absolute), encoding="utf-8")
+        status, data = self.package()
+        self.assertEqual((status, "full path" in data["error"]), (400, True))
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7 (pwsh) is not installed")
+    def test_the_package_starts_on_its_own(self):
+        script = self.handed_over()
+        self.post("/api/script", name="ui app/my.ui.json")
+        script.write_text(script.read_text(encoding="utf-8").replace("# your code", "$app.Close()"), encoding="utf-8")
+        self.assertEqual(self.package(write=True)[0], 200)
+        top = self.dir / "it's here" / "My"
+        with zipfile.ZipFile(self.dir / "My.zip") as z:
+            z.extractall(top.parent)
+        shutil.rmtree(self.dir / "ui app")
+        start = [str(top / "Start.cmd")] if sys.platform == "win32" else ["sh", str(top / "start.sh")]
+        proc, c, init = self.started([*start, "-NoBrowser"])
+        self.assertEqual(init["state"]["form"]["name"], "J\u00fcrgen")
+        c.send({"type": "event", "name": "end"})
         self.assertEqual(c.recv()["type"], "close")
         self.assertEqual(proc.wait(timeout=20), 0)
+
+    @unittest.skipIf(sys.platform == "win32", "needs sh")
+    def test_the_start_file_names_what_is_missing(self):
+        self.handed_over()
+        self.post("/api/script", name="ui app/my.ui.json")
+        self.package(write=True)
+        with zipfile.ZipFile(self.dir / "My.zip") as z:
+            z.extractall(self.dir / "out")
+        tools = self.dir / "bin"  # a PATH without pwsh
+        tools.mkdir()
+        (tools / "dirname").symlink_to(shutil.which("dirname"))
+        done = subprocess.run([shutil.which("sh"), str(self.dir / "out" / "My" / "start.sh")], env={"PATH": str(tools)},
+                              capture_output=True, encoding="utf-8")
+        self.assertEqual((done.returncode, "learn.microsoft.com" in done.stderr), (2, True), done.stderr)
 
 
 if __name__ == "__main__":

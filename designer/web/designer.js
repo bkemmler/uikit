@@ -740,6 +740,45 @@ async function main() {
       $('output-text').textContent = `Not stopped: ${e.message}`;
     }
   });
+
+  // ---- package for a colleague: first show what goes in, then write -------------------------
+  const size = (bytes) => (bytes < 1e6 ? `${Math.ceil(bytes / 1000)} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
+  let replace = false; // whether the user was told that the zip file exists
+  function showPackage({ zip, path, exists, files, library, missing }) {
+    replace = exists;
+    $('handover-text').textContent = `${path} will hold these files, start files for Windows, macOS and Linux, and short instructions. The other computer needs PowerShell 7.5 and a browser.`;
+    $('handover-files').textContent = [...files.map((f) => `${f.name}  (${size(f.size)})`),
+      `uikit library: ${library.count} files  (${size(library.size)})`].join('\n');
+    $('handover-note').textContent = [missing.length && `The start script does not answer yet: ${missing.join(', ')}.`,
+      exists && `${zip} exists already and will be replaced.`].filter(Boolean).join(' ');
+    $('handover-write').textContent = exists ? 'Replace zip file' : 'Write zip file';
+  }
+  $('package').addEventListener('click', async () => {
+    if (!flush()) return;
+    if (dirty() || fresh) return void status('Save first: the package holds the saved files.', true);
+    try {
+      showPackage(await api('/api/package', { name: start.name }));
+      $('handover').showModal();
+    } catch (e) {
+      status(`No package: ${e.message}`, true);
+    }
+  });
+  $('handover-write').addEventListener('click', async () => {
+    $('handover-write').disabled = true;
+    try {
+      const { path } = await api('/api/package', { name: start.name, write: true, force: replace });
+      $('handover').close();
+      status(`${path} written.`);
+    } catch (e) {
+      $('handover-note').textContent = `Not written: ${e.message}`;
+      if (e.status === 409) { // appeared meanwhile: the next click replaces it
+        replace = true;
+        $('handover-write').textContent = 'Replace zip file';
+      }
+    } finally {
+      $('handover-write').disabled = false;
+    }
+  });
   $('undo').addEventListener('click', undo);
   $('redo').addEventListener('click', redo);
 

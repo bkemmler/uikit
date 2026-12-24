@@ -33,6 +33,7 @@
     <button type="button" id="native" title="Open the shown draft in the native display program">Native preview</button>
     <button type="button" id="script" title="Write a PowerShell script that starts this window, or show the functions it lacks">PowerShell</button>
     <button type="button" id="run" title="Start the PowerShell script of this window and show its output">Run</button>
+    <button type="button" id="package" title="Write a zip file with this window for a colleague">Hand over</button>
     <button type="button" id="save" title="Save (Ctrl+S)" disabled>Save</button>
   </header>
   <section id="start" aria-label="Start page" hidden></section>
@@ -82,6 +83,17 @@
     <form method="dialog" class="buttons">
       <button type="button" id="output-stop">Stop</button>
       <button>Close</button>
+    </form>
+  </dialog>
+  <dialog id="handover" aria-labelledby="handover-title">
+    <h2 id="handover-title">Hand over</h2>
+    <p id="handover-text"></p>
+    <pre id="handover-files" tabindex="0" aria-label="Files of the package"></pre>
+    <p>Check the test data before you pass it on: it goes along as it is. Other files your script uses are not included.</p>
+    <p id="handover-note"></p>
+    <form method="dialog" class="buttons">
+      <button type="button" id="handover-write">Write zip file</button>
+      <button>Cancel</button>
     </form>
   </dialog>
   <noscript>The designer needs JavaScript.</noscript>

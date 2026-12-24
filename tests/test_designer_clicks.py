@@ -438,6 +438,37 @@ class DesignerClickTest(unittest.TestCase):
         self.ff.click("#output-stop")
         until(lambda: "has ended" in self.ff.text("#output-text"), "stopped")
 
+    def test_hand_over_shows_the_files_and_writes_the_zip_file(self):
+        self.show()
+        self.ready()
+        self.ff.click("#package")
+        self.status("No package: There is no start script yet")
+        self.path.with_name("Start-My.ps1").write_text("$library = '../x'\n", encoding="utf-8")
+        target = self.path.with_name("My.zip")
+        self.ff.click("#package")
+        until(lambda: self.ff.visible("#handover"), "the dialog")
+        self.assertIn("my.ui.json", self.ff.text("#handover-files"))
+        self.assertIn("uikit library", self.ff.text("#handover-files"))
+        self.assertEqual((self.ff.text("#handover-write"), target.exists()), ("Write zip file", False))
+        self.ff.click("#handover-write")
+        self.status("My.zip written")
+        self.assertFalse(self.ff.visible("#handover"))
+        self.assertTrue(target.exists())
+
+        target.write_bytes(b"other")
+        self.ff.click("#package")
+        until(lambda: self.ff.text("#handover-write") == "Replace zip file", "the dialog")
+        self.assertIn("will be replaced", self.ff.text("#handover-note"))
+        self.ff.press("Escape")
+        until(lambda: not self.ff.visible("#handover"), "closed")
+        self.assertEqual(target.read_bytes(), b"other")
+
+        self.ff.click(self.item(2))
+        self.ff.press("Alt+ArrowDown")
+        self.ready()
+        self.ff.click("#package")
+        self.status("Save first")
+
     def question(self):
         try:
             return self.ff.call("WebDriver:GetAlertText", {})["value"]

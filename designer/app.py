@@ -14,7 +14,8 @@ without saving. Events of the preview appear there as messages. Only "Save" writ
 and its test data, and only "PowerShell" writes a start script, if there is none yet. All of them
 lie in the project folder or next to the template named on the command line. "Run" starts that
 script and shows its output; missing files are written first, after asking. The script ends with
-the designer.
+the designer. "Hand over" writes a zip file for a colleague: the window, the uikit library and
+start files for Windows, macOS and Linux.
 """
 import argparse
 import hmac
@@ -24,11 +25,14 @@ import mimetypes
 import os
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -103,6 +107,80 @@ def missing_in(script, wanted):
 def quoted(text):
     """For a PowerShell string in '...': it also takes the typographic marks for a quote."""
     return re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", text)
+
+
+# ---- package for a colleague ----------------------------------------------------------------
+
+LIBRARY_LINE = re.compile(rb"""(?mi)^([ \t]*\$library[ \t]*=[ \t]*)('(?:[^'\r\n]|'')*'|"[^"\r\n]*")""")
+INSTALL = "https://learn.microsoft.com/powershell/scripting/install"
+WINGET = "winget install --id Microsoft.PowerShell --source winget"
+
+START_CMD = r"""@echo off
+rem Starts __NAME__ on Windows: double click
+setlocal
+chcp 65001 >nul
+pushd "%~dp0"
+where pwsh >nul 2>nul
+if errorlevel 1 (
+  echo PowerShell 7.5 or newer is needed. Install it with this command, then start again:
+  echo   __WINGET__
+  pause
+  exit /b 2
+)
+pwsh -NoProfile -ExecutionPolicy Bypass -File "__SCRIPT__" %*
+set "CODE=%errorlevel%"
+if not "%CODE%"=="0" pause
+popd
+exit /b %CODE%
+"""
+
+START_SH = """#!/bin/sh
+# Starts __NAME__ on macOS and Linux
+cd "$(dirname "$0")" || exit 1
+if ! command -v pwsh >/dev/null 2>&1; then
+  echo "PowerShell 7.5 or newer is needed. How to install it: __INSTALL__" >&2
+  exit 2
+fi
+exec pwsh -NoProfile -File __SCRIPT__ "$@"
+"""
+
+README = """__NAME__
+========
+
+This window needs PowerShell 7.5 or newer and a web browser. It works offline.
+
+Install PowerShell, if it is missing:
+  Windows:       __WINGET__
+  macOS, Linux:  __INSTALL__
+
+Start (unpack the zip file first):
+  Windows:  double click Start.cmd
+  macOS:    double click Start.command. If macOS blocks it, open the Terminal in this
+            folder and enter:  sh Start.command
+  Linux:    open a terminal in this folder and enter:  sh start.sh
+
+The window opens in the browser. End it with Ctrl+C in the console window.
+A log file is written to this folder.
+
+app/    the window: template, start script and data
+uikit/  the library that shows it, with the licence texts of the parts it uses
+"""
+
+
+def fill(text, **parts):
+    return re.sub(r"__([A-Z]+)__", lambda m: parts[m[1]], text)
+
+
+def library_files():
+    """What a start script needs of uikit: {path below the uikit folder: file}."""
+    root = LIBRARY.parents[1]
+    found = {}
+    for folder in (LIBRARY, root / "web", root / "schema", root / "themes"):
+        for path in sorted(folder.rglob("*")):
+            rel = path.relative_to(root)
+            if path.is_file() and not any(part.startswith((".", "__")) for part in rel.parts):
+                found[rel.as_posix()] = path
+    return found
 
 
 class Preview(App):
@@ -357,6 +435,62 @@ class Designer:
             return {"script": path.name, "path": str(path), "created": created,
                     "missing": [n for _kind, n in missing], "code": functions(missing)}
 
+    def package(self, name=None, write=False, force=False):
+        """The zip file for a colleague: what goes in, and with write also the file itself.
+        {zip, path, exists, files: [{name, size}], library: {count, size}, missing}"""
+        info = self.script(name)
+        if info is None:
+            raise Refused('There is no start script yet; write it with "PowerShell" first')
+        with self._lock:
+            self._same(name)
+            script, title = self._script()
+            folder = self.template_path.parent
+            texts = json.loads(self.template_path.read_text(encoding="utf-8")).get("i18n", {}).values()
+            absolute = [t for t in texts if Path(t).is_absolute()]
+            if absolute:
+                raise Refused(f"the language file {absolute[0]} has a full path, which no other computer has; "
+                              "name it relative to the template")
+            own = [self.template_path, script, *(Path(os.path.normpath(folder / t)) for t in texts)]
+            if self.state_path.exists():
+                own.append(self.state_path)
+            try:
+                base = os.path.commonpath([p.parent for p in own])  # "../lang/de.json" has to work in the package too
+            except ValueError:
+                raise Refused("the template and its files lie on different drives") from None
+            files = {p.relative_to(base).as_posix(): p.read_bytes() for p in own}
+            start = script.relative_to(base).as_posix()
+            # only the copy gets the path to the library in the package
+            files[start], count = LIBRARY_LINE.subn(
+                lambda m: m[1] + b"'" + b"../" * (start.count("/") + 1) + b"uikit/powershell/uikit'", files[start])
+            if count != 1:
+                raise Refused(f"{script.name} has no single line $library = '...' with the path to the uikit library; "
+                              "the package needs it to put its own path there")
+            library = {rel: path.read_bytes() for rel, path in library_files().items()}
+            target = (self.folder or folder) / f"{title}.zip"
+            if write:
+                if target.exists() and not force:
+                    raise Conflict(f"{target.name} exists already")
+                parts = {"NAME": title, "WINGET": WINGET, "INSTALL": INSTALL}
+                shell = fill(START_SH, SCRIPT=shlex.quote(f"app/{start}"), **parts)
+                command = fill(START_CMD, SCRIPT=f"app/{start}".replace("/", "\\").replace("%", "%%"), **parts)
+                content = {"README.txt": fill(README, **parts), "Start.cmd": command.replace("\n", "\r\n"),
+                           "Start.command": shell, "start.sh": shell,
+                           **{f"app/{rel}": data for rel, data in files.items()},
+                           **{f"uikit/{rel}": data for rel, data in library.items()}}
+                tmp = target.with_name(target.name + ".tmp")
+                with zipfile.ZipFile(tmp, "w") as package:
+                    for rel, data in content.items():
+                        entry = zipfile.ZipInfo(f"{title}/{rel}", time.localtime()[:6])
+                        entry.compress_type = zipfile.ZIP_DEFLATED
+                        entry.create_system = 3  # Unix, also when written on Windows: carries the right to execute
+                        entry.external_attr = (0o100755 if data is shell else 0o100644) << 16
+                        package.writestr(entry, data)
+                os.replace(tmp, target)
+                log.info("wrote %s", target)
+            return {"zip": target.name, "path": str(target), "exists": target.exists(), "missing": info["missing"],
+                    "files": [{"name": rel, "size": len(data)} for rel, data in files.items()],
+                    "library": {"count": len(library), "size": sum(map(len, library.values()))}}
+
     def run(self, name=None):
         """Start the start script (written if missing) unless it runs already; returns output()."""
         with self._run_lock:
@@ -533,6 +667,10 @@ class Designer:
                         if not isinstance(body["name"], str):
                             raise ValueError("name must be a string")
                         return self.reply(200, getattr(designer, path[len("/api/"):])(body["name"]))
+                    if path == "/api/package":
+                        if not isinstance(body["name"], str):
+                            raise ValueError("name must be a string")
+                        return self.reply(200, designer.package(body["name"], body.get("write") is True, body.get("force") is True))
                     if path == "/api/view":
                         designer.view(body.get("lang"), body.get("mode"))
                         return self.reply(200, {})
