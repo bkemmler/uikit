@@ -1,0 +1,29 @@
+# Runs the self-tests on the three systems (R7.10): with every push, or by hand under
+# GitHub > Actions > tests > Run workflow. It only reports; nothing is blocked.
+name: tests
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Go, Node, PowerShell and Firefox are on the machines; the tests themselves install uv's wheel and mypy
+      - run: pipx install uv
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -q -y poppler-utils
+      - run: node --test tests/test_core.mjs tests/test_locate.mjs tests/test_edit.mjs tests/test_build.mjs
+      # -v names every test that was skipped, and why; the click tests need Firefox on the PATH: Linux only
+      - if: ${{ !cancelled() }}
+        run: uv run --no-project --python 3.13 python -m unittest discover -v tests
+      # the oldest Python the library promises to run on (the other tests use newer test helpers)
+      - if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: uv run --no-project --python 3.9 python -m unittest tests.test_app tests.test_users tests.test_runs tests.test_check

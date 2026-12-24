@@ -31,7 +31,7 @@ def main(argv=None, here=HERE):
 
     try:
         projects = sorted(p for p in args.root.iterdir()
-                          if p.is_dir() and not p.name.startswith(".") and p.resolve() != here)
+                          if p.is_dir() and not p.name.startswith(".") and not p.samefile(here))
     except OSError as e:
         print(f"Fehler: {args.root} nicht lesbar: {e}", file=sys.stderr)
         return 1

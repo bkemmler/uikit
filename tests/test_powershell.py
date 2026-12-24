@@ -26,19 +26,19 @@ class PowerShellTest(unittest.TestCase):
     def catalog(self, *args, env=None):
         proc = subprocess.Popen([PWSH, "-NoProfile", "-File", str(ROOT / "powershell" / "Start-UikitCatalog.ps1"),
                                  "-LogPath", str(self.dir / "catalog.log"), *args],
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", env=env)
         self.addCleanup(proc.stdout.close)
         self.addCleanup(proc.kill)
         return proc
 
     def test_self_test_of_the_library(self):
         run = subprocess.run([PWSH, "-NoProfile", "-File", str(ROOT / "tests" / "Test-UikitPowerShell.ps1")],
-                             capture_output=True, text=True, timeout=120)
+                             capture_output=True, encoding="utf-8", errors="replace", timeout=180)
         self.assertEqual(run.returncode, 0, run.stdout[-3000:] + run.stderr[-1000:])
 
     def test_self_test_of_the_demo_report_ui(self):
         run = subprocess.run([PWSH, "-NoProfile", "-File", str(ROOT / "tests" / "Test-DemoReportUi.ps1")],
-                             capture_output=True, text=True, timeout=180)
+                             capture_output=True, encoding="utf-8", errors="replace", timeout=180)
         self.assertEqual(run.returncode, 0, run.stdout[-3000:] + run.stderr[-1000:])
 
     def test_catalog_answers_a_renderer(self):

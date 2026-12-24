@@ -25,7 +25,8 @@ class GoTest(unittest.TestCase):
         self.env = {**os.environ, "GOCACHE": str(ROOT / ".scratch" / "gocache"), "GOTOOLCHAIN": "local"}
 
     def go(self, *args, **env):
-        run = subprocess.run([GO, *args], cwd=ROOT, env={**self.env, **env}, capture_output=True, text=True, timeout=300)
+        run = subprocess.run([GO, *args], cwd=ROOT, env={**self.env, **env}, capture_output=True,
+                             encoding="utf-8", errors="replace", timeout=300)
         self.assertEqual(run.returncode, 0, run.stdout[-3000:] + run.stderr[-3000:])
 
     def test_vet_and_tests_of_the_library(self):
@@ -36,7 +37,7 @@ class GoTest(unittest.TestCase):
         for system in ("windows", "darwin"):
             for arch in ("amd64", "arm64"):
                 with self.subTest(system=system, arch=arch):
-                    self.go("build", "-o", os.devnull, "./go/catalog", GOOS=system, GOARCH=arch, CGO_ENABLED="0")
+                    self.go("build", "-o", str(self.dir / "built"), "./go/catalog", GOOS=system, GOARCH=arch, CGO_ENABLED="0")
 
     def test_catalog_answers_a_renderer(self):
         program = self.dir / ("catalog.exe" if os.name == "nt" else "catalog")

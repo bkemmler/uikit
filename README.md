@@ -1398,3 +1398,7 @@ Firefox over its built-in remote control (`tests/marionette.py`), nothing has to
 that; only the print tests need `pdftotext` (package `poppler-utils`) and are skipped without it. The
 designer is operated the same way (`tests/test_designer_clicks.py`). The native program has its own unit tests
 (`cargo test`, see above).
+
+GitHub runs the same tests on Windows, macOS and Linux with every push and on demand
+(Actions > tests, `.github/workflows/tests.yml`); the click tests run on Linux only. The log names
+every test that was skipped on a system, and why. A failing run blocks nothing.

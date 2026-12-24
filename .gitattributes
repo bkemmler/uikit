@@ -1,2 +1,4 @@
+# the same bytes on every system, whatever Git on Windows is set to
+* text=auto eol=lf
 # cmd.exe misreads batch files with bare line feeds
 *.cmd text eol=crlf

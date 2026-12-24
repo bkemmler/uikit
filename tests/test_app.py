@@ -622,10 +622,11 @@ class AppTest(unittest.TestCase):
     def test_invalid_template_is_refused_at_start(self):
         doc = json.loads((CATALOG / "catalog.ui.json").read_text(encoding="utf-8"))
         doc["root"]["children"].append({"type": "blink"})
-        bad = Path(os.environ.get("TMPDIR", ".")) / "uikit_bad.ui.json"
-        bad.write_text(json.dumps(doc), encoding="utf-8")
-        with self.assertRaises(ValueError):
-            App(bad, state={})
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "uikit_bad.ui.json"
+            bad.write_text(json.dumps(doc), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                App(bad, state={})
 
 
 class KeepTest(unittest.TestCase):

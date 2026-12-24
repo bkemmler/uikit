@@ -286,7 +286,8 @@ class DesignerTest(unittest.TestCase):
         at = text.index("# your code", text.index("$app.On('form.save'"))
         script.write_text(text[:at] + "$app.Close()" + text[at + len("# your code"):], encoding="utf-8")
         proc = subprocess.Popen([shutil.which("pwsh"), "-NoProfile", "-File", str(script), "-NoBrowser",
-                                 "-LogPath", str(self.dir / "x.log")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                 "-LogPath", str(self.dir / "x.log")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                encoding="utf-8", errors="replace")
         self.addCleanup(proc.stdout.close)
         self.addCleanup(proc.kill)
         seen = []
