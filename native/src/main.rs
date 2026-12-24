@@ -837,6 +837,9 @@ struct Rt {
     sort: HashMap<usize, (String, bool)>,
     /// Open rows of each tree table, by row_key as JSON text (R3.53).
     open: HashMap<usize, HashSet<String>>,
+    /// What `rows` worked out for each table (R14.39). Whatever changes `state`, `sort` or `open` clears it.
+    // shortcut: any change clears all tables; clear by path if a table with many thousand rows stutters while typing elsewhere
+    listing: std::cell::RefCell<HashMap<usize, Rc<Vec<J>>>>,
     /// Selection of each table in the last frame, to scroll to a new one (R3.34).
     last_sel: HashMap<usize, J>,
     paged: HashMap<usize, Paged>,
@@ -911,6 +914,7 @@ impl Rt {
             sel: HashMap::new(),
             sort: HashMap::new(),
             open: HashMap::new(),
+            listing: Default::default(),
             last_sel: HashMap::new(),
             sizes: HashMap::new(),
             ratios: HashMap::new(),
@@ -989,6 +993,7 @@ impl Rt {
             return false;
         }
         rules::apply_patch(&mut self.state, &[json!({"path": path, "value": value})]);
+        self.listing.get_mut().clear();
         if !self.held.is_empty() {
             // once more after the held messages: they are older than this value and must not undo it
             // "own": the diagnostics leave it out
@@ -1067,6 +1072,7 @@ impl Rt {
     }
 
     fn set_sort(&mut self, n: usize, sort: Option<(String, bool)>) {
+        self.listing.get_mut().clear();
         match (self.paged.get_mut(&n), sort) {
             (Some(p), sort) => {
                 p.sort = sort.map_or(J::Null, |(k, desc)| json!({"key": k, "dir": if desc { "desc" } else { "asc" }}));
@@ -1178,13 +1184,17 @@ impl Rt {
     }
 
     /// The rows of a table that is not paged, in the order they are shown; while filtering every
-    /// tree row is open.
-    fn rows(&self, n: usize, el: &J) -> Vec<J> {
-        self.listed(n, el, !self.words(el).is_empty())
+    /// tree row is open. Worked out once and kept until something changes (`listing`).
+    fn rows(&self, n: usize, el: &J) -> Rc<Vec<J>> {
+        if let Some(rows) = self.listing.borrow().get(&n) {
+            return rows.clone();
+        }
+        let rows = Rc::new(self.listed(n, el, !self.words(el).is_empty()));
+        self.listing.borrow_mut().insert(n, rows.clone());
+        rows
     }
 
     /// The rows that pass the filter, sorted; `all`: with the children of closed tree rows too.
-    // shortcut: rows are cloned, filtered and sorted every frame; use a paged table from a few thousand rows on.
     fn listed(&self, n: usize, el: &J, all: bool) -> Vec<J> {
         let rows = rules::binding(el, "rows")
             .and_then(|p| rules::get(&self.state, &p).and_then(J::as_array).cloned())
@@ -1294,7 +1304,7 @@ impl Rt {
         let mine = |d: &J| !row.is_null() && rules::same(&d[row_key(el)], row);
         match self.paged.get(&n) {
             Some(p) => p.pages.values().flatten().find(|d| mine(d)).cloned(),
-            None => self.rows(n, el).into_iter().find(|d| mine(d)),
+            None => self.rows(n, el).iter().find(|d| mine(d)).cloned(),
         }
     }
 
@@ -1554,6 +1564,7 @@ impl Rt {
         self.sel.clear();
         self.sort.clear();
         self.open.clear();
+        self.listing.get_mut().clear();
         self.last_sel.clear();
         self.base = self.nodes.len();
         self.lens = Vec::new();
@@ -1645,6 +1656,7 @@ impl Rt {
             }
             "patch" => {
                 rules::apply_patch(&mut self.state, msg["ops"].as_array().map(Vec::as_slice).unwrap_or(&[]));
+                self.listing.get_mut().clear();
                 self.regrow();
                 self.follow_sorts();
             }
@@ -2527,7 +2539,7 @@ impl Rt {
             released = !fresh && before.is_some_and(|(_, released)| released);
         }
         let mut measured = Vec::new();
-        let rows = if self.paged.contains_key(&n) { Vec::new() } else { self.rows(n, el) };
+        let rows = if self.paged.contains_key(&n) { Rc::default() } else { self.rows(n, el) };
         // R3.34: a selection the application made is scrolled into view
         let scroll_to = match self.last_sel.insert(n, selected.clone()) {
             Some(last) if rules::same(&last, &selected) => None,
@@ -2820,6 +2832,7 @@ impl Rt {
         }
         // not while filtering: afterwards the tree is as it was before
         if let Some(k) = toggle.filter(|_| !filtering) {
+            self.listing.get_mut().clear();
             let open = self.open.entry(n).or_default();
             if !open.remove(&k) {
                 open.insert(k);
@@ -3832,6 +3845,20 @@ mod tests {
         h.run();
     }
 
+    /// The application changes a value.
+    fn patch(h: &mut Harness<'static, Rt>, path: &str, value: J) {
+        h.state_mut().on_message(&json!({"type": "patch", "ops": [{"path": path, "value": value}]}).to_string());
+        h.step(); // no event asks for a frame here
+        h.run();
+    }
+
+    /// The rows of the only table as it shows them.
+    fn table_rows(h: &Harness<'static, Rt>) -> Rc<Vec<J>> {
+        let rt = h.state();
+        let n = rt.nodes.iter().position(|b| b.el["type"] == "table").unwrap();
+        rt.rows(n, &rt.nodes[n].el)
+    }
+
     /// What the application got since the last call: [event, data] or ["change", path, value].
     fn told(sent: &Receiver<String>) -> Vec<J> {
         sent.try_iter()
@@ -4081,8 +4108,7 @@ mod tests {
         let (mut h, sent) = shown(json!([table]), json!({"find": "", "sel": null, "rows": rows}));
         let there = |h: &Harness<'static, Rt>, text: &str| h.query_by_label(text).or_else(|| h.query_by_value(text)).is_some();
         assert!(there(&h, "attic") && !there(&h, "zebra"));
-        h.state_mut().state["find"] = json!("ZEB");
-        h.run();
+        patch(&mut h, "find", json!("ZEB"));
         // "printer" has it only in a hidden column
         assert!(there(&h, "office") && there(&h, "zebra") && !there(&h, "printer") && !there(&h, "attic"));
         click_on(&mut h, "▾");
@@ -4093,14 +4119,84 @@ mod tests {
 
         let nodes = h.state().nodes.clone();
         let n = nodes.iter().position(|b| b.el["type"] == "table").unwrap();
-        h.state_mut().sort.insert(n, ("name".to_string(), false));
+        h.state_mut().set_sort(n, Some(("name".to_string(), false)));
         assert_eq!(h.state().csv("devices", &nodes).unwrap(), "\u{feff}Name;No\r\noffice;10\r\nzebra;11\r\n");
-        h.state_mut().state["find"] = json!("");
-        h.run();
+        patch(&mut h, "find", json!(""));
         assert!(there(&h, "office") && !there(&h, "zebra"), "closed as before");
         assert_eq!(h.state().state["sel"], 2);
         assert_eq!(h.state().csv("devices", &nodes).unwrap(), "\u{feff}Name;No\r\nattic;13\r\noffice;10\r\nprinter;12\r\nzebra;11\r\n");
         assert!(h.state().csv("nothing", &nodes).is_none());
+    }
+
+    /// R14.39: the rows are kept from frame to frame and worked out again after everything that changes them.
+    #[test]
+    fn rows_are_kept_until_something_changes() {
+        let table = json!({"type": "table", "id": "devices", "rows": "{rows}", "tree": true, "filter": "{find}", "columns": [
+            {"key": "name", "title": "Name", "sortable": true}, {"key": "note", "title": "Note", "visible": "{notes}"}]});
+        let rows = json!([
+            {"id": 1, "name": "office", "children": [{"id": 2, "name": "zebra"}, {"id": 3, "name": "printer", "note": "zeb"}]},
+            {"id": 4, "name": "attic"}]);
+        let children = json!([{"type": "input", "id": "find", "label": "Find", "value": "{find}"}, table]);
+        let (mut h, _sent) = shown(children.clone(), json!({"find": "", "notes": false, "rows": rows}));
+        let names = |h: &Harness<'static, Rt>| -> Vec<String> { table_rows(h).iter().map(|d| d["name"].as_str().unwrap().to_string()).collect() };
+        assert_eq!(names(&h), ["office", "attic"]);
+        let before = table_rows(&h);
+        h.step();
+        assert!(Rc::ptr_eq(&before, &table_rows(&h)), "worked out again though nothing changed");
+
+        click_on(&mut h, "▸");
+        assert_eq!(names(&h), ["office", "zebra", "printer", "attic"]);
+        click_on(&mut h, "Name");
+        assert_eq!(names(&h), ["attic", "office", "printer", "zebra"]);
+        patch(&mut h, "rows.0.name", json!("zoo"));
+        assert_eq!(names(&h), ["attic", "zoo", "printer", "zebra"]);
+        patch(&mut h, "find", json!("zeb"));
+        assert_eq!(names(&h), ["zoo", "zebra"]);
+        patch(&mut h, "notes", json!(true)); // the filter looks into visible columns only
+        assert_eq!(names(&h), ["zoo", "printer", "zebra"]);
+        patch(&mut h, "find", json!(""));
+        click_on(&mut h, "▾");
+        assert_eq!(names(&h), ["attic", "zoo"]);
+        // typed in the window, not sent by the application
+        h.get_by_role(egui::Role::TextInput).click();
+        h.run();
+        type_in(&mut h, "att");
+        assert_eq!(names(&h), ["attic"]);
+        let init = json!({"type": "init", "protocol": 1, "mode": "light", "lang": "en", "i18n": {}, "theme": h.state().theme.clone(),
+            "template": {"uikit": 1, "root": {"type": "window", "title": "t", "children": children}},
+            "state": {"find": "", "notes": false, "rows": [{"id": 9, "name": "new"}]}});
+        h.state_mut().on_message(&init.to_string());
+        assert_eq!(names(&h), ["new"]);
+        patch(&mut h, "rows", json!([]));
+        assert!(names(&h).is_empty());
+    }
+
+    /// How long a frame takes with kept rows and with rows worked out in every frame (R14.39):
+    /// cargo test --release frame_time -- --ignored --nocapture
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn frame_time_of_large_tables() {
+        for count in [1_000, 5_000, 20_000] {
+            let rows: Vec<J> = (0..count)
+                .map(|i| json!({"id": i, "name": format!("device {}", (i * 7919) % count), "place": format!("room {}", i % 90), "no": i, "note": "in use"}))
+                .collect();
+            let table = json!({"type": "table", "id": "t", "rows": "{rows}", "columns": [
+                {"key": "name", "title": "Name", "sortable": true}, {"key": "place", "title": "Place"}, {"key": "no", "title": "No"}, {"key": "note", "title": "Note"}]});
+            let (mut h, _sent) = shown(json!([table]), json!({"rows": rows}));
+            click_on(&mut h, "Name");
+            let mut time = |keep: bool| {
+                let start = Instant::now();
+                for _ in 0..20 {
+                    if !keep {
+                        h.state_mut().listing.get_mut().clear();
+                    }
+                    h.step();
+                }
+                start.elapsed().as_secs_f64() * 1000.0 / 20.0
+            };
+            let (kept, anew) = (time(true), time(false));
+            println!("{count:>6} rows: {kept:.2} ms per frame with kept rows, {anew:.2} ms when worked out each time");
+        }
     }
 
     /// Every word of a JSON value, keys too.
@@ -4243,9 +4339,7 @@ mod tests {
         click_on(&mut h, "Bolt");
         type_in(&mut h, "Nut");
         told(&sent);
-        h.state_mut().state["rows"] = json!([]);
-        h.step(); // no event asks for a frame here
-        h.run();
+        patch(&mut h, "rows", json!([]));
         assert_eq!((told(&sent), open_column(&h)), (vec![], None));
     }
 
