@@ -5,6 +5,7 @@ import { add, aim, drop, duplicate, elements, erase, PALETTE, shift } from './bu
 import { difference, get } from './edit.js';
 import { locate, split } from './locate.js';
 import { createPanel, h } from './panel.js';
+import { startPage } from './start.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (text, error = false) => {
@@ -37,7 +38,8 @@ const same = (a, b) => a.join() === b.join();
 const pathText = (path) => path.reduce((t, k) => (typeof k === 'number' ? `${t}[${k}]` : `${t}.${k}`));
 
 async function main() {
-  const start = await api('/api/doc');
+  const start = location.search === '?start' ? {} : await api('/api/doc');
+  if (!start.name) return startPage($('start'), api, status);
   window.require.config({ paths: { vs: 'vendor/monaco/vs' } });
   const monaco = await new Promise((resolve, reject) => {
     window.require(['vs/editor/editor.main'], (m) => resolve(globalThis.monaco ?? m), reject);
@@ -46,6 +48,8 @@ async function main() {
 
   document.title = `${start.name} – uikit designer`;
   $('name').textContent = start.name;
+  $('files').hidden = !start.folder;
+  $('files').addEventListener('click', () => location.assign('/?start')); // beforeunload asks about changes
   $('tab-state').textContent = `Test data (${start.state_name})`;
   $('mode').value = start.mode;
 
@@ -116,6 +120,7 @@ async function main() {
   let doc = null; // the parsed template; null while one of the texts is broken
   let selected = ROOT;
   let saved = texts();
+  let fresh = start.new; // not on disk yet: can be saved without a change
   let current = { ...saved, selected };
   const past = [];
   const future = [];
@@ -136,7 +141,7 @@ async function main() {
   }
   const dirty = () => FILES.some((f) => models[f].getValue() !== saved[f]);
   const buttons = () => {
-    $('save').disabled = !dirty();
+    $('save').disabled = !dirty() && !fresh;
     $('undo').disabled = !past.length;
     $('redo').disabled = !future.length;
   };
@@ -613,7 +618,7 @@ async function main() {
       registerSchema();
       const sent = doc;
       try {
-        const result = await api('/api/draft', texts());
+        const result = await api('/api/draft', { name: start.name, ...texts() });
         if (!again) showResult(result, sent);
         else if (result.shown) shown = sent;
       } catch (e) {
@@ -640,16 +645,41 @@ async function main() {
     const sent = texts();
     const sentDoc = doc;
     try {
-      const result = await api('/api/save', { ...sent, force });
+      const result = await api('/api/save', { name: start.name, ...sent, force });
       saved = sent;
+      fresh = false;
       buttons();
-      showResult(result, sentDoc, 'Saved. ');
+      const { script, missing } = result.script ?? {};
+      showResult(result, sentDoc, `Saved. ${missing?.length ? `${script} does not answer yet: ${missing.join(', ')} (button "PowerShell"). ` : ''}`);
     } catch (e) {
       if (e.status === 409 && confirm(`${e.message}.\nOverwrite it with the text in the designer?`)) return save(true);
       status(`Not saved: ${e.message}`, true);
     }
   }
   $('save').addEventListener('click', () => save());
+
+  // ---- PowerShell start script: written once, afterwards only what it lacks is shown --------
+  $('script').addEventListener('click', async () => {
+    if (!flush()) return;
+    if (dirty() || fresh) return void status('Save first: the start script belongs to the saved template.', true);
+    try {
+      const { script, path, created, missing, code } = await api('/api/script', { name: start.name });
+      const about = created ? `${script} was written next to the template, with an empty function for every event. From now on the file is yours, the designer never changes it.`
+        : `${script} exists already; the designer does not change it.`;
+      $('dialog-text').textContent = missing.length
+        ? `${about} It does not answer yet: ${missing.join(', ')}. Paste this above the line with $app.Run:`
+        : `${about} ${created ? '' : 'It answers every event. '}Start it in a terminal with:`;
+      $('dialog-code').textContent = missing.length ? code : `pwsh -NoProfile -File "${path}"`;
+      $('dialog').showModal();
+      status(created ? `${script} written.` : `${script} unchanged.`);
+    } catch (e) {
+      status(`No start script: ${e.message}`, true);
+    }
+  });
+  $('dialog-copy').addEventListener('click', () => navigator.clipboard.writeText($('dialog-code').textContent)
+    .then(() => { $('dialog-copy').textContent = 'Copied'; })
+    .catch(() => getSelection().selectAllChildren($('dialog-code')))); // not allowed: ready for Ctrl+C
+  $('dialog').addEventListener('close', () => { $('dialog-copy').textContent = 'Copy'; });
   $('undo').addEventListener('click', undo);
   $('redo').addEventListener('click', redo);
 
@@ -711,6 +741,7 @@ async function main() {
     .catch((e) => status(`No native preview: ${e.message}`, true)));
 
   read();
+  buttons();
   render();
   if (!doc) showText(true);
   await draft();

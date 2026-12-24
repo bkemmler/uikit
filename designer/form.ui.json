@@ -1,0 +1,23 @@
+{
+  "uikit": 1,
+  "root": {
+    "type": "window",
+    "title": "New form",
+    "padding": "m",
+    "children": [
+      { "type": "column", "gap": "m", "children": [
+        { "type": "input", "id": "name", "label": "Name", "value": "{form.name}", "required": true, "message": "Please enter a name" },
+        { "type": "select", "id": "kind", "label": "Kind", "value": "{form.kind}", "options": [
+          { "value": "a", "label": "Option A" },
+          { "value": "b", "label": "Option B" }
+        ] },
+        { "type": "input", "id": "note", "label": "Note", "value": "{form.note}", "kind": "multiline", "rows": 4 },
+        { "type": "checkbox", "id": "active", "label": "Active", "value": "{form.active}" },
+        { "type": "row", "gap": "s", "children": [
+          { "type": "button", "id": "save", "text": "Save", "variant": "primary", "validate": true, "on_click": "form.save" },
+          { "type": "button", "id": "cancel", "text": "Cancel", "on_click": "form.cancel" }
+        ] }
+      ] }
+    ]
+  }
+}

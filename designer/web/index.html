@@ -12,6 +12,7 @@
 </head>
 <body>
   <header>
+    <button type="button" id="files" title="New template, or open another one of the project folder" hidden>Start page</button>
     <strong id="name">uikit designer</strong>
     <button type="button" id="undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
     <button type="button" id="redo" title="Redo (Ctrl+Y)" disabled>Redo</button>
@@ -30,8 +31,10 @@
       </select>
     </label>
     <button type="button" id="native" title="Open the shown draft in the native display program">Native preview</button>
+    <button type="button" id="script" title="Write a PowerShell script that starts this window, or show the functions it lacks">PowerShell</button>
     <button type="button" id="save" title="Save (Ctrl+S)" disabled>Save</button>
   </header>
+  <section id="start" aria-label="Start page" hidden></section>
   <main>
     <section id="side" aria-label="Elements">
       <div id="palette"></div>
@@ -62,6 +65,15 @@
     <p id="status" role="status" aria-live="polite">Loading…</p>
     <ul id="problems" aria-label="Problems"></ul>
   </footer>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <h2 id="dialog-title">PowerShell start script</h2>
+    <p id="dialog-text"></p>
+    <pre id="dialog-code" tabindex="0"></pre>
+    <form method="dialog" class="buttons">
+      <button type="button" id="dialog-copy">Copy</button>
+      <button>Close</button>
+    </form>
+  </dialog>
   <noscript>The designer needs JavaScript.</noscript>
 </body>
 </html>

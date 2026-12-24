@@ -1,0 +1,2 @@
+# cmd.exe misreads batch files with bare line feeds
+*.cmd text eol=crlf

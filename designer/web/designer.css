@@ -27,7 +27,7 @@ button:focus-visible, select:focus-visible, #problems button:focus-visible { out
 
 main { display: flex; min-height: 0; overflow-x: auto; }
 main > * { flex: none; }
-main > [hidden] { display: none !important; }
+[hidden] { display: none !important; }
 #preview { flex: 1 1 0; min-width: 240px; height: 100%; border: 0; background: var(--panel); }
 .divider { width: 6px; background: var(--border); cursor: col-resize; touch-action: none; }
 .divider:hover, .divider:focus-visible { background: var(--accent); outline: none; }
@@ -80,7 +80,24 @@ main > [hidden] { display: none !important; }
 #panel :is(input, textarea, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .buttons { display: flex; flex-wrap: wrap; gap: 4px; }
 
-footer { max-height: 30vh; overflow: auto; border-top: 1px solid var(--border); background: var(--panel); padding: 4px 10px; }
+#start { grid-row: 2; overflow: auto; padding: 16px max(16px, 50vw - 320px); }
+#start h1 { font-size: 22px; margin: 0; }
+#start h2 { font-size: 16px; margin: 16px 0 6px; }
+#start p, #start small { color: var(--muted); overflow-wrap: anywhere; }
+#start fieldset { border: 1px solid var(--border); border-radius: 4px; margin: 10px 0; }
+#start fieldset label { display: block; padding: 3px 0; }
+#start #new-name { display: block; width: 100%; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; }
+#start input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#start ul { list-style: none; margin: 0; padding: 0; }
+#start li button { width: 100%; margin-bottom: 4px; text-align: left; background: var(--panel); }
+
+dialog { width: min(720px, 90vw); color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 6px; }
+dialog::backdrop { background: #0008; }
+dialog h2 { font-size: 16px; margin: 0; }
+dialog pre { max-height: 50vh; overflow: auto; margin: 0 0 10px; padding: 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; }
+dialog pre:focus-visible { outline: 2px solid var(--accent); }
+
+footer { grid-row: 3; max-height: 30vh; overflow: auto; border-top: 1px solid var(--border); background: var(--panel); padding: 4px 10px; }
 #status { margin: 2px 0; color: var(--muted); }
 #status.error { color: var(--error); }
 #problems { list-style: none; margin: 0; padding: 0; }

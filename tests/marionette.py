@@ -133,13 +133,18 @@ class Marionette:
         last = [None]
 
         def settled():
-            found = self.js("""
-                const n = [...document.querySelectorAll(arguments[0])].find((e) => e.checkVisibility());
-                if (!n) return null;
-                n.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-                if (!n.isConnected) return null;  // scrolling made a table draw its rows again
-                const r = n.getBoundingClientRect();
-                return [n, r.x, r.y, r.width, r.height];""", css)
+            try:
+                found = self.js("""
+                    const n = [...document.querySelectorAll(arguments[0])].find((e) => e.checkVisibility());
+                    if (!n) return null;
+                    n.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                    if (!n.isConnected) return null;  // scrolling made a table draw its rows again
+                    const r = n.getBoundingClientRect();
+                    return [n, r.x, r.y, r.width, r.height];""", css)
+            except RuntimeError as e:
+                if "stale element" not in str(e):
+                    raise
+                found = None  # drawn again before the answer was on its way: not settled yet
             before, last[0] = last[0], found and found[1:]
             return found and found[1:] == before and found[0]
         return until(settled, f"{css} is visible")

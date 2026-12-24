@@ -1,0 +1,8 @@
+{
+  "selected": null,
+  "items": [
+    { "id": 1, "name": "First entry", "state": "open" },
+    { "id": 2, "name": "Second entry", "state": "done" },
+    { "id": 3, "name": "Third entry", "state": "open" }
+  ]
+}

@@ -3,13 +3,16 @@
 a live web preview, or edit the template text itself (button "Text").
 "Native preview" opens the same draft in the native display program as well.
 
+    python3 designer/app.py                               start page: templates of the current folder
+    python3 designer/app.py my-project                    start page: templates of this folder
     python3 designer/app.py my.ui.json                    edit a template (created on first save)
     python3 designer/app.py my.ui.json --state test.json  test data file (default: my.state.json)
     python3 designer/app.py my.ui.json --no-browser       print the address (contains the access token)
 
 Every change in the editor is checked; a draft without errors is shown in the preview at once,
-without saving. Events of the preview appear there as messages. Only "Save" writes files, and
-only the template file and the test data file named on the command line.
+without saving. Events of the preview appear there as messages. Only "Save" writes the template
+and its test data, and only "PowerShell" writes a start script, if there is none yet. All of them
+lie in the project folder or next to the template named on the command line.
 """
 import argparse
 import hmac
@@ -17,6 +20,7 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import secrets
 import sys
 import threading
@@ -33,12 +37,67 @@ from uikit import App, check  # noqa: E402
 log = logging.getLogger("uikit.designer")
 WEB_DIR = HERE / "web"
 BLANK = HERE / "blank.ui.json"
+STARTERS = ("blank", "form", "table")  # <kind>.ui.json and <kind>.state.json in this folder
+LIBRARY = HERE.parent / "powershell" / "uikit"
+NEW_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,63}")
+SKIP = {"node_modules", "vendor", "venv", "__pycache__"}  # and every hidden folder
+MAX_DEPTH = 4
 MAX_BODY = 5_000_000
 SAMPLE_ROWS = 1000
 
 
 class Conflict(Exception):
     """A file was changed on disk after the designer read it."""
+
+
+class Refused(Exception):
+    """Not possible; the text is the reason for the user."""
+
+
+def relative(path, folder):
+    """The path as seen from the folder; absolute if there is none (another drive on Windows)."""
+    try:
+        return Path(os.path.relpath(path, folder)).as_posix()
+    except ValueError:
+        return Path(path).as_posix()
+
+
+# ---- PowerShell start script ----------------------------------------------------------------
+
+def handlers(doc):
+    """What an application has to answer: ("On", event) and, for paged tables, ("Rows", id)."""
+    events = set()
+
+    def collect(node):
+        for key, value in node.items() if isinstance(node, dict) else enumerate(node):
+            if isinstance(value, (dict, list)):
+                if key not in ("badges", "data"):  # their keys are values, not properties
+                    collect(value)
+            elif isinstance(key, str) and key.startswith("on_"):
+                events.add(value)
+    collect(doc["root"])
+    paged = [el["id"] for el, _path, _parent in check.elements(doc["root"]) if el["type"] == "table" and el.get("paged")]
+    return [("On", name) for name in sorted(events)] + [("Rows", name) for name in paged]
+
+
+def functions(wanted):
+    """Empty PowerShell functions. Names of a checked template need no quoting."""
+    body = {"On": "        param($data, $app)\n        # your code\n",
+            "Rows": "        param($offset, $count, $sort)\n        @{ total = 0; rows = @() }   # your rows\n"}
+    return "\n\n".join(f"    $app.{kind}('{name}', {{\n{body[kind]}    }})" for kind, name in wanted)
+
+
+def missing_in(script, wanted):
+    """The entries of wanted that a script does not answer; comments do not count."""
+    code = re.sub(r"(?s:<#.*?#>)|(?m:^\s*#.*$)", "", script)
+    found = {(kind.lower(), name) for kind, name in re.findall(r"""(?i)\.(On|Rows)\(\s*['"]([^'"]+)['"]""", code)}
+    return [(kind, name) for kind, name in wanted
+            if (kind.lower(), name) not in found and not (kind == "On" and ("on", "*") in found)]
+
+
+def quoted(text):
+    """For a PowerShell string in '...': it also takes the typographic marks for a quote."""
+    return re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", text)
 
 
 class Preview(App):
@@ -50,20 +109,19 @@ class Preview(App):
 
 
 class Designer:
-    def __init__(self, template, state=None, theme=None):
-        self.template_path = Path(template).resolve()
-        name = self.template_path.name
-        stem = name[:-len(".ui.json")] if name.endswith(".ui.json") else self.template_path.stem
-        self.state_path = Path(state).resolve() if state else self.template_path.with_name(stem + ".state.json")
+    def __init__(self, target, state=None, theme=None):
+        """target: a template file, or a project folder; then the page starts with its templates."""
+        target = Path(target).resolve()
+        self.folder = target if target.is_dir() else None
+        self.template_path = self.state_path = None
         self.token = secrets.token_urlsafe(32)
         self.schema = check.load_schema("template.schema.json")
         self._lock = threading.Lock()
-        self._mtime = {}
-        self._state_text = None
         # The preview starts on a blank template, so that the designer also opens files that
         # are missing or broken; the real draft follows with the first draft() call.
         self.preview = Preview(BLANK, theme=theme, token=True)
-        self.preview.template_path = self.template_path  # language files relative to the real file
+        if not self.folder:
+            self._use(target, state)
 
         @self.preview.route("/designer-pick.js", public=True)  # a script tag sends no token
         def pick(_request):
@@ -75,6 +133,66 @@ class Designer:
             self.preview.notify(f"event {name} {json.dumps(data, ensure_ascii=False)}", timeout=3)
 
     # ---- files ------------------------------------------------------------------------
+
+    def _use(self, template, state=None, kind="blank"):
+        """Work on this template from now on; kind: the starter if the file does not exist."""
+        self.template_path = template
+        self.state_path = Path(state).resolve() if state else template.with_name(self._stem() + ".state.json")
+        self._kind = kind
+        self._mtime = {}
+        self._state_text = None
+        self.preview.template_path = template  # language files relative to the real file
+
+    def _stem(self):
+        name = self.template_path.name
+        return name[:-len(".ui.json")] if name.endswith(".ui.json") else self.template_path.stem
+
+    @property
+    def name(self):
+        return self.template_path.relative_to(self.folder).as_posix() if self.folder else self.template_path.name
+
+    def _same(self, name):
+        """A page that still shows another template must not write its text into this one."""
+        if name is not None and (self.template_path is None or name != self.name):
+            raise Refused("another template was opened in this designer meanwhile; copy what you need and reload the page")
+
+    def files(self):
+        """The templates of the project folder, as paths below it."""
+        if not self.folder:
+            raise Refused("the designer was started for one file, not for a folder")
+        found = []
+        # shortcut: looks MAX_DEPTH folders deep, so that a start in the home folder stays quick;
+        # make it an option if a project nests deeper
+        for folder, dirs, names in os.walk(self.folder):
+            deep = len(Path(folder).relative_to(self.folder).parts) >= MAX_DEPTH
+            dirs[:] = [] if deep else [d for d in dirs if not d.startswith(".") and d not in SKIP]
+            found += [path for name in names if name.endswith(".ui.json") for path in [Path(folder, name)]
+                      if self.folder in path.resolve().parents]  # no link that leads out of the folder
+        return sorted((p.relative_to(self.folder).as_posix() for p in found), key=str.lower)
+
+    def open(self, name, kind=None):
+        """Open a template of the project folder, or with kind a new one made from a starter."""
+        files = self.files()
+        if kind is None:
+            if name not in files:
+                raise Refused(f"{name} is not a template of this folder")
+        else:
+            if kind not in STARTERS:
+                raise ValueError(f"unknown starter {kind!r}")
+            name = name.strip()
+            name = name[:-len(".ui.json")] if name.endswith(".ui.json") else name
+            if not NEW_NAME.fullmatch(name):
+                raise Refused("The name needs 1 to 64 letters (a-z), digits, spaces, - or _, with a letter or digit first")
+            name += ".ui.json"
+            if (self.folder / name).exists():
+                raise Refused(f"{name} exists already; open it in the list")
+        with self._lock:
+            self._use(self.folder / name, kind=kind or "blank")
+            # nothing of the template before may stay visible
+            self.preview.lang = None
+            self.preview.state = {}
+            self.preview._rows.clear()
+            self.preview.load(json.loads(BLANK.read_text(encoding="utf-8")))
 
     def _read(self, path, default):
         try:
@@ -98,29 +216,37 @@ class Designer:
         self._mtime[path] = path.stat().st_mtime_ns
 
     def _starter(self):
-        doc = json.loads(BLANK.read_text(encoding="utf-8"))
-        rel = os.path.relpath(check.SCHEMA_DIR / "template.schema.json", self.template_path.parent)
-        return json.dumps({"$schema": Path(rel).as_posix(), **doc}, indent=2) + "\n"
+        doc = json.loads((HERE / f"{self._kind}.ui.json").read_text(encoding="utf-8"))
+        schema = relative(check.SCHEMA_DIR / "template.schema.json", self.template_path.parent)
+        return json.dumps({"$schema": schema, **doc}, indent=2) + "\n"
 
     # ---- operations called by the page --------------------------------------------------
 
     def doc(self):
-        """Everything the page needs to start."""
+        """Everything the page needs to start; {} while no template is open: the start page."""
         with self._lock:
+            if self.template_path is None:
+                return {}
+            template = self._read(self.template_path, None)
+            new = template is None
             return {
-                "name": self.template_path.name,
+                "name": self.name,
+                "folder": self.folder and str(self.folder),
+                "new": new,
                 "state_name": self.state_path.name,
-                "template": self._read(self.template_path, self._starter()),
-                "state": self._read(self.state_path, "{}\n"),
+                "template": self._starter() if new else template,
+                "state": self._read(self.state_path, (HERE / f"{self._kind}.state.json").read_text(encoding="utf-8") if new else "{}\n"),
                 "schema": self.schema,
                 "rules": {"in_repeat": sorted(check.IN_REPEAT), "window_only": sorted(check.WINDOW_ONLY)},
                 "preview": f"{self.preview.url}#token={self.preview.token}",
                 "mode": self.preview.mode,
             }
 
-    def draft(self, template_text, state_text):
+    def draft(self, template_text, state_text, name=None):
         """Check a draft; if it has no errors, show it in the preview.
+        name: the template the page shows; raises Refused if it is not the open one any more.
         Returns {"problems": [{file, path, message, level}], "langs": [...], "shown": bool}."""
+        self._same(name)
         problems = []
 
         def add(file, level, text):
@@ -155,6 +281,7 @@ class Designer:
         shown = False
         if not errors:
             with self._lock:
+                self._same(name)
                 if state_text != self._state_text:  # keep what was typed in the preview otherwise
                     self.preview.state = state
                     self._state_text = state_text
@@ -181,9 +308,45 @@ class Designer:
             return SAMPLE_ROWS, [{**{k: f"{k} {n + 1}" for k in keys}, row_key: n + 1} for n in numbers]
         return provider
 
-    def save(self, template_text, state_text, force=False):
+    def script(self, name=None, create=False):
+        """The PowerShell start script next to the template: {script, path, created, missing, code},
+        or None if there is none. create: write it if there is none; an existing one stays as it is."""
+        with self._lock:
+            self._same(name)
+            words = re.findall(r"[A-Za-z0-9]+", self._stem())
+            title = "".join(w[0].upper() + w[1:] for w in words) or "Ui"
+            path = self.template_path.with_name(f"Start-{title}.ps1")
+            if not create and not path.exists():
+                return None
+            try:
+                doc = json.loads(self.template_path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                raise Refused("Save the template first; the start script belongs to the saved file") from None
+            except ValueError as e:
+                raise Refused(f"the saved template is not valid JSON: {e}") from None
+            errors = [p for p in check.check_template(doc, self.template_path.parent, self.schema)
+                      if not p.startswith(("state:", "warning:"))]
+            if errors:
+                raise Refused(f"the saved template has errors: {errors[0]}")
+            wanted = handlers(doc)
+            created = not path.exists()
+            if created:
+                parts = {"NAME": title, "TEMPLATE": quoted(self.template_path.name),
+                         "STATE": quoted(relative(self.state_path, self.template_path.parent)),
+                         "LIBRARY": quoted(relative(LIBRARY, self.template_path.parent)),
+                         "FUNCTIONS": functions(wanted) or "    # The template has no events yet."}
+                text = re.sub(r"__([A-Z]+)__", lambda m: parts[m[1]], (HERE / "start-script.ps1").read_text(encoding="utf-8"))
+                with path.open("x", encoding="utf-8", newline="\n") as f:  # x: never overwrites
+                    f.write(text)
+                log.info("created %s", path)
+            missing = missing_in(path.read_text(encoding="utf-8", errors="replace"), wanted)
+            return {"script": path.name, "path": str(path), "created": created,
+                    "missing": [n for _kind, n in missing], "code": functions(missing)}
+
+    def save(self, template_text, state_text, force=False, name=None):
         """Write both files (the test data file only if it exists or has content)."""
         with self._lock:
+            self._same(name)
             self._write(self.template_path, template_text, force)
             if self.state_path.exists() or state_text.strip() not in ("", "{}"):
                 self._write(self.state_path, state_text, force)
@@ -251,6 +414,13 @@ class Designer:
                 path = urlsplit(self.path).path
                 if path == "/api/doc":
                     return self.allowed() and self.reply(200, designer.doc())
+                if path == "/api/files":
+                    if not self.allowed():
+                        return
+                    try:
+                        return self.reply(200, {"folder": str(designer.folder), "files": designer.files()})
+                    except Refused as e:
+                        return self.reply(400, {"error": str(e)})
                 if path.endswith("/template.schema.json"):
                     # the editor asks for the schema under whatever path "$schema" points to
                     return self.reply(200, designer.schema)
@@ -270,12 +440,26 @@ class Designer:
                     body = json.loads(self.rfile.read(length))
                     path = urlsplit(self.path).path
                     if path in ("/api/draft", "/api/save"):
-                        template, state = body["template"], body["state"]
-                        if not isinstance(template, str) or not isinstance(state, str):
-                            raise ValueError("template and state must be strings")
-                        if path == "/api/save":
-                            designer.save(template, state, body.get("force") is True)
-                        return self.reply(200, designer.draft(template, state))
+                        name, template, state = body["name"], body["template"], body["state"]
+                        if not all(isinstance(text, str) for text in (name, template, state)):
+                            raise ValueError("name, template and state must be strings")
+                        if path == "/api/draft":
+                            return self.reply(200, designer.draft(template, state, name))
+                        designer.save(template, state, body.get("force") is True, name)
+                        result = designer.draft(template, state, name)
+                        try:
+                            result["script"] = designer.script(name)
+                        except Refused:  # saved with errors: the list of problems says so
+                            result["script"] = None
+                        return self.reply(200, result)
+                    if path in ("/api/open", "/api/script"):
+                        name, kind = body["name"], body.get("kind")
+                        if not isinstance(name, str) or not isinstance(kind, (str, type(None))):
+                            raise ValueError("name and kind must be strings")
+                        if path == "/api/script":
+                            return self.reply(200, designer.script(name, create=True))
+                        designer.open(name, kind)
+                        return self.reply(200, {})
                     if path == "/api/view":
                         designer.view(body.get("lang"), body.get("mode"))
                         return self.reply(200, {})
@@ -288,6 +472,8 @@ class Designer:
                     self.reply(404, {"error": "not found"})
                 except Conflict as e:
                     self.reply(409, {"error": str(e)})
+                except Refused as e:
+                    self.reply(400, {"error": str(e)})
                 except (ValueError, KeyError, TypeError) as e:
                     self.reply(400, {"error": f"bad request: {e}"})
                 except OSError as e:
@@ -310,7 +496,9 @@ class Designer:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("template", type=Path, help="template file (*.ui.json); created on first save if missing")
+    parser.add_argument("target", type=Path, nargs="?", metavar="TEMPLATE|FOLDER",
+                        help="template file (*.ui.json), created on first save if missing, or a project folder "
+                             "for the start page (default: the current folder)")
     parser.add_argument("--state", type=Path, help="test data file (default: <name>.state.json next to the template)")
     parser.add_argument("--theme", type=Path, help="theme file (default: the framework's default theme)")
     parser.add_argument("--port", type=int, default=0, help="port of the designer (default: a free one)")
@@ -319,10 +507,23 @@ def main():
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    if not args.template.parent.is_dir():
-        parser.error(f"folder {args.template.parent} does not exist")
+    target = args.target or Path.cwd()
+    if not args.target and target.resolve() == HERE:  # double click on designer.cmd: nobody's project is in here
+        try:
+            target = Path(input("Project folder: ").strip().strip('"'))
+        except EOFError:
+            parser.error("name a template or a project folder")
+        if not target.is_dir():
+            parser.error(f"folder {target} does not exist")
+    if not target.is_dir():
+        if not target.parent.is_dir():
+            parser.error(f"folder {target.parent} does not exist")
+        if not target.name.endswith(".json"):
+            parser.error(f"{target} is neither a folder nor a template (*.ui.json)")
+    elif args.state:
+        parser.error("--state needs a template file, not a folder")
     try:
-        designer = Designer(args.template, args.state, args.theme)
+        designer = Designer(target, args.state, args.theme)
     except (ValueError, OSError) as e:
         parser.error(str(e))
     full = designer.start(port=args.port) + f"#token={designer.token}"

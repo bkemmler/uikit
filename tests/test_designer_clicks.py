@@ -334,6 +334,67 @@ class DesignerClickTest(unittest.TestCase):
             self.ff.js("const s = document.getElementById('lang'); s.value = arguments[0]; s.dispatchEvent(new Event('change'))", value)
             until(lambda: (self.d.preview.lang or "") == value, f"language {value!r}")
 
+    # ---- start page, start script ----
+
+    def test_from_the_start_page_to_a_start_script(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        folder.joinpath("old.ui.json").write_text(json.dumps(
+            {"uikit": 1, "root": {"type": "window", "title": "Old", "children": []}}), encoding="utf-8")
+        self.d = designer_app.Designer(folder)
+        self.d.start()
+        self.addCleanup(self.d.close)
+        self.ff.call("WebDriver:SwitchToFrame", {"id": None})
+        self.ff.open(self.d)
+        until(lambda: self.ff.visible("#new-name"), "the start page")
+        self.assertFalse(self.ff.visible("header") or self.ff.visible("main"))
+        self.assertEqual(self.ff.texts("#files-list button"), ["old.ui.json"])
+        self.ff.type("old")  # the name has the focus
+        self.ff.press("Enter")
+        self.status("exists already")
+        self.ff.press("Ctrl+A")
+        self.ff.type("My form")
+        self.ff.click("#start input[value=form]")
+        self.ff.click("#start [type=submit]")
+        until(lambda: self.ff.text("#name") == "My form.ui.json", "the editor")
+        self.ready()
+        self.ff.click("#script")
+        self.status("Save first")
+        self.ff.click("#save")
+        self.status("Saved")
+        self.assertTrue(self.ff.js("return document.getElementById('save').disabled"))
+        self.assertTrue((folder / "My form.ui.json").exists() and (folder / "My form.state.json").exists())
+
+        self.ff.click("#script")
+        until(lambda: self.ff.visible("#dialog"), "the dialog")
+        self.assertIn("was written", self.ff.text("#dialog-text"))
+        script = folder / "Start-MyForm.ps1"
+        self.assertEqual(self.ff.text("#dialog-code"), f'pwsh -NoProfile -File "{script}"')
+        before = script.read_bytes()
+        self.ff.press("Escape")
+        until(lambda: not self.ff.visible("#dialog"), "closed")
+
+        self.ff.js("[...document.querySelectorAll('#palette button')].find((b) => b.textContent === 'button').click()")
+        self.status("Preview shows the current draft")
+        self.ff.click(self.item(1))
+        self.ff.js("document.querySelector('#tree li:last-child').click()")
+        until(lambda: self.ff.text('#tree [aria-selected="true"]').startswith("button"), "the new button")
+        new = next(e["on_click"] for e, _p, _q in designer_app.check.elements(self.d.preview.template["root"])
+                   if e["type"] == "button" and e["on_click"] not in ("form.save", "form.cancel"))
+        self.ff.click("#save")
+        self.status(f"does not answer yet: {new}")
+        self.ff.click("#script")
+        until(lambda: self.ff.visible("#dialog"), "the dialog")
+        self.assertIn(f"$app.On('{new}', {{", self.ff.text("#dialog-code"))
+        self.ff.press("Escape")
+        self.assertEqual(script.read_bytes(), before)
+
+        self.ff.click("#files")
+        until(lambda: self.ff.texts("#files-list button") == ["My form.ui.json", "old.ui.json"], "both templates")
+        self.ff.click("#files-list li:last-child button")
+        until(lambda: self.ff.text("#name") == "old.ui.json", "the other template")
+        self.ready()
+
     # ---- text, saving ----
 
     def test_save_keeps_the_formatting_and_takes_the_open_field(self):

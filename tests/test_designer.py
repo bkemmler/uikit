@@ -2,17 +2,21 @@
 import http.client
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "designer"))
 sys.path.insert(0, str(ROOT / "python"))
 
 import app as designer_app  # noqa: E402
+from test_app import Client  # noqa: E402
 from uikit import App  # noqa: E402
 
 GOOD = json.dumps({"uikit": 1, "root": {"type": "window", "title": "T", "children": [
@@ -106,8 +110,8 @@ class DesignerTest(unittest.TestCase):
 
     def test_http_needs_token_and_own_origin(self):
         self.assertEqual(self.request("GET", "/api/doc", token=False)[0], 403)
-        self.assertEqual(self.request("POST", "/api/save", {"template": "x", "state": ""}, token=False)[0], 403)
-        self.assertEqual(self.request("POST", "/api/draft", {"template": GOOD, "state": STATE},
+        self.assertEqual(self.request("POST", "/api/save", {"name": "my.ui.json", "template": "x", "state": ""}, token=False)[0], 403)
+        self.assertEqual(self.request("POST", "/api/draft", {"name": "my.ui.json", "template": GOOD, "state": STATE},
                                       origin="http://evil.example")[0], 403)
         self.assertFalse(self.path.exists())
         status, data = self.request("GET", "/api/doc")
@@ -115,9 +119,9 @@ class DesignerTest(unittest.TestCase):
         self.assertIn("#token=", json.loads(data)["preview"])
 
     def test_http_draft_save_view_and_bad_requests(self):
-        status, data = self.request("POST", "/api/draft", {"template": GOOD, "state": STATE})
+        status, data = self.request("POST", "/api/draft", {"name": "my.ui.json", "template": GOOD, "state": STATE})
         self.assertEqual((status, json.loads(data)["shown"]), (200, True))
-        status, data = self.request("POST", "/api/save", {"template": GOOD, "state": STATE})
+        status, data = self.request("POST", "/api/save", {"name": "my.ui.json", "template": GOOD, "state": STATE})
         self.assertEqual(status, 200)
         self.assertTrue(self.path.exists())
         self.assertEqual(self.request("POST", "/api/view", {"mode": "dark"})[0], 200)
@@ -127,14 +131,14 @@ class DesignerTest(unittest.TestCase):
         self.d.preview.lang = "de"
         self.assertEqual(self.request("POST", "/api/view", {"lang": ""})[0], 200)
         self.assertIsNone(self.d.preview.lang)  # back to the default
-        self.assertEqual(self.request("POST", "/api/draft", {"template": 5, "state": ""})[0], 400)
+        self.assertEqual(self.request("POST", "/api/draft", {"name": "my.ui.json", "template": 5, "state": ""})[0], 400)
         status, data = self.request("POST", "/api/native", {})  # GOOD holds a tree, which is web only
         self.assertEqual((status, "tree" in json.loads(data)["error"]), (409, True))
         self.assertEqual(self.request("POST", "/api/nope", {})[0], 404)
 
     def test_static_files_schema_and_no_traversal(self):
-        for path in ("/", "/designer.js", "/locate.js", "/edit.js", "/build.js", "/panel.js",
-"/vendor/monaco/vs/loader.js",
+        for path in ("/", "/designer.js", "/locate.js", "/edit.js", "/build.js", "/panel.js", "/start.js",
+                     "/vendor/monaco/vs/loader.js",
                      "/vendor/monaco/vs/editor/editor.main.js", "/schema/template.schema.json"):
             self.assertEqual(self.request("GET", path, token=False)[0], 200, path)
         for path in ("/../app.py", "/%2e%2e/app.py", "/../blank.ui.json", "/nope.js"):
@@ -160,6 +164,147 @@ class DesignerTest(unittest.TestCase):
         doc = self.d.doc()
         self.assertEqual(doc["template"], "{ broken")
         self.assertFalse(self.d.draft(doc["template"], doc["state"])["shown"])
+
+    # ---- project folder ----
+
+    def in_folder(self):
+        self.d.close()
+        self.d = designer_app.Designer(self.dir)
+        self.d.start()
+        self.port = int(self.d.url.rsplit(":", 1)[1].strip("/"))
+
+    def post(self, path, **body):
+        status, data = self.request("POST", path, body)
+        return status, json.loads(data)
+
+    def test_folder_lists_its_templates_only(self):
+        (self.dir / "sub").mkdir()
+        for name in ("B.ui.json", "a.ui.json", "a.state.json", "sub/c.ui.json"):
+            (self.dir / name).write_text("{}", encoding="utf-8")
+        for name in (".git", "node_modules", "1/2/3/4/5"):
+            (self.dir / name).mkdir(parents=True)
+            (self.dir / name / "x.ui.json").write_text("{}", encoding="utf-8")
+        with tempfile.TemporaryDirectory() as other:
+            Path(other, "out.ui.json").write_text("{}", encoding="utf-8")
+            try:
+                (self.dir / "link.ui.json").symlink_to(Path(other, "out.ui.json"))
+            except OSError:
+                pass  # Windows without the right to create links
+            self.in_folder()
+            status, data = self.request("GET", "/api/files")
+            self.assertEqual((status, json.loads(data)["files"]), (200, ["a.ui.json", "B.ui.json", "sub/c.ui.json"]))
+            for name in ("link.ui.json", "../x.ui.json", str(self.dir / "a.ui.json"), "a.state.json", ".git/x.ui.json"):
+                self.assertEqual(self.post("/api/open", name=name)[0], 400, name)
+        self.assertEqual(self.request("GET", "/api/files", token=False)[0], 403)
+        self.assertEqual(json.loads(self.request("GET", "/api/doc")[1]), {})  # nothing open yet
+        self.assertEqual(self.post("/api/draft", name="a.ui.json", template=GOOD, state="")[0], 400)
+        self.assertEqual(self.post("/api/open", name="sub/c.ui.json")[0], 200)
+        self.assertEqual((self.d.doc()["name"], self.d.doc()["new"]), ("sub/c.ui.json", False))
+
+    def test_every_starter_is_a_valid_template_for_both_renderers(self):
+        self.in_folder()
+        for kind in designer_app.STARTERS:
+            with self.subTest(kind):
+                self.assertEqual(self.post("/api/open", name=f" my {kind} ", kind=kind), (200, {}))
+                doc = self.d.doc()
+                self.assertEqual((doc["name"], doc["new"]), (f"my {kind}.ui.json", True))
+                result = self.d.draft(doc["template"], doc["state"], doc["name"])
+                self.assertEqual((result["problems"], result["shown"]), ([], True))
+                template = json.loads(doc["template"])
+                self.assertEqual(designer_app.check.check_template(
+                    template, self.dir, self.d.schema, "native", json.loads(doc["state"])), [])
+                self.assertEqual(list(self.dir.iterdir()), [])  # nothing is written without Save
+
+    def test_new_names_are_checked_and_never_replace_a_file(self):
+        self.path.write_text(GOOD, encoding="utf-8")
+        self.in_folder()
+        for name in ("my", "my.ui.json", "", "../up", "a/b", "a\\b", ".x", "C:x", "x" * 65, "a\n"):
+            status, data = self.post("/api/open", name=name, kind="blank")
+            self.assertEqual(status, 200 if name == "a\n" else 400, (name, data))  # spaces around it are cut off
+        self.assertEqual(self.post("/api/open", name="z", kind="nope")[0], 400)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), GOOD)
+
+    def test_a_page_with_another_template_cannot_write(self):
+        self.path.write_text(GOOD, encoding="utf-8")
+        self.in_folder()
+        self.post("/api/open", name="my.ui.json")
+        self.d.draft(GOOD, STATE)
+        self.post("/api/open", name="other", kind="form")
+        self.assertEqual(self.d.preview.state, {})  # nothing of the template before stays
+        for path in ("/api/save", "/api/draft", "/api/script"):
+            status, data = self.post(path, name="my.ui.json", template="{}", state="{}", force=True)
+            self.assertEqual((status, "another template" in data["error"]), (400, True), path)
+        self.assertEqual([p.name for p in self.dir.iterdir()], ["my.ui.json"])
+        self.assertEqual(self.path.read_text(encoding="utf-8"), GOOD)
+
+    # ---- PowerShell start script ----
+
+    EVENTS = json.dumps({"uikit": 1, "root": {"type": "window", "title": "T", "on_close": "app.closed", "children": [
+        {"type": "button", "text": "Go", "on_click": "go"},
+        {"type": "table", "id": "log", "label": "Log", "paged": True, "on_sort": "log.sort",
+         "columns": [{"key": "msg", "title": "Message", "badges": {"on_x": "success"}}]},
+    ]}})
+
+    def test_script_is_written_once_and_then_only_compared(self):
+        self.assertEqual(self.post("/api/script", name="my.ui.json")[0], 400)  # not saved yet
+        self.assertIsNone(self.post("/api/save", name="my.ui.json", template=self.EVENTS, state="{}")[1]["script"])
+        status, data = self.post("/api/script", name="my.ui.json")
+        self.assertEqual((status, data["script"], data["created"], data["missing"]), (200, "Start-My.ps1", True, []))
+        script = self.dir / "Start-My.ps1"
+        text = script.read_text(encoding="ascii")
+        self.assertNotRegex(text, r"__[A-Z]+__")
+        for line in ("$app.On('app.closed', {", "$app.On('go', {", "$app.On('log.sort', {", "$app.Rows('log', {"):
+            self.assertEqual(text.count(line), 1, line)
+        self.assertNotIn("on_x", text)
+
+        own = text.replace("$app.On('go', {", "# $app.On('go', {").replace("$app.Rows('log'", "$app.rows( \"log\"")
+        script.write_text(own, encoding="utf-8")
+        data = self.post("/api/script", name="my.ui.json")[1]
+        self.assertEqual((data["created"], data["missing"]), (False, ["go"]))  # a comment does not count
+        self.assertIn("$app.On('go', {", data["code"])
+        self.assertEqual(self.post("/api/save", name="my.ui.json", template=self.EVENTS, state="{}")[1]["script"]["missing"], ["go"])
+        script.write_text("$app.On('*', {})", encoding="utf-8")
+        self.assertEqual(self.post("/api/script", name="my.ui.json")[1]["missing"], ["log"])
+        self.assertEqual(script.read_text(encoding="utf-8"), "$app.On('*', {})")
+
+        self.d.save('{"uikit": 1, "root": {"type": "nope"}}', "{}")
+        status, data = self.post("/api/script", name="my.ui.json")
+        self.assertEqual((status, "has errors" in data["error"]), (400, True))
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7 (pwsh) is not installed")
+    def test_the_written_script_starts_and_answers(self):
+        self.d.close()
+        self.dir = self.dir / "it's \u2019here"  # both marks end a string in PowerShell
+        self.dir.mkdir()
+        self.in_folder()
+        self.post("/api/open", name="it form", kind="form")
+        doc = self.d.doc()
+        self.post("/api/save", name=doc["name"], template=doc["template"], state=doc["state"])
+        script = self.dir / self.post("/api/script", name=doc["name"])[1]["script"]
+        self.assertEqual(script.name, "Start-ItForm.ps1")
+        text = script.read_text(encoding="utf-8")
+        at = text.index("# your code", text.index("$app.On('form.save'"))
+        script.write_text(text[:at] + "$app.Close()" + text[at + len("# your code"):], encoding="utf-8")
+        proc = subprocess.Popen([shutil.which("pwsh"), "-NoProfile", "-File", str(script), "-NoBrowser",
+                                 "-LogPath", str(self.dir / "x.log")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.kill)
+        seen = []
+        for line in proc.stdout:
+            seen.append(line)
+            if line.startswith("Open in the browser: "):
+                break
+        else:
+            self.fail("no address: " + "".join(seen))
+        url = line.split(": ", 1)[1].strip()
+        c = Client(urlsplit(url).port)
+        self.addCleanup(c.close)
+        init = c.hello(url.split("#token=")[1])
+        self.assertEqual(init["state"]["form"], json.loads(doc["state"])["form"])
+        c.send({"type": "event", "name": "form.cancel"})  # an empty function: no answer, no error
+        c.send({"type": "event", "name": "form.save"})
+        self.assertEqual(c.recv()["type"], "close")
+        self.assertEqual(proc.wait(timeout=20), 0)
 
 
 if __name__ == "__main__":

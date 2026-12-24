@@ -10,9 +10,9 @@ library exist. The catalog application runs in the browser. The native display p
 Windows program can be built too but has not been run there, macOS is only prepared. The
 PowerShell library (`powershell/uikit/`) passes its self-test on Linux; it has not been run on
 Windows or macOS and not yet been looked at in a real browser. The Go library (`go/uikit/`) passes
-its tests on Linux and compiles for Windows and macOS. The designer has an
-element tree, a palette, a properties panel and dragging; it passes its click tests in Firefox on Linux.
-Still missing there: a start page and a start script for PowerShell. The web renderer has logic tests, click
+its tests on Linux and compiles for Windows and macOS. The designer has a start page, an
+element tree, a palette, a properties panel, dragging and writes a start script for PowerShell; it
+passes its click tests in Firefox on Linux and has not been run on Windows or macOS. The web renderer has logic tests, click
 tests in Firefox and was reviewed by hand with the catalog.
 
 ## Quick start
@@ -54,7 +54,7 @@ after a visible change. The native display program is not pictured.
 | `go.mod`, `assets.go` | Go module; embeds `web/`, `themes/` and `schema/` into Go programs. |
 | `web/` | Web renderer (`index.html`, `uikit.js`, `uikit.css`, `core.js`, `diagnostics.js`) and vendored libraries (`vendor/`). |
 | `catalog/app.py` | Catalog application: example for every part of the Python library. |
-| `designer/` | Designer: palette, element tree, properties and live preview, plus the JSON text with schema help (`app.py`, `web/`). |
+| `designer/` | Designer: start page, palette, element tree, properties and live preview, plus the JSON text with schema help (`app.py`, `web/`). |
 | `native/` | Native display program `uikit-native` (Rust + egui), see "Native display program". |
 | `.github/workflows/native.yml` | Builds and tests `uikit-native` for Windows and macOS on GitHub, started by hand. |
 | `schema/template.schema.json` | Template format, version 1 (JSON Schema). Point your editor at it for completion. |
@@ -1158,14 +1158,26 @@ properties of the selected element on the right. No knowledge of the template fo
 Runs in the browser; tested with Firefox on Linux, not yet tried on Windows. Prerequisite:
 Python 3.9 or newer, no packages.
 
+Start page for the templates of a project folder:
+
+```bash
+python3 designer/app.py my-project
+```
+
+Or one template directly:
+
 ```bash
 python3 designer/app.py catalog/catalog.ui.json --state catalog/state.json
 ```
 
+On Windows, double click `designer\designer.cmd` and enter the project folder, or call it with the
+same parameters in a terminal.
+
 | Parameter | Meaning |
 |---|---|
-| `TEMPLATE` | Template file (`*.ui.json`). If it does not exist, the designer starts with a small starter template and creates the file on the first save. |
-| `--state FILE` | Test data (the state the preview shows). Default: `<name>.state.json` next to the template; created on save once it has content. |
+| `FOLDER` | Project folder: opens the start page. Without a parameter it is the current folder. |
+| `TEMPLATE` | Template file (`*.ui.json`). If it does not exist, the designer starts with an empty window and creates the file on the first save. |
+| `--state FILE` | Test data (the state the preview shows), only together with `TEMPLATE`. Default: `<name>.state.json` next to the template; created on save once it has content. |
 | `--theme FILE` | Theme file. Default: `themes/default.theme.json`. |
 | `--port N` | Port of the designer. Default: a free one. The preview uses a second free port. |
 | `--no-browser` | Print the address (it contains the access token) instead of opening the browser. |
@@ -1173,6 +1185,9 @@ python3 designer/app.py catalog/catalog.ui.json --state catalog/state.json
 
 How to use it:
 
+- **Start page**: `New` creates a template from a name and a starter (empty window, form, table
+  with toolbar), `Open` lists the templates of the project folder, up to four folders deep, without
+  hidden folders, `node_modules`, `vendor` and `venv`. `Start page` in the header leads back.
 - **Insert**: select an element in the tree or the preview, then click a type in the palette.
   Elements always land in a container (window, row, column, tab, ...), never at a pixel position.
   The designer assigns ids, bindings and event names and adds matching test data.
@@ -1201,6 +1216,13 @@ How to use it:
   completion, hover help and error marks from the template schema. The text stays the only source:
   a change in the tree or the properties touches only its place, the formatting stays.
 - The dividers between the areas can be dragged, or moved with the arrow keys.
+- **`PowerShell`** writes a start script for the saved template next to it, `Start-<Name>.ps1`, with
+  an empty function for every event and every paged table, and shows the command that starts it.
+  It happens only once: the script is yours, the designer never changes it. If the template gets new
+  events later, the status line names them after saving, and `PowerShell` shows the missing functions
+  to copy. The script needs PowerShell 7.5 or newer and finds the uikit library by a relative path;
+  adjust `$library` in it when you move it. It understands `$app.On('name', ...)` and
+  `$app.Rows('id', ...)` with the name written out; names from variables are reported as missing.
 
 How it works:
 
@@ -1219,7 +1241,8 @@ How it works:
   changed on disk in the meantime, the designer asks before overwriting.
 
 Security: bound to 127.0.0.1, access token in the address, requests from other sites refused.
-The designer writes only the two files named on the command line.
+With a project folder the designer opens and creates templates only in there. It writes only the open
+template, its test data and, on request, a start script that does not exist yet.
 
 Monaco 0.58.0 (MIT) is vendored under `designer/web/vendor/monaco/` without the workers for
 CSS, HTML and TypeScript and without UI translations. It is loaded through its AMD build, which
@@ -1229,8 +1252,7 @@ Monaco marks as deprecated; a later Monaco version may need a different way of l
 (the program must be built, see below). A draft with web-only elements is refused with the
 list of those elements.
 
-Not yet: a start page, a start script for PowerShell. Not planned: editing of
-language and theme files.
+Not planned: editing of language and theme files, start scripts for Python and Go.
 
 ## Native display program
 
@@ -1362,7 +1384,7 @@ pwsh -NoProfile -File tests/Test-UikitPowerShell.ps1
 The first covers check command, Python library (own WebSocket client), catalog application,
 designer server and the start of the native program (with a stand-in script, so no Rust is
 needed). Where `pwsh` is installed it also runs the PowerShell self-test (third command), the
-self-test of the script GUI example (`tests/Test-DemoReportUi.ps1`) and drives the PowerShell
+self-test of the script GUI example (`tests/Test-DemoReportUi.ps1`), starts a script written by the designer and drives the PowerShell
 catalog with the Python test client; without `pwsh` these are skipped. Where `go` is installed it
 also runs the Go library's own tests (`go test ./...`), compiles for Windows and macOS and drives
 the Go catalog (`tests/test_go.py`).

@@ -11,7 +11,6 @@ Flächen und Überlagerungen kommen nie (R1.2).
 | Nr. | Thema | Herkunft | Nächster Schritt | Wartet auf |
 |---|---|---|---|---|
 | OP4 | Bibliothek für Rust | R14.8 | keiner, zurückgestellt | ein Rust-Projekt, das sie meldet |
-| OP27 | Designer Version 3 (Startseite, PowerShell-Start-Skript) | R6.8 | Version 3 bauen | Rückmeldung des Nutzers zu Version 1 und 2 (R6.6, R6.7) |
 
 ## 2 Vorschläge mit dem größten Nutzen
 
@@ -48,6 +47,7 @@ Flächen und Überlagerungen kommen nie (R1.2).
 |---|---|---|
 | OP29 | Ergebnis zu TaxMe G18/G19 zurückmelden | R3.58 |
 | OP30 | Texteingabe und Fenster unter Wayland | R12.5, R12.7 |
+| OP27 | Designer ansehen; danach baut ein Kollege ohne Formatkenntnis ein kleines Formular und startet es; `designer.cmd` unter Windows | R6.5 bis R6.8 |
 | OP31 | Native Vorschau im Designer | R6.3 |
 | OP32 | PowerShell-Bibliothek unter Windows und macOS | R5.6 |
 | OP33 | Pilot-Umstellungen der Projekte | R10.3, R10.5, R10.6 |

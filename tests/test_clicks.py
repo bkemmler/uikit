@@ -365,9 +365,10 @@ class ClickTest(unittest.TestCase):
             {"type": "select", "id": "size", "label": "Size", "value": "{size}", "error": "{bad}",
              "options": [{"value": "s", "label": "Small"}]},
         ], {"name": "x", "city": "", "names": ["Ada", "Adam"], "size": "s", "bad": "too small"})
-        field = "const f = document.querySelector('%s').shadowRoot.querySelector('[role=combobox]'); "
+        # no shadowRoot yet: the browser has not built the element
+        field = "const f = document.querySelector('%s').shadowRoot?.querySelector('[role=combobox]'); "
         name, size = field % uk("name", "wa-input"), field % uk("size", "wa-select")
-        said = "return [f.ariaInvalid, (f.ariaDescribedByElements ?? []).map((n) => n.textContent)]"
+        said = "return f && [f.ariaInvalid, (f.ariaDescribedByElements ?? []).map((n) => n.textContent)]"
         until(lambda: self.ff.js(size + said) == ["true", ["too small"]], "the select's error")
         self.app.set("bad", "")
         until(lambda: self.ff.js(size + said) == ["false", []], "no error")
@@ -618,7 +619,7 @@ class ClickTest(unittest.TestCase):
             {"type": "input", "id": "l", "label": "Live", "kind": "color", "value": "{l}", "live": True, "on_change": "l"},
             {"type": "button", "id": "go", "text": "Go", "on_click": "go", "validate": True},
         ], {"c": None, "l": "#ff8800"})
-        shown = "return document.querySelector(arguments[0]).shadowRoot.querySelector('input').value"
+        shown = "return document.querySelector(arguments[0]).shadowRoot?.querySelector('input').value"
         until(lambda: self.ff.js(shown, uk("l", "wa-input")) == "#ff8800", "the colour of the state")
         self.assertEqual(self.ff.js(shown, uk("c", "wa-input")), "#000000")
         self.ff.click(uk("go"))
@@ -1187,7 +1188,7 @@ class ClickTest(unittest.TestCase):
     # every word that may be in the file, apart from "<browser> <number>"
     DIAG_WORDS = set("""uikit renderer browser os window build tables inputs entries script connected init built shown elements
         table rows columns input type longest_ms t kind element no drawn_ms answer_ms kb ms code error file line
-        web Linux 0.20.0 action message rows_request connection_lost text button entry submit select patch notify
+        web Linux 0.21.0 action message rows_request connection_lost text button entry submit select patch notify
         TypeError other uikit bad_message""".split())
 
     def diagnostics(self):

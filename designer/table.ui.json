@@ -1,0 +1,19 @@
+{
+  "uikit": 1,
+  "root": {
+    "type": "window",
+    "title": "New table",
+    "padding": "m",
+    "children": [
+      { "type": "toolbar", "children": [
+        { "type": "button", "id": "new", "text": "New", "variant": "primary", "on_click": "item.new" },
+        { "type": "button", "id": "edit", "text": "Edit", "enabled": "{selected}", "on_click": "item.edit" },
+        { "type": "button", "id": "delete", "text": "Delete", "variant": "danger", "enabled": "{selected}", "on_click": "item.delete" }
+      ] },
+      { "type": "table", "id": "items", "label": "Items", "grow": 1, "rows": "{items}", "selected": "{selected}", "columns": [
+        { "key": "name", "title": "Name" },
+        { "key": "state", "title": "State", "width": 140 }
+      ] }
+    ]
+  }
+}
