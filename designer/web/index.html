@@ -32,6 +32,7 @@
     </label>
     <button type="button" id="native" title="Open the shown draft in the native display program">Native preview</button>
     <button type="button" id="script" title="Write a PowerShell script that starts this window, or show the functions it lacks">PowerShell</button>
+    <button type="button" id="run" title="Start the PowerShell script of this window and show its output">Run</button>
     <button type="button" id="save" title="Save (Ctrl+S)" disabled>Save</button>
   </header>
   <section id="start" aria-label="Start page" hidden></section>
@@ -71,6 +72,15 @@
     <pre id="dialog-code" tabindex="0"></pre>
     <form method="dialog" class="buttons">
       <button type="button" id="dialog-copy">Copy</button>
+      <button>Close</button>
+    </form>
+  </dialog>
+  <dialog id="output" aria-labelledby="output-title">
+    <h2 id="output-title">Run</h2>
+    <p id="output-text" role="status"></p>
+    <pre id="output-lines" tabindex="0" aria-label="Output"></pre>
+    <form method="dialog" class="buttons">
+      <button type="button" id="output-stop">Stop</button>
       <button>Close</button>
     </form>
   </dialog>

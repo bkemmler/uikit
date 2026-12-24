@@ -1211,6 +1211,11 @@ How to use it:
 | Alt+Left, Alt+Right | Move out of the container, into the element above |
 | Ctrl+D, Del | Duplicate, delete |
 
+- **Into and out of a list** (`repeat`): when an element moves into one, its content belongs to the
+  entry from then on (`{city}` becomes `{.city}`); conditions such as `enabled` and lists such as
+  `options` stay shared. When it moves out, every binding to the entry gets a name of its own, with the
+  value of the first entry. The test data follows, and the status line names the changes.
+
 - **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y) cover everything, including typed text and test data.
 - **`Text`** shows the JSON of template and test data (Monaco, the editor of VS Code) with
   completion, hover help and error marks from the template schema. The text stays the only source:
@@ -1223,6 +1228,11 @@ How to use it:
   to copy. The script needs PowerShell 7.5 or newer and finds the uikit library by a relative path;
   adjust `$library` in it when you move it. It understands `$app.On('name', ...)` and
   `$app.Rows('id', ...)` with the name written out; names from variables are reported as missing.
+- **`Run`** starts this script with `pwsh` in the folder of the template and shows its output and
+  errors. If something is not saved or there is no script yet, it asks once and then does both. One
+  script runs at a time: closing the output leaves it running, `Run` shows it again, `Stop` ends it.
+  It also ends when the designer ends or another template is opened. `Stop` ends it at once; code in
+  the script that cleans up at the end may not run.
 
 How it works:
 
@@ -1242,7 +1252,9 @@ How it works:
 
 Security: bound to 127.0.0.1, access token in the address, requests from other sites refused.
 With a project folder the designer opens and creates templates only in there. It writes only the open
-template, its test data and, on request, a start script that does not exist yet.
+template, its test data and, on request, a start script that does not exist yet. `Run` starts only the
+start script of the open template (`Start-<Name>.ps1` next to it), with your rights and only on a
+click. Look into a script you got from someone else before you run it. Its output is not logged.
 
 Monaco 0.58.0 (MIT) is vendored under `designer/web/vendor/monaco/` without the workers for
 CSS, HTML and TypeScript and without UI translations. It is loaded through its AMD build, which

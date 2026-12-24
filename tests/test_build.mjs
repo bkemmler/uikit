@@ -112,6 +112,53 @@ test('a dragged element lands where it is pointed at', () => {
   assert.deepEqual([made.select, data(made)], [kid(3, 1, 0), { input1: '' }]);
 });
 
+// A window with a list and the elements given; the repeat is kid(0), its row kid(0, 0).
+const people = (state, ...children) => ({
+  template: JSON.stringify({ uikit: 1, root: { type: 'window', title: 'T', children: [
+    { type: 'repeat', items: '{people}', children: [{ type: 'row', children: [{ type: 'text', text: '{.first} {.}' }] }] }, ...children] } }),
+  state: JSON.stringify({ people: [{ first: 'Ada' }, { first: 'Bob' }], ...state }),
+});
+const into = (t, path) => drop(t, { path }, aim(doc(t), { path }, kid(0, 0), {}, rules));
+
+test('moved into a repeat the content belongs to the entry, conditions and lists stay', () => {
+  const t = people({ city: 'Bonn', open: true, towns: ['Bonn'], tip: 'x' },
+    { type: 'input', label: 'City {tip}', value: '{city}', enabled: '{open}', visible: { path: 'city', ne: 'city' }, suggestions: '{towns}' },
+    { type: 'text', text: '{tip}' });
+  const moved = into(t, kid(1));
+  const input = el(moved, moved.select);
+  assert.deepEqual([input.label, input.value, input.enabled, input.visible.path, input.suggestions],
+    ['City {.tip}', '{.city}', '{open}', 'city', '{towns}']);
+  assert.equal(moved.note, '{tip} is now {.tip}, {city} is now {.city}');
+  assert.deepEqual(data(moved).people[1], { first: 'Bob', tip: 'x', city: 'Bonn' });
+  assert.deepEqual([data(moved).city, data(moved).tip], ['Bonn', 'x']); // both still used outside
+
+  // the same with the buttons In and Out: a repeat is entered and left together with its one element
+  const alone = shift(people({ city: 'Bonn' }, { type: 'input', label: 'City', value: '{city}' }), kid(1), 'in', rules);
+  assert.deepEqual(alone.select, kid(0, 0, 1));
+  assert.deepEqual(data(alone), { people: [{ first: 'Ada', city: 'Bonn' }, { first: 'Bob', city: 'Bonn' }] });
+  const back = shift(alone, alone.select, 'out', rules);
+  assert.deepEqual([back.select, el(back, kid(1)).value, data(back).city], [kid(1), '{city}', 'Bonn']);
+});
+
+test('moved out of a repeat every binding of the entry gets a free name', () => {
+  const t = people({ first: 'taken', towns: [] });
+  const out = drop(t, { path: kid(0, 0, 0) }, { at: root, index: 1 });
+  assert.equal(el(out, kid(1)).text, '{first1} {value}');
+  assert.equal(data(out).first1, 'Ada');
+  assert.deepEqual(data(out).people, data(t).people); // other elements may show the list
+  assert.equal(out.note, '{.first} is now {first1}, {.} is now {value}');
+});
+
+test('an inner list keeps its bindings, an empty list loses no test data', () => {
+  const inner = { type: 'column', children: [{ type: 'repeat', items: '{tags}', children: [{ type: 'text', text: '{.} {city}' }] }] };
+  const t = into(people({ tags: ['a'], city: 'Bonn' }, inner), kid(1));
+  assert.deepEqual([el(t, t.select).children[0], t.note], [inner.children[0], '']);
+  const none = into(people({ people: [], city: 'Bonn' }, { type: 'text', text: '{city}' }), kid(1));
+  assert.deepEqual([el(none, none.select).text, data(none)], ['{.city}', { people: [], city: 'Bonn' }]);
+  const whole = into(people({}, { type: 'text', text: '{people}' }), kid(1));
+  assert.equal(el(whole, whole.select).text, '{people}');
+});
+
 test('a copy has its own names, the rest is shared', () => {
   let t = add(build('column'), 'input', kid(1), rules);
   t = add(t, 'button', kid(1), rules);

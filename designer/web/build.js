@@ -58,11 +58,11 @@ function scan(value, path, scope, visit) {
   }
 }
 
-// rename(kind, full name, name, scope) returns the new name; collects [path, new text].
+// rename(kind, full name, name, scope, path) returns the new name; collects [path, new text].
 function renamed(value, path, scope, rename) {
   const changes = [];
   scan(value, path, scope, (kind, text, at, here) => {
-    const one = (name) => rename(kind === 'path' ? 'bind' : kind, kind === 'id' || kind === 'event' ? name : full(name, here), name, here);
+    const one = (name) => rename(kind === 'path' ? 'bind' : kind, kind === 'id' || kind === 'event' ? name : full(name, here), name, here, at);
     const result = kind === 'bind' ? text.replace(BINDING, (_, not, name) => `{${not}${one(name)}}`) : one(text);
     if (result !== text) changes.push([at, result]);
   });
@@ -238,13 +238,57 @@ export function aim(doc, source, path, { before = false, edge = false, next } = 
 export const add = (texts, type, selected, rules) =>
   drop(texts, { type }, aim(parse(texts).doc, { type }, selected, {}, rules));
 
+// Conditions and lists stay what they are when an element moves into a repeat; the rest is content.
+const SHARED = ['visible', 'enabled', 'checked', 'active', 'enter_submits', 'options', 'suggestions', 'items', 'rows', 'filter', 'view'];
+
+// Move an element; if that takes it into or out of a repeat, its bindings and test data follow:
+// into one, its content belongs to the entry ({name} -> {.name}), out of one, {.name} gets a name
+// of its own. `note` says so for the status line.
+function relocate(texts, path, to, index) {
+  const { doc, data } = parse(texts);
+  const from = scopeAt(doc, path);
+  const target = scopeAt(doc, to);
+  const taken = new Set([...Object.keys(data), ...[...names(doc).bind].map((n) => n.split(/[.[]/)[0])]);
+  const first = new Map(); // first word of an entry's name -> the free one outside
+  const moved = new Map(); // full name before -> after
+  const seen = new Map(); // the same as written in the template, for the note
+  const outside = (name) => {
+    const [word, ...rest] = name === '.' ? ['value'] : name.slice(1).split('.');
+    if (!first.has(word)) first.set(word, taken.has(word) ? fresh(taken, word) : word);
+    return [first.get(word), ...rest].join('.');
+  };
+  let { template, state } = texts;
+  const changes = from === target ? [] : renamed(get(doc, path), [], from, (kind, name, same, here, at) => {
+    if (kind !== 'bind' || here !== from) return same; // lists inside the element stay as they are
+    let next = same;
+    if (same.startsWith('.')) {
+      if (from === '?') return same;
+      if (target === '?') next = outside(same);
+    } else if (from === '?' && !at.some((key) => SHARED.includes(key)) && !below(target, same)) {
+      next = `.${same}`;
+    } else return same;
+    moved.set(name, full(next, target));
+    if (next !== same) seen.set(`{${same}}`, `{${next}}`);
+    return next;
+  });
+  for (const [at, text] of changes) template = set(template, [...path, ...at], text);
+  const left = names(JSON.parse(template)).bind;
+  for (const [old, now] of moved) {
+    const value = places(data, old).map((p) => get(data, p)).find((v) => v !== undefined);
+    if (value === undefined) continue;
+    state = addData(state, now, value);
+    // entries keep theirs: other elements, e.g. a table, may show the same list
+    const copied = from === '?' && places(data, now).some((p) => get(JSON.parse(state), p) !== undefined);
+    if (copied && ![...left].some((n) => below(n, old) || below(old, n))) state = remove(state, places(data, old)[0]);
+  }
+  const [result, select] = move(template, path, to, index);
+  return { template: result, state, select, note: [...seen].map(([a, b]) => `${a} is now ${b}`).join(', ') };
+}
+
 // Insert or move an element to a place found by aim().
 export function drop(texts, { type, path }, { at, index }) {
   const to = [...at, 'children'];
-  if (path) {
-    const [template, select] = move(texts.template, path, to, index);
-    return { ...texts, template, select };
-  }
+  if (path) return relocate(texts, path, to, index);
   const { doc, data } = parse(texts);
   const scope = scopeAt(doc, to);
   const made = create(type, words(doc, data), inRepeat(doc, to));
@@ -283,14 +327,18 @@ export function shift(texts, path, step, rules) {
     if (step === 'in' && at === 0) throw new Error('There is no element above to move it into');
     if (FIXED[get(doc, up).type]) throw new Error(FIXED[get(doc, up).type]);
     if (get(doc, up).type === 'tabs' && count === 1) throw new Error('"tabs" needs at least one tab');
-    const target = step === 'out' ? parentOf(up) : [...path.slice(0, -1), at - 1];
+    let target = step === 'out' ? parentOf(up) : [...path.slice(0, -1), at - 1];
+    // a repeat holds one element only: into that one, or out behind the repeat
+    const repeat = get(doc, target).type === 'repeat';
+    let behind = up;
+    if (repeat && step === 'out') [behind, target] = [target, parentOf(target)];
+    else if (repeat && get(doc, target).children?.length) target = [...target, 'children', 0];
     const reason = refuse(doc, target, typesIn(get(doc, path)), rules);
     if (reason) throw new Error(reason);
     to = [...target, 'children'];
-    index = step === 'out' ? up.at(-1) + 1 : get(doc, target).children?.length ?? 0;
+    index = step === 'out' ? behind.at(-1) + 1 : get(doc, target).children?.length ?? 0;
   }
-  const [template, select] = move(texts.template, path, to, index);
-  return { ...texts, template, select };
+  return relocate(texts, path, to, index);
 }
 
 // The copy gets its own ids, events and values; other bindings are shared with the original.

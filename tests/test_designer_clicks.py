@@ -395,6 +395,55 @@ class DesignerClickTest(unittest.TestCase):
         until(lambda: self.ff.text("#name") == "old.ui.json", "the other template")
         self.ready()
 
+    def test_bindings_follow_into_a_list(self):
+        self.show(json.dumps({"uikit": 1, "root": {"type": "window", "title": "T", "children": [
+            {"type": "repeat", "items": "{people}", "children": [{"type": "column", "children": [{"type": "text", "text": "{.name}"}]}]},
+            {"type": "text", "text": "{city}"},
+        ]}}), {"people": [{"name": "Ada"}], "city": "Bonn"})
+        self.ready()
+        self.ff.click(self.item(5))
+        self.ff.press("Alt+ArrowRight")
+        self.status("{city} is now {.city}. Preview shows")
+        self.assertEqual(self.d.preview.state, {"people": [{"name": "Ada", "city": "Bonn"}]})
+        self.ff.press("Ctrl+Z")
+        until(lambda: self.d.preview.state == {"people": [{"name": "Ada"}], "city": "Bonn"}, "undone")
+
+    @unittest.skipUnless(shutil.which("pwsh"), "needs PowerShell 7")
+    def test_run_asks_once_shows_the_output_and_stops(self):
+        self.show()
+        self.ready()
+        script = self.path.with_name("Start-My.ps1")
+        self.ff.click(self.item(2))
+        self.ff.press("Alt+ArrowDown")
+        self.ready()
+        before = self.path.read_bytes()
+        self.ff.click("#run")
+        until(lambda: self.question(), "the question")
+        self.assertIn("save the template and the test data and write the start script Start-My.ps1", self.question())
+        self.ff.call("WebDriver:DismissAlert", {})
+        until(lambda: not self.ff.js("return document.getElementById('run').disabled"), "back in the page")
+        self.assertEqual((self.path.read_bytes(), script.exists()), (before, False))
+
+        script.write_text("Write-Output 'hello'\nStart-Sleep 60\n", encoding="utf-8")  # opens no browser
+        self.ff.click("#run")
+        until(lambda: self.question(), "the question")
+        self.assertNotIn("Start-My.ps1", self.question())
+        self.ff.call("WebDriver:AcceptAlert", {})
+        until(lambda: self.ff.visible("#output") and "hello" in self.ff.text("#output-lines"), "the output")
+        self.assertNotEqual(self.path.read_bytes(), before)
+        self.ff.press("Escape")
+        until(lambda: not self.ff.visible("#output"), "closed")
+        self.ff.click("#run")  # nothing unsaved: no question, the same script
+        until(lambda: self.ff.visible("#output") and "is running" in self.ff.text("#output-text"), "still running")
+        self.ff.click("#output-stop")
+        until(lambda: "has ended" in self.ff.text("#output-text"), "stopped")
+
+    def question(self):
+        try:
+            return self.ff.call("WebDriver:GetAlertText", {})["value"]
+        except Exception:  # none open yet
+            return ""
+
     # ---- text, saving ----
 
     def test_save_keeps_the_formatting_and_takes_the_open_field(self):

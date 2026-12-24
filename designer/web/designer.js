@@ -151,6 +151,7 @@ async function main() {
     future.length = 0;
   };
 
+  let note = ''; // what a change did besides, e.g. to bindings; stands in front of the next result
   function write(next) {
     writing = true;
     for (const file of FILES) {
@@ -163,6 +164,7 @@ async function main() {
     writing = false;
     typedAt = 0;
     selected = next.selected;
+    note = next.note ? `${next.note}. ` : '';
     read();
     current = { ...texts(), selected };
     expand();
@@ -204,6 +206,7 @@ async function main() {
       if (writing) return;
       if (Date.now() - typedAt > 1000) remember(); // one step for what is typed without a pause
       typedAt = Date.now();
+      note = '';
       read();
       current = { ...texts(), selected };
       buttons();
@@ -619,7 +622,7 @@ async function main() {
       const sent = doc;
       try {
         const result = await api('/api/draft', { name: start.name, ...texts() });
-        if (!again) showResult(result, sent);
+        if (!again) showResult(result, sent, note);
         else if (result.shown) shown = sent;
       } catch (e) {
         status(`Check failed: ${e.message}`, true);
@@ -639,8 +642,9 @@ async function main() {
     return false;
   }
 
+  // Returns whether it was saved.
   async function save(force = false) {
-    if (!flush()) return;
+    if (!flush()) return false;
     await draft(); // its answer must not come after "Saved" and replace it
     const sent = texts();
     const sentDoc = doc;
@@ -651,9 +655,11 @@ async function main() {
       buttons();
       const { script, missing } = result.script ?? {};
       showResult(result, sentDoc, `Saved. ${missing?.length ? `${script} does not answer yet: ${missing.join(', ')} (button "PowerShell"). ` : ''}`);
+      return true;
     } catch (e) {
       if (e.status === 409 && confirm(`${e.message}.\nOverwrite it with the text in the designer?`)) return save(true);
       status(`Not saved: ${e.message}`, true);
+      return false;
     }
   }
   $('save').addEventListener('click', () => save());
@@ -680,6 +686,60 @@ async function main() {
     .then(() => { $('dialog-copy').textContent = 'Copied'; })
     .catch(() => getSelection().selectAllChildren($('dialog-code')))); // not allowed: ready for Ctrl+C
   $('dialog').addEventListener('close', () => { $('dialog-copy').textContent = 'Copy'; });
+
+  // ---- run the start script: one at a time, it goes on when the dialog is closed -------------
+  function showOutput({ script, running: runs, code, output }) {
+    const pre = $('output-lines');
+    const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 5;
+    const text = runs ? `${script} is running. It goes on when you close this; "Run" shows it again.`
+      : `${script} has ended${code ? ` with code ${code}` : ''}.`;
+    if ($('output-text').textContent !== text) $('output-text').textContent = text;
+    if (pre.textContent !== output) pre.textContent = output;
+    if (atEnd) pre.scrollTop = pre.scrollHeight;
+    $('output-stop').disabled = !runs;
+  }
+  let polling;
+  async function follow() {
+    clearTimeout(polling);
+    try {
+      const now = await api('/api/output', { name: start.name });
+      if (!$('output').open) return;
+      showOutput(now);
+      if (now.running) polling = setTimeout(follow, 500);
+    } catch (e) {
+      $('output-text').textContent = `No output: ${e.message}`;
+    }
+  }
+  $('run').addEventListener('click', async () => {
+    if (!flush()) return;
+    $('run').disabled = true; // a double click must not ask or start twice
+    try {
+      let now = await api('/api/output', { name: start.name });
+      if (!now.running) {
+        const unsaved = dirty() || fresh;
+        const first = [unsaved && 'save the template and the test data', !now.exists && `write the start script ${now.script}`].filter(Boolean);
+        if (first.length && !confirm(`Before it runs, the designer has to ${first.join(' and ')}. Go on?`)) return;
+        if (unsaved && !await save()) return;
+        now = await api('/api/run', { name: start.name });
+        status(`${now.script} started.`);
+      }
+      showOutput(now);
+      $('output').showModal();
+      follow();
+    } catch (e) {
+      status(`Not started: ${e.message}`, true);
+    } finally {
+      $('run').disabled = false;
+    }
+  });
+  $('output-stop').addEventListener('click', async () => {
+    $('output-stop').disabled = true;
+    try {
+      showOutput(await api('/api/stop', { name: start.name }));
+    } catch (e) {
+      $('output-text').textContent = `Not stopped: ${e.message}`;
+    }
+  });
   $('undo').addEventListener('click', undo);
   $('redo').addEventListener('click', redo);
 

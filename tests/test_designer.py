@@ -5,9 +5,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import urllib.request
 from pathlib import Path
+from unittest import mock
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -231,11 +233,62 @@ class DesignerTest(unittest.TestCase):
         self.d.draft(GOOD, STATE)
         self.post("/api/open", name="other", kind="form")
         self.assertEqual(self.d.preview.state, {})  # nothing of the template before stays
-        for path in ("/api/save", "/api/draft", "/api/script"):
+        for path in ("/api/save", "/api/draft", "/api/script", "/api/run", "/api/output", "/api/stop"):
             status, data = self.post(path, name="my.ui.json", template="{}", state="{}", force=True)
             self.assertEqual((status, "another template" in data["error"]), (400, True), path)
         self.assertEqual([p.name for p in self.dir.iterdir()], ["my.ui.json"])
         self.assertEqual(self.path.read_text(encoding="utf-8"), GOOD)
+
+    # ---- run ----
+
+    def until_output(self, text):
+        for _ in range(300):
+            now = self.post("/api/output", name="my.ui.json")[1]
+            if text in now["output"]:
+                return now
+            time.sleep(0.1)
+        self.fail(f"{text!r} not in {now}")
+
+    @unittest.skipUnless(shutil.which("pwsh"), "needs PowerShell 7")
+    def test_run_shows_output_and_errors_and_ends_with_the_designer(self):
+        self.path.write_text(GOOD, encoding="utf-8")
+        script = self.dir / "Start-My.ps1"
+        script.write_text("Write-Output \"in $((Get-Location).Path)\"\nWrite-Error 'oops'\nWrite-Output 'ready'\nStart-Sleep 60\n",
+                          encoding="utf-8")
+        with self.assertLogs("uikit.designer") as logged:
+            self.assertTrue(self.post("/api/run", name="my.ui.json")[1]["running"])
+            now = self.until_output("ready")
+        self.assertIn(self.dir.name, now["output"])
+        self.assertIn("oops", now["output"])
+        self.assertNotIn("\x1b", now["output"])
+        self.assertNotIn("ready", "".join(logged.output))  # the output can hold the access token
+        first = self.d._process
+        self.post("/api/run", name="my.ui.json")
+        self.assertIs(self.d._process, first)  # one at a time
+        now = self.post("/api/stop", name="my.ui.json")[1]
+        self.assertEqual((now["running"], "ready" in now["output"]), (False, True))
+
+        script.write_text("Write-Output 'last words'\nexit 3\n", encoding="utf-8")
+        self.post("/api/run", name="my.ui.json")
+        self.d._process.wait(30)
+        now = self.post("/api/output", name="my.ui.json")[1]
+        self.assertEqual((now["running"], now["code"], now["output"].strip()), (False, 3, "last words"))
+
+        script.write_text("Start-Sleep 60\n", encoding="utf-8")
+        self.post("/api/run", name="my.ui.json")
+        self.d.close()
+        self.assertIsNotNone(self.d._process.poll())
+
+    def test_run_needs_powershell_and_a_saved_template(self):
+        with mock.patch.object(designer_app.shutil, "which", return_value=None):
+            status, data = self.post("/api/run", name="my.ui.json")
+        self.assertEqual((status, "aka.ms/powershell" in data["error"]), (400, True))
+        with mock.patch.object(designer_app.shutil, "which", return_value="pwsh"):
+            status, data = self.post("/api/run", name="my.ui.json")
+        self.assertEqual((status, "Save the template first" in data["error"]), (400, True))
+        self.assertEqual(self.post("/api/run", name=1)[0], 400)
+        self.assertEqual(self.request("POST", "/api/run", {"name": "my.ui.json"}, token=False)[0], 403)
+        self.assertEqual(list(self.dir.iterdir()), [])
 
     # ---- PowerShell start script ----
 

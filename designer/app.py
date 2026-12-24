@@ -12,7 +12,9 @@ a live web preview, or edit the template text itself (button "Text").
 Every change in the editor is checked; a draft without errors is shown in the preview at once,
 without saving. Events of the preview appear there as messages. Only "Save" writes the template
 and its test data, and only "PowerShell" writes a start script, if there is none yet. All of them
-lie in the project folder or next to the template named on the command line.
+lie in the project folder or next to the template named on the command line. "Run" starts that
+script and shows its output; missing files are written first, after asking. The script ends with
+the designer.
 """
 import argparse
 import hmac
@@ -22,6 +24,8 @@ import mimetypes
 import os
 import re
 import secrets
+import shutil
+import subprocess
 import sys
 import threading
 import webbrowser
@@ -44,6 +48,7 @@ SKIP = {"node_modules", "vendor", "venv", "__pycache__"}  # and every hidden fol
 MAX_DEPTH = 4
 MAX_BODY = 5_000_000
 SAMPLE_ROWS = 1000
+MAX_OUTPUT = 100_000  # characters of a running script that are kept
 
 
 class Conflict(Exception):
@@ -117,6 +122,9 @@ class Designer:
         self.token = secrets.token_urlsafe(32)
         self.schema = check.load_schema("template.schema.json")
         self._lock = threading.Lock()
+        self._run_lock = threading.RLock()  # starting and ending the script; taken before _lock
+        self._process = self._reader = None
+        self._output = ""
         # The preview starts on a blank template, so that the designer also opens files that
         # are missing or broken; the real draft follows with the first draft() call.
         self.preview = Preview(BLANK, theme=theme, token=True)
@@ -186,7 +194,9 @@ class Designer:
             name += ".ui.json"
             if (self.folder / name).exists():
                 raise Refused(f"{name} exists already; open it in the list")
-        with self._lock:
+        with self._run_lock, self._lock:
+            self._end()
+            self._output, self._process = "", None
             self._use(self.folder / name, kind=kind or "blank")
             # nothing of the template before may stay visible
             self.preview.lang = None
@@ -308,14 +318,18 @@ class Designer:
             return SAMPLE_ROWS, [{**{k: f"{k} {n + 1}" for k in keys}, row_key: n + 1} for n in numbers]
         return provider
 
+    def _script(self):
+        """The path of the start script and the name in it."""
+        words = re.findall(r"[A-Za-z0-9]+", self._stem())
+        title = "".join(w[0].upper() + w[1:] for w in words) or "Ui"
+        return self.template_path.with_name(f"Start-{title}.ps1"), title
+
     def script(self, name=None, create=False):
         """The PowerShell start script next to the template: {script, path, created, missing, code},
         or None if there is none. create: write it if there is none; an existing one stays as it is."""
         with self._lock:
             self._same(name)
-            words = re.findall(r"[A-Za-z0-9]+", self._stem())
-            title = "".join(w[0].upper() + w[1:] for w in words) or "Ui"
-            path = self.template_path.with_name(f"Start-{title}.ps1")
+            path, title = self._script()
             if not create and not path.exists():
                 return None
             try:
@@ -342,6 +356,61 @@ class Designer:
             missing = missing_in(path.read_text(encoding="utf-8", errors="replace"), wanted)
             return {"script": path.name, "path": str(path), "created": created,
                     "missing": [n for _kind, n in missing], "code": functions(missing)}
+
+    def run(self, name=None):
+        """Start the start script (written if missing) unless it runs already; returns output()."""
+        with self._run_lock:
+            self._same(name)
+            if self._process is None or self._process.poll() is not None:
+                pwsh = shutil.which("pwsh")
+                if not pwsh:
+                    raise Refused("PowerShell 7 (pwsh) was not found; how to install it: https://aka.ms/powershell")
+                path = self.script(name, create=True)["path"]
+                self._output = ""
+                # stderr goes into the same pipe: errors stand where they happened
+                # shortcut: read as UTF-8, on Windows umlauts of the output can be wrong; set
+                # [Console]::OutputEncoding in the start script if that matters
+                self._process = subprocess.Popen(
+                    [pwsh, "-NoProfile", "-File", path], cwd=self.template_path.parent,
+                    env={**os.environ, "NO_COLOR": "1"}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+                self._reader = threading.Thread(target=self._collect, args=(self._process,), daemon=True)
+                self._reader.start()
+                log.info("started %s", path)
+            return self.output(name)
+
+    def _collect(self, process):
+        with process.stdout:
+            for line in process.stdout:  # not logged: it can hold the address with the token
+                if process is self._process:
+                    self._output = (self._output + line)[-MAX_OUTPUT:]
+
+    def output(self, name=None):
+        """{script, exists, running, code, output} of the start script; code: how it ended."""
+        with self._run_lock:
+            self._same(name)
+            path, _title = self._script()
+            code = self._process.poll() if self._process else None
+            if code is not None:
+                self._reader.join(1)  # the last lines; a browser it opened may keep the pipe open
+            return {"script": path.name, "exists": path.exists(), "running": bool(self._process) and code is None,
+                    "code": code, "output": self._output}
+
+    def stop(self, name=None):
+        with self._run_lock:
+            self._same(name)
+            self._end()
+            return self.output(name)
+
+    def _end(self):
+        if self._process is None or self._process.poll() is not None:
+            return
+        self._process.terminate()
+        try:
+            self._process.wait(5)
+        except subprocess.TimeoutExpired:
+            self._process.kill()
+            self._process.wait()
 
     def save(self, template_text, state_text, force=False, name=None):
         """Write both files (the test data file only if it exists or has content)."""
@@ -460,6 +529,10 @@ class Designer:
                             return self.reply(200, designer.script(name, create=True))
                         designer.open(name, kind)
                         return self.reply(200, {})
+                    if path in ("/api/run", "/api/output", "/api/stop"):
+                        if not isinstance(body["name"], str):
+                            raise ValueError("name must be a string")
+                        return self.reply(200, getattr(designer, path[len("/api/"):])(body["name"]))
                     if path == "/api/view":
                         designer.view(body.get("lang"), body.get("mode"))
                         return self.reply(200, {})
@@ -489,6 +562,8 @@ class Designer:
         return self.url
 
     def close(self):
+        with self._run_lock:
+            self._end()
         self.preview.close()
         self._server.shutdown()
         self._server.server_close()
