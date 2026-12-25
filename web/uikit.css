@@ -115,7 +115,7 @@ wa-tab-panel::part(base) { flex: 1 1 0; min-height: 0; display: flex; flex-direc
 .uk-tabbody { flex: 1 1 0; }
 /* in a repeat entry (R3.56) tabs and tables are as tall as their content */
 .uk-fit::part(base), .uk-fit::part(body), .uk-fit > wa-tab-panel[active], .uk-fit > wa-tab-panel::part(base), .uk-fit .uk-tabbody { flex: none; overflow: visible; }
-.uk-table.uk-fit { height: auto; }
+.uk-table.uk-fit { height: auto !important; }
 
 /* --- split ------------------------------------------------------------ */
 wa-split-panel { min-height: 200px; --min: 10%; --max: 90%; }
@@ -134,7 +134,11 @@ wa-dialog:not(.uk-high) wa-tab-group::part(base), wa-dialog:not(.uk-high) wa-tab
 wa-dialog:not(.uk-high) wa-tab-panel[active], wa-dialog:not(.uk-high) wa-tab-panel::part(base), wa-dialog:not(.uk-high) .uk-tabbody { flex: none; }
 
 /* --- table (Tabulator, recoloured from the theme) ---------------------- */
-.uk-table { height: 240px; outline-offset: 2px; }
+/* R14.51: !important over the height: 100% Tabulator writes inline, which is as high as all rows where the container has no height */
+.uk-table { height: 240px !important; box-sizing: border-box; outline-offset: 2px; }
+/* with grow: what the container shares, never less than about three rows; 240px where there is nothing to share */
+.uk-table.uk-fill { height: auto !important; min-height: 120px; contain: size; contain-intrinsic-height: 238px; } /* without the border */
+.uk-row > .uk-table.uk-fill { align-self: stretch; }
 .uk-table:focus-visible { outline: 2px solid var(--uk-focus); }
 .uk-table.tabulator {
   background: var(--uk-surface); color: var(--uk-text);

@@ -14,9 +14,7 @@ Flächen und Überlagerungen kommen nie (R1.2).
 
 ## 2 Vorschläge mit dem größten Nutzen
 
-| Nr. | Thema | Beschreibung | Nächster Schritt | Wartet auf |
-|---|---|---|---|---|
-| OP51 | Web: Tabelle ohne `grow` in einer Spalte | Sie wird so hoch wie der übrige Inhalt der Spalte statt 240 px wie dokumentiert und nativ (gemessen 2026-12-25: 881 und 1696 px) | Höhe im Web auf 240 px festlegen; bestehende Fenster, die sich auf die volle Höhe verlassen, brauchen dann `grow` | Entscheidung |
+Zurzeit keine.
 
 ## 3 Wünsche aus den Projekten
 

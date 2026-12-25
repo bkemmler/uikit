@@ -289,6 +289,16 @@ Free colours (2026-12-23):
   native program fills the badge and writes in black or white, whichever is easier to read. Nothing checks
   whether a chosen colour stands out from the background.
 
+Table height (2026-12-25):
+
+- Without `grow` a table is 240 px high including its header, whatever the number of rows; more rows scroll
+  in it. **Changed in 0.26.1:** the web used to fill the window or grow with the rows. If a table should fill
+  the space, give it `"grow": 1`, and the columns around it too.
+- With `grow` it takes its share of the free height, in the web at least 120 px. In a grid, a row without
+  `grow` or a dialog without `height` there is nothing to share: 240 px.
+- Directly in a pane of a `split` the web always fills the pane; the native program needs `grow` for that.
+- In a `repeat` entry a table is as high as its rows.
+
 Narrow windows (2026-12-23, web only, nothing to set in the template):
 
 - A `split` with panes side by side puts them one below the other while it is narrower than 600 px

@@ -1073,6 +1073,41 @@ class ClickTest(unittest.TestCase):
         until(lambda: "kid" in self.ff.texts(uk("tree", ".tabulator-row"))[-1], "the level is open")
         self.assertRegex("\n".join(self.ff.print_pages()), r"root\n+ +kid")
 
+    # ---- table height (R14.51) ----
+
+    def test_table_height_in_every_container(self):
+        field = {"type": "input", "label": "X", "kind": "multiline", "rows": 6, "value": "{x}"}
+
+        def column(t, **more):
+            return {"type": "column", "children": [field, t], **more}
+        full = "full"  # what the container shares: far more than 240 here, and within the window
+        contents = {  # name: (elements around the table, height without grow, with grow)
+            "window": (lambda t: [t], 240, full),
+            "window and field": (lambda t: [field, t], 240, full),
+            "column": (lambda t: [column(t)], 240, 120),
+            "growing column": (lambda t: [column(t, grow=1)], 240, full),
+            "row": (lambda t: [{"type": "row", "children": [{**field, "rows": 2}, t]}], 240, 240),
+            "growing row": (lambda t: [{"type": "row", "grow": 1, "children": [{**field, "rows": 2}, t]}], 240, full),
+            "grid": (lambda t: [{"type": "grid", "columns": 2, "children": [field, t]}], 240, 240),
+            "tab": (lambda t: [{"type": "tabs", "grow": 1, "children": [{"type": "tab", "title": "A", "children": [field, t]}]}], 240, full),
+            "pane": (lambda t: [{"type": "split", "grow": 1, "children": [t, field]}], full, full),
+            "column in a pane": (lambda t: [{"type": "split", "grow": 1, "children": [column(t), field]}], 240, full),
+            "dialog": (lambda t: [{"type": "dialog", "id": "d", "title": "D", "open": "{open}", "children": [field, t]}], 240, 240),
+        }
+        box = "const r = document.querySelector(arguments[0]).getBoundingClientRect(); return [r.width, r.height, r.bottom, innerHeight]"
+        for name, (around, plain, growing) in contents.items():
+            for count in (3, 100):
+                for grow, expected in ((0, plain), (1, growing)):
+                    with self.subTest(name, rows=count, grow=grow):
+                        table = {"type": "table", "id": "t", "rows": "{rows}", "grow": grow, "columns": [{"key": "name", "title": "Name"}]}
+                        self.show(around(table), {"x": "", "open": True, "rows": [{"id": i, "name": f"n{i}"} for i in range(count)]})
+                        self.ff.find(uk("t", ".tabulator-row"))
+
+                        def fits():
+                            width, height, bottom, window = self.ff.js(box, uk("t"))
+                            return width > 90 and (300 < height and bottom < window + 1 if expected is full else abs(height - expected) < 1)
+                        until(fits, f"{expected}, got {self.ff.js(box, uk('t'))}")
+
     # ---- dialog ----
 
     def test_growing_table_in_a_dialog_without_height(self):
@@ -1285,7 +1320,7 @@ class ClickTest(unittest.TestCase):
     # every word that may be in the file, apart from "<browser> <number>"
     DIAG_WORDS = set("""uikit renderer browser os window build tables inputs entries script connected init built shown elements
         table rows columns input type longest_ms t kind element no drawn_ms answer_ms kb ms code error file line
-        web Linux 0.26.0 action message rows_request connection_lost text button entry submit select patch notify
+        web Linux 0.26.1 action message rows_request connection_lost text button entry submit select patch notify
         TypeError other uikit bad_message""".split())
 
     def diagnostics(self):

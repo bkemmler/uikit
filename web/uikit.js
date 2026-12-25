@@ -1239,6 +1239,7 @@ const ELEMENTS = {
     // shortcut: no height property, add one when a long table in an entry needs it.
     const fit = el._indexes !== undefined;
     if (fit) node.classList.add('uk-fit');
+    else if (el.grow) node.classList.add('uk-fill');
     const drops = ctx.drops; // set while a repeat builds its entries; the table goes with its entry
     ctx.after.push(() => {
       tab = new Tabulator(node, {
