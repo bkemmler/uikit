@@ -9,7 +9,8 @@
 #     $app.On('count.up', { param($data, $app) $app.Set('count', $app.Get('count') + 1) })
 #     $app.Run()
 #
-# Version 0.7.0
+# Version 0.7.1
+# 0.7.1 - unchanged files of the page are not sent again (ETag, status 304)
 # 0.7.0 - foreign pages cannot show the window in a frame; FrameAncestors names exceptions
 # 0.6.4 - the log line 'stopped' says how long each part of Close() took
 # 0.6.3 - Close() ends as soon as all renderers have answered, after one second at the latest
@@ -804,6 +805,17 @@ class UikitApp {
         $res.Close()
     }
 
+    # A file of the page. The browser keeps it and names its ETag next time; unchanged means 304, no body.
+    hidden [void] SendFile([System.Net.HttpListenerContext]$ctx, [string]$type, [byte[]]$body) {
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        $etag = '"' + [Convert]::ToBase64String($sha.ComputeHash($body)) + '"'
+        $sha.Dispose()
+        $ctx.Response.Headers['ETag'] = $etag
+        # Contains: the header may be a list, and proxies that compress turn the value into W/"..."
+        if ("$($ctx.Request.Headers['If-None-Match'])".Contains($etag)) { $this.Respond($ctx.Response, 304, '', $null); return }
+        $this.Respond($ctx.Response, 200, $type, $body)
+    }
+
     # Read the icon; throws if browsers would not install it.
     hidden [void] LoadIcon([string]$path) {
         $data = [System.IO.File]::ReadAllBytes($path)
@@ -868,7 +880,7 @@ class UikitApp {
                 return
             }
             if ($req.HttpMethod -ne 'GET') { $this.Respond($res, 405, '', $null); return }
-            if ($this.IconSize -and $path -ceq '/icon.png') { $this.Respond($res, 200, 'image/png', $this.Icon); return }
+            if ($this.IconSize -and $path -ceq '/icon.png') { $this.SendFile($ctx, 'image/png', $this.Icon); return }
             if ($this.IconSize -and -not $this.Token -and $path -ceq '/manifest.webmanifest') {
                 $this.Respond($res, 200, 'application/manifest+json', $this.Manifest($req.Headers['Accept-Language']))
                 return
@@ -887,7 +899,7 @@ class UikitApp {
             if (-not $type) { $type = 'application/octet-stream' }
             $body = [System.IO.File]::ReadAllBytes($file)
             if ($rel -ceq 'index.html') { $body = $this.Index($body) }
-            $this.Respond($res, 200, $type, $body)
+            $this.SendFile($ctx, $type, $body)
         } catch {
             $this.Log('WARN', "http request failed: $($_.Exception.Message)")
             try { $res.Abort() } catch { $null = $_ }

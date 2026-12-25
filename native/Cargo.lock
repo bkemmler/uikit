@@ -3544,7 +3544,7 @@ dependencies = [
 
 [[package]]
 name = "uikit-native"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "data-encoding",
  "eframe",

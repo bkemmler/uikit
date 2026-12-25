@@ -340,6 +340,15 @@ class AppTest(unittest.TestCase):
         conn.close()
         return resp
 
+    def test_unchanged_files_are_not_sent_again(self):
+        for path in ("/", "/core.js"):
+            etag = self.request("GET", path).getheader("ETag")
+            for known in (etag, f'"other", W/{etag}'):
+                again = self.request("GET", path, {"If-None-Match": known})
+                self.assertEqual((again.status, again.body, again.getheader("ETag")), (304, b"", etag))
+                self.assertEqual(again.getheader("Content-Security-Policy"), "frame-ancestors 'self'")
+            self.assertEqual(self.request("GET", path, {"If-None-Match": '"other"'}).status, 200)
+
     def test_download_goes_to_the_caller_once(self):
         self.app.on("export")(lambda data: self.app.download("a;b\n", "Geräte.csv"))
         a, _ = self.connected()

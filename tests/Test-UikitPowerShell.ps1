@@ -108,11 +108,11 @@ function Connect-Renderer {
 
 function Get-Http {
     # Raw request, so that '..' in the path reaches the application as written.
-    param([string]$Path)
+    param([string]$Path, [string]$Known = '')
     $tcp = [System.Net.Sockets.TcpClient]::new('127.0.0.1', $script:app.Port)
     try {
         $stream = $tcp.GetStream()
-        $request = [System.Text.Encoding]::ASCII.GetBytes("GET $Path HTTP/1.1`r`nHost: 127.0.0.1:$($script:app.Port)`r`nConnection: close`r`n`r`n")
+        $request = [System.Text.Encoding]::ASCII.GetBytes("GET $Path HTTP/1.1`r`nHost: 127.0.0.1:$($script:app.Port)`r`nIf-None-Match: $Known`r`nConnection: close`r`n`r`n")
         $stream.Write($request, 0, $request.Length)
         $buffer = [byte[]]::new(8192)
         $task = $stream.ReadAsync($buffer, 0, $buffer.Length)
@@ -268,6 +268,10 @@ try {
     Assert-Equal @($index.Status, $index.Type) @(200, 'text/html') 'the start page is served'
     Assert-Equal ($index.Head -match '(?im)^X-Content-Type-Options: *nosniff') $true 'answers carry the security headers'
     Assert-Equal ($index.Head -match "(?im)^Content-Security-Policy: *frame-ancestors 'self'") $true 'foreign pages cannot show the window in a frame'
+    $etag = if ($index.Head -match '(?im)^ETag: *(\S+)') { $Matches[1] } else { 'none' }
+    $again = Get-Http '/' -Known "`"other`", W/$etag"
+    Assert-Equal @($again.Status, ($again.Head -match '\r\n\r\n$'), ($again.Head -match '(?im)^Content-Security-Policy:')) @(304, $true, $true) 'an unchanged page is not sent again'
+    Assert-Equal (Get-Http '/' -Known '"other"').Status 200 'a changed page is sent'
     Assert-Equal (Get-Http '/core.js').Type 'text/javascript' 'scripts have the right type'
     Assert-Equal (Get-Http '/vendor/webawesome/components/button/button.js').Status 200 'vendor files are served'
     foreach ($path in '/../python/uikit/app.py', '/../catalog/state.json', '/%2e%2e/README.md', '/..%2fREADME.md', '/nope.js', '/vendor') {

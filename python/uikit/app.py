@@ -1294,15 +1294,21 @@ class App:
                 if WEB_DIR.resolve() not in file.parents or not file.is_file():
                     return self.send_error(404)
                 body = app._index(file.read_bytes()) if rel == "index.html" else file.read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", mimetypes.guess_type(file.name)[0] or "application/octet-stream")
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-cache")
+                etag = f'"{hashlib.sha256(body).hexdigest()}"'
+                # "in": the header may be a list, and proxies that compress turn the value into W/"..."
+                unchanged = etag in self.headers.get("If-None-Match", "")
+                self.send_response(304 if unchanged else 200)
+                if not unchanged:
+                    self.send_header("Content-Type", mimetypes.guess_type(file.name)[0] or "application/octet-stream")
+                    self.send_header("Content-Length", str(len(body)))
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", "no-cache")  # the browser keeps the file but asks each time
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Referrer-Policy", "no-referrer")
                 self.send_header("Content-Security-Policy", f"frame-ancestors {app.frame_ancestors}")
                 self.end_headers()
-                self.wfile.write(body)
+                if not unchanged:
+                    self.wfile.write(body)
 
             def websocket(self, sid, user=None):
                 key = self.headers.get("Sec-WebSocket-Key")

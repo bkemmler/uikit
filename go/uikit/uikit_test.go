@@ -539,6 +539,14 @@ func TestStaticFiles(t *testing.T) {
 	if got := resp.Header.Get("Content-Security-Policy"); got != "frame-ancestors 'self'" {
 		t.Errorf("frames: %q", got)
 	}
+	etag := resp.Header.Get("ETag")
+	again, rest := get(t, a, "/", "If-None-Match", `"other", W/`+etag)
+	if etag == "" || again.StatusCode != 304 || rest != "" || again.Header.Get("Content-Security-Policy") == "" {
+		t.Errorf("unchanged page: %q, %d, %d bytes", etag, again.StatusCode, len(rest))
+	}
+	if other, _ := get(t, a, "/", "If-None-Match", `"other"`); other.StatusCode != 200 {
+		t.Errorf("changed page: %d", other.StatusCode)
+	}
 	rec := httptest.NewRecorder()
 	rec.Header().Set("Content-Security-Policy", "own")
 	a.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))

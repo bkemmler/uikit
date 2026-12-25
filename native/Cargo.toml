@@ -1,6 +1,6 @@
 [package]
 name = "uikit-native"
-version = "0.24.0"
+version = "0.24.1"
 edition = "2021"
 description = "uikit native display program (egui, REQUIREMENTS.md R12): shows a uikit template in a native window"
 publish = false

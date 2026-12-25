@@ -31,7 +31,6 @@ Flächen und Überlagerungen kommen nie (R1.2).
 | OP46 | Browser: Einstellungen je Browser ohne Login, Meldungen, Zeitzone | Dashboard G4, G5, G16 | – | Projekt |
 | OP47 | Nativ: Fenster ohne Rahmen oder ohne Fokus, Bild in die Zwischenablage, Umschaltknöpfe und Farbfelder | Screenshot G5, G9, G10 | – | Projekt |
 | OP48 | Python: `route` mit `public` nimmt Anfragen fremder Seiten (POST) an | Dashboard G3 (in Go gelöst, dort gehört der Server der Anwendung) | welche Herkunft erlaubt wird, legt die Anwendung fest | Projekt |
-| OP50 | Unveränderte Dateien der Oberfläche nicht erneut übertragen | Messung zu OP49: auch der zweite Aufruf des Katalogs lädt alle 1,5 MB neu | Kennung je Datei (`ETag`) und Antwort 304 in Python, Go und PowerShell | Entscheidung |
 
 ## 4 Aus Klick-Tests und Tabellenzellen
 

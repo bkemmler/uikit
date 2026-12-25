@@ -535,6 +535,8 @@ Behaviour worth knowing:
   This also holds for the `embed` element of another uikit application, since another port is
   another site. To allow it, name the outer page before `start()`:
   `app.frame_ancestors = "'self' https://start.example"`. The login page is never shown in a frame.
+- The browser keeps the files of the page and asks on each load whether they changed (`ETag`).
+  Unchanged files are not sent again (status 304); after an update the new ones arrive at once.
 - The page checks every 30 s, and when its tab comes back or the network returns, whether the
   application still answers. If not (after sleep, or when a proxy dropped the connection), it
   connects again and builds the window anew, usually after 10 s. After user input it waits 60 s,
