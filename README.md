@@ -1297,7 +1297,7 @@ hand or create the form again; existing files are replaced only after a question
 | any other type | Left out and named; if such a parameter is mandatory, no form is made |
 
 - An empty field is not passed on, so the default of the script counts.
-- The fields scroll in the upper part of the window; `Start`, `Cancel`, progress, log and result stay
+- The fields scroll in the upper part of the window; `Start`, `Reset`, `Cancel`, progress, log and result stay
   in sight below. The script runs through `StartRun`, see "Long runs".
 - **Dry run**: a `-DebugMode` or `-WhatIf` switch (the latter with `SupportsShouldProcess`) is on at
   first. Without it the form asks once before the script starts. A script without a dry run starts
@@ -1309,6 +1309,21 @@ hand or create the form again; existing files are replaced only after a question
   can end in good order, let it look for a file in its loop and enter that file as `$cancelFile` in
   the start script.
 - `$targetScript` in the start script is the path to your script, relative to the start script.
+- **Values of the last run** (since 0.27.0): when the script starts, the form saves text, number, date,
+  selection and list fields as `<Name>.last.json` next to the start script and fills them in at the
+  next start; a line above the fields says so. `Reset` brings back the defaults of all fields, empties
+  password fields and deletes the file.
+  - Never saved: password fields and the user name beside them, switches (so the dry run is on again
+    at every start) and fields whose name sounds like a secret (`password`, `secret`, `token`,
+    `apikey`, `credential` and similar). The saved fields stand in `$remember` in the start script;
+    change the list there, `@()` saves nothing.
+  - **The file is plain text.** Only the name of a field is checked: a secret in a text field with an
+    ordinary name, e.g. `$Access`, is saved. Declare such a parameter as `[securestring]`, or take
+    the field off the list.
+  - `Hand over` does not pack the file. Keep it out of Git (`*.last.json`). If several people use the
+    form from one shared folder, they share the file, and the last run counts.
+  - If the file cannot be read or written, the log gets a warning and the form works without it.
+  - Forms made before 0.27.0 stay as they are; create the form again to get this.
 
 How it works:
 

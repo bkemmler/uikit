@@ -10,6 +10,38 @@ import subprocess
 from pathlib import Path
 
 READER = Path(__file__).resolve().parent / "read-script.ps1"
+# shortcut: goes by the name alone, better by the type once scripts declare their secrets as [securestring]
+SECRET = re.compile(r"pass(word|wort|wd|phrase|code)|kennwort|pwd|secret|geheim|token|credential|connection_?string|"
+                    r"(api|access|private|shared|account)_?key", re.IGNORECASE)
+
+# Generated for a form with fields; the start script has $app, On and Start-Target around it.
+REMEMBER = """
+    # Values of the last run, filled in at the next start and kept as plain text in the file below.
+    # Only the fields named here, never put a secret on the list. An empty list, @(), remembers nothing.
+    $remember = @(__NAMES__)
+    $lastPath = Join-Path $PSScriptRoot '__FILE__'
+    $defaults = @{}
+    foreach ($field in $app.Get('form').GetEnumerator()) { $defaults["form.$($field.Key)"] = $field.Value }
+    if ($remember.Count -and (Test-Path -LiteralPath $lastPath)) {
+        try {
+            $last = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $lastPath -Raw -Encoding utf8) -AsHashtable -DateKind String
+            $values = @{}
+            foreach ($key in $remember) {
+                if ($defaults.ContainsKey("form.$key") -and $last.Contains($key)) { $values["form.$key"] = $last[$key] }
+            }
+            if ($values.Count) { $app.Update($values + @{ 'ui.remembered' = $true }) }
+        } catch { $app.Log('WARN', "the values of the last run cannot be read, the form starts with its defaults: $($_.Exception.Message)") }
+    }
+
+    function Save-LastValue {
+        param($app)
+        if (-not $remember.Count) { return }
+        $form = $app.Get('form')
+        $values = [ordered]@{}
+        foreach ($key in $remember) { if ($form.Contains($key)) { $values[$key] = $form[$key] } }
+        try { ConvertTo-Json -InputObject $values | Set-Content -LiteralPath $lastPath -Encoding utf8 }
+        catch { $app.Log('WARN', "the values of this run cannot be remembered: $($_.Exception.Message)") }
+    }"""
 
 
 class Refused(Exception):
@@ -78,7 +110,7 @@ def build(info, chosen, title, script, quoted):
     # -DebugMode if there is one, otherwise -WhatIf
     dry = min((p["name"] for p in fields if p["kind"] == "switch" and p["name"].lower() in ("debugmode", "whatif")),
               key=str.lower, default=None)
-    children, form, fixed, passed, checks, secret = [], {}, [], [], [], False
+    children, form, fixed, passed, checks, remember, secret = [], {}, [], [], [], [], False
     idle = {"enabled": "{!run.running}"}
 
     for nr, p in enumerate(fields, 1):
@@ -93,6 +125,8 @@ def build(info, chosen, title, script, quoted):
         required = {"required": True} if p["mandatory"] else {}
         if kind == "switch" and p["computed"] and name != dry:  # on and off alone would hide what the script does on its own
             kind, p = "choice", {**p, "options": ["True", "False"]}
+        if p["kind"] not in ("switch", "password", "credential") and not SECRET.search(name):
+            remember.append(f"'{key}'")
         value = f"{{form.{key}}}"
         when = f"if (\"$({get})\" -ne '') {{ {ps} = %s }}"
 
@@ -142,6 +176,9 @@ def build(info, chosen, title, script, quoted):
 
     if not children:
         children.append({"type": "text", "style": "muted", "text": "This script has no parameters."})
+    if form:
+        children.insert(0, {"type": "text", "style": "muted", "visible": "{ui.remembered}",
+                            "text": "Values of the last run. Reset brings back the defaults."})
     if info["should_process"]:
         fixed.append("$params['Confirm'] = $false   # a run in a window cannot ask; the window does it before")
 
@@ -158,6 +195,7 @@ def build(info, chosen, title, script, quoted):
     run_area = [
         {"type": "row", "gap": "s", "children": [
             {"type": "button", "text": "Start", "variant": "primary", "on_click": "run.start", "validate": True, **idle},
+            *([{"type": "button", "text": "Reset", "on_click": "form.reset", **idle}] if form else []),
             {"type": "button", "text": "Cancel", "variant": "danger", "on_click": "run.cancel", "enabled": "{run.running}"}]},
         {"type": "progress", "value": "{run.percent}", "label": "{run.status}"},
         when_phase("cancelling", "Stopping \u2026"),
@@ -181,7 +219,7 @@ def build(info, chosen, title, script, quoted):
     state = {"form": form,
              "run": {"running": False, "phase": "", "percent": 0, "status": "Not started", "log": [], "last": None,
                      "result": "", "exit_code": None},
-             "ui": {"stop": False, **({"confirm": False} if dry else {})}}
+             "ui": {"stop": False, **({"confirm": False} if dry else {}), **({"remembered": False} if form else {})}}
 
     run = [f"if (-not {get}) {{ $app.Notify('Choose a value for {name}.', 'warning'); return }}" for get, name in checks]
     if run:
@@ -204,6 +242,7 @@ def build(info, chosen, title, script, quoted):
         "    # A file your script looks for in its loop, to end in good order. Without one, Cancel stops it at once.",
         "    $cancelFile = ''",
         *(["    $secrets = @{}"] if secret else []),
+        *([REMEMBER.replace("__NAMES__", ", ".join(remember)).replace("__FILE__", quoted(f"{title}.last.json"))] if form else []),
         "",
         "    function Start-Target {",
         "        param($app)",
@@ -211,9 +250,14 @@ def build(info, chosen, title, script, quoted):
         "        $params = @{}   # an empty field is left out: then the default of the script counts",
         *(f"        {line}" for line in fixed + passed),
         *(f"        {line}" for line in forget),
-        "        $null = $app.StartRun('run', $targetScript, $params, $cancelFile)",
+        "        if ($app.StartRun('run', $targetScript, $params, $cancelFile)) { Save-LastValue $app }" if form
+        else "        $null = $app.StartRun('run', $targetScript, $params, $cancelFile)",
         "    }"])
     events = [on("run.start", *run)]
+    if form:
+        events.append(on("form.reset", "$app.Update($defaults + @{ 'ui.remembered' = $false })",
+                         "try { if (Test-Path -LiteralPath $lastPath) { Remove-Item -LiteralPath $lastPath } }",
+                         "catch { $app.Log('WARN', \"the values of the last run cannot be deleted: $($_.Exception.Message)\") }"))
     if dry:
         events += [on("confirm.yes", "$app.Set('ui.confirm', $false)", "Start-Target $app"),
                    on("confirm.no", "$app.Set('ui.confirm', $false)", *forget)]

@@ -3,6 +3,7 @@ against the draft the server shows and the files it writes. Skipped without Fire
 Run: python3 -m unittest discover -s tests -p 'test_designer_clicks.py'"""
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -442,6 +443,62 @@ class DesignerClickTest(unittest.TestCase):
         until(lambda: self.ff.text("#name") == "Get-Report.ui.json", "the editor")
         self.ready()
         self.assertEqual(self.d.preview.state["form"], {"All": False})
+
+    @unittest.skipUnless(shutil.which("pwsh"), "needs PowerShell 7")
+    def test_a_form_from_a_script_remembers_and_resets(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        folder.joinpath("tool.ps1").write_text("param([string]$Site = 'none', [securestring]$Pin, [switch]$WhatIf)\n'ran'", encoding="utf-8")
+        self.d = designer_app.Designer(folder)
+        self.d.start()
+        self.addCleanup(self.d.close)
+        self.d.from_script("tool.ps1", "tool")
+        self.ff.call("WebDriver:SwitchToFrame", {"id": None})
+        note = "[...document.querySelectorAll('.uk-text')].some((n) => n.checkVisibility() && n.textContent.startsWith('Values of the last run'))"
+        field, pin = "wa-input:not([type=password])", "wa-input[type=password]"
+
+        def window():
+            proc = subprocess.Popen([shutil.which("pwsh"), "-NoProfile", "-File", str(folder / "Start-Tool.ps1"), "-NoBrowser",
+                                     "-LogPath", str(folder / "x.log")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")
+            self.addCleanup(proc.stdout.close)
+            self.addCleanup(proc.wait)
+            self.addCleanup(proc.kill)
+            url = next(line for line in proc.stdout if line.startswith("Open in the browser: ")).split(": ", 1)[1].strip()
+            self.ff.call("WebDriver:Navigate", {"url": url})
+            until(lambda: self.ff.visible(field), "the form")
+            return proc
+
+        def value(css):
+            return self.ff.js("return document.querySelector(arguments[0]).value", css)
+
+        def button(text):
+            self.ff.js("for (const b of document.querySelectorAll('wa-button')) b.classList.toggle('wanted', b.textContent.trim() === arguments[0])", text)
+            self.ff.click(".wanted")
+
+        def write(css, text):
+            self.ff.click(css)
+            self.ff.press("Ctrl+A")
+            self.ff.type(text)
+
+        proc = window()
+        self.assertEqual((value(field), self.ff.js(f"return {note}")), ("none", False))
+        write(field, "Bonn")
+        write(pin, "1234")
+        button("Start")
+        until(lambda: "Done." in self.ff.texts(".uk-text"), "the run")
+        until(lambda: (folder / "tool.last.json").exists(), "the file")
+        self.assertEqual(json.loads((folder / "tool.last.json").read_text(encoding="utf-8")), {"Site": "Bonn"})
+        proc.kill()
+        proc.wait()
+
+        window()
+        until(lambda: value(field) == "Bonn", "the remembered value")
+        self.assertTrue(self.ff.js(f"return {note}"))
+        write(pin, "1234")
+        button("Reset")
+        until(lambda: value(field) == "none", "the default")
+        self.assertEqual((value(pin), self.ff.js(f"return {note}")), ("", False))
+        until(lambda: not (folder / "tool.last.json").exists(), "the file is gone")
 
     def test_bindings_follow_into_a_list(self):
         self.show(json.dumps({"uikit": 1, "root": {"type": "window", "title": "T", "children": [

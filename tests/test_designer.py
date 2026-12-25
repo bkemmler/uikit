@@ -547,11 +547,70 @@ $given | ConvertTo-Json -Compress
         self.assertNotIn("p'w", json.dumps(state["form"]))
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7 (pwsh) is not installed")
+    def test_the_form_remembers_the_last_run_but_no_secrets(self):
+        script = self.target("""param([string]$Site, [int]$Count = 5, [datetime]$Day, [ValidateSet('a', 'b')][string]$Kind = 'a',
+            [string[]]$Items, [string]$Keys = 'k', [string]$ApiKey, [string]$DbPasswort, [string]$AccessToken, [securestring]$Pin,
+            [pscredential]$Login, [bool]$Flag = $true, [switch]$Extra = (1 -eq 1), [switch]$DebugMode)
+            'ran'""", "tool.ps1")
+        self.assertEqual(self.post("/api/from-script", script=script.name, name="my tool", set="")[0], 200)
+        start, last = self.dir / "Start-MyTool.ps1", self.dir / "my tool.last.json"
+        self.assertIn("$remember = @('Site', 'Count', 'Day', 'Kind', 'Items', 'Keys')\n", start.read_text(encoding="utf-8"))
+        defaults = json.loads(self.d.doc()["state"])["form"]
+        entered = {"Site": "J\u00fcrgen's \"{x}\"", "Count": None, "Day": "2026-02-03", "Kind": "b", "Items": "1\n2", "Keys": ""}
+        hidden = {"ApiKey": "s3cret", "DbPasswort": "s3cret", "AccessToken": "s3cret", "Login": "s3cret", "Flag": False, "Extra": "False"}
+        log = self.dir / "x.log"
+
+        def window():
+            proc, c, init = self.started([shutil.which("pwsh"), "-NoProfile", "-File", str(start), "-NoBrowser", "-LogPath", str(log)])
+            c.sock.settimeout(30)
+            return proc, c, init["state"]
+
+        def run(c, state):
+            c.send({"type": "event", "name": "run.start", "data": {"secrets": {"secret_pin": "s3cret", "secret_login": "s3cret"}}})
+            self.until_state(c, state, lambda s: s["run"]["running"])
+            self.until_state(c, state, lambda s: not s["run"]["running"] and s["run"]["phase"] == "done")
+
+        proc, c, state = window()
+        self.assertEqual((state["form"], state["ui"]["remembered"]), (defaults, False))
+        for key, value in {**entered, **hidden}.items():
+            c.send({"type": "change", "path": f"form.{key}", "value": value})
+        run(c, state)
+        self.assertEqual(json.loads(last.read_text(encoding="utf-8")), entered)
+        packed = [f["name"] for f in self.post("/api/package", name="my tool.ui.json")[1]["files"]]
+        self.assertEqual(sorted(packed), ["Start-MyTool.ps1", "my tool.state.json", "my tool.ui.json", "tool.ps1"])
+        proc.kill()
+
+        last.write_text(json.dumps({**entered, "Gone": 1}), encoding="utf-8")  # a field that is no longer there
+        proc, c, state = window()
+        self.assertEqual((state["form"], state["ui"]["remembered"]), ({**defaults, **entered}, True))
+        c.send({"type": "change", "path": "form.DebugMode", "value": False})
+        c.send({"type": "event", "name": "form.reset", "data": {}})
+        self.until_state(c, state, lambda s: not s["ui"]["remembered"])
+        self.assertEqual(state["form"], defaults)
+        c.send({"type": "event", "name": "run.cancel", "data": {}})  # answered after the reset is through
+        self.until_state(c, state, lambda s: s["ui"]["stop"])
+        self.assertFalse(last.exists())
+        proc.kill()
+        self.assertNotIn("WARN", log.read_text(encoding="utf-8"))
+
+        # a file that cannot be read or written holds nothing up
+        last.write_text("{broken", encoding="utf-8")
+        proc, c, state = window()
+        self.assertEqual((state["form"], state["ui"]["remembered"]), (defaults, False))
+        last.unlink()
+        last.mkdir()
+        run(c, state)
+        text = log.read_text(encoding="utf-8")
+        self.assertIn("[WARN] uikit: the values of the last run cannot be read", text)
+        self.assertIn("[WARN] uikit: the values of this run cannot be remembered", text)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7 (pwsh) is not installed")
     def test_a_script_without_dry_run_or_parameters_starts_unasked(self):
         script = self.target("'hello'", "plain.ps1")
         self.assertEqual(self.post("/api/from-script", script=script.name, name="plain", set="")[0], 200)
         template = self.d.doc()["template"]
         self.assertNotIn("confirm", template)
+        self.assertNotIn("form.reset", template)  # nothing to reset
         self.assertEqual(self.d.draft(template, self.d.doc()["state"])["problems"], [])
         # -WhatIf that the script gets from SupportsShouldProcess is offered as the dry run
         script.write_text("[CmdletBinding(SupportsShouldProcess)]param()", encoding="utf-8")
