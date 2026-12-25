@@ -9,7 +9,8 @@
 #     $app.On('count.up', { param($data, $app) $app.Set('count', $app.Get('count') + 1) })
 #     $app.Run()
 #
-# Version 0.8.0
+# Version 0.9.0
+# 0.9.0 - long runs: StartRun hands objects of the script over as table rows, if asked to
 # 0.8.0 - long runs: output and warnings of the script are in the log too
 # 0.7.1 - unchanged files of the page are not sent again (ETag, status 304)
 # 0.7.0 - foreign pages cannot show the window in a frame; FrameAncestors names exceptions
@@ -33,6 +34,7 @@ $script:MaxMessage = 1MB   # renderer messages are small; anything bigger is ref
 $script:MaxRows = 1000
 $script:SendTimeoutMs = 5000
 $script:RunLines = 200          # log lines of a long run kept in the state
+$script:RunColumns = 30         # columns of the table made from the objects of a long run
 $script:RunGraceSeconds = 10    # a cancelled run gets this long before it is stopped hard
 $script:Mime = @{ '.html' = 'text/html'; '.js' = 'text/javascript'; '.css' = 'text/css'; '.json' = 'application/json'
     '.svg' = 'image/svg+xml'; '.png' = 'image/png'; '.woff2' = 'font/woff2'; '.md' = 'text/markdown' }
@@ -472,6 +474,15 @@ class UikitApp {
     # if a run in this area is still going or the application is ending. Call it from a handler:
     # before Run() nothing catches Ctrl+C, which would then kill the script and leave pwsh hanging.
     [bool] StartRun([string]$area, [string]$scriptPath, [System.Collections.IDictionary]$params, [string]$cancelFile) {
+        return $this.StartRun($area, $scriptPath, $params, $cancelFile, 0)
+    }
+
+    # $maxRows > 0: objects with properties do not go to the log. The handler '<area>.ended' gets them
+    # in $data, also those of a run that failed: rows (at most $maxRows; @{ nr; c1; c2 ... }, numbers stay
+    # numbers, dates become sortable text), columns (key, title, align for a table element; at most 30),
+    # omitted (names of the properties beyond that) and total (number of objects; after a hard stop only
+    # those that arrived).
+    [bool] StartRun([string]$area, [string]$scriptPath, [System.Collections.IDictionary]$params, [string]$cancelFile, [int]$maxRows) {
         if (-not $area) { throw 'area must not be empty' }
         # Stopped: Close() waits for all runs, a new one from an '.ended' handler would hold it up
         if ($this.Stopped -or $this.Runs.ContainsKey($area)) { return $false }
@@ -488,24 +499,72 @@ class UikitApp {
         $shell = [powershell]::Create()
         $shell.Runspace = $space
         $null = $shell.AddScript({
-                param($folder, $path, $params)
+                param($folder, $path, $params, $maxRows)
                 Set-Location -LiteralPath $folder
                 $PSStyle.OutputRendering = 'PlainText'   # no colour codes in the log
                 $last = [object[]]::new(1)
-                # as log lines already here, so that they keep their order with Write-Host
+                if (-not $maxRows) {
+                    # as log lines already here, so that they keep their order with Write-Host
+                    & $path @params 3>&1 | ForEach-Object {
+                        if ($_ -is [System.Management.Automation.WarningRecord]) { Write-Host "WARNING: $_" } else { $last[0] = $_; $_ }
+                    } | Out-String -Stream | ForEach-Object { Write-Host $_ }
+                    # $? is false after 'exit <not 0>'; $LASTEXITCODE alone may come from a program the script called
+                    $code = if ($?) { 0 } else { [int]$LASTEXITCODE }
+                    return [pscustomobject]@{ Result = "$($last[0])"; ExitCode = $code }
+                }
+
+                # The same, but an object with properties leaves as one flat array: name, value, name, value ...
+                $total = @(0)
+                $invariant = [cultureinfo]::InvariantCulture
+                $text = { Out-String -Stream | ForEach-Object { Write-Host $_ } }.GetSteppablePipeline()
+                $text.Begin($true)
                 & $path @params 3>&1 | ForEach-Object {
-                    if ($_ -is [System.Management.Automation.WarningRecord]) { Write-Host "WARNING: $_" } else { $last[0] = $_; $_ }
-                } | Out-String -Stream | ForEach-Object { Write-Host $_ }
-                # $? is false after 'exit <not 0>'; $LASTEXITCODE alone may come from a program the script called
+                    if ($_ -is [System.Management.Automation.WarningRecord]) { Write-Host "WARNING: $_"; return }
+                    $properties = @()
+                    if ($null -ne $_ -and $_ -isnot [ValueType] -and $_ -isnot [System.Collections.IEnumerable] -and
+                        $_ -isnot [System.Management.Automation.ErrorRecord] -and $_ -isnot [System.Management.Automation.InformationRecord] -and
+                        $_ -isnot [System.Management.Automation.InformationalRecord] -and
+                        $_.PSObject.BaseObject.GetType().Namespace -ne 'Microsoft.PowerShell.Commands.Internal.Format') {   # Format-Table
+                        $shown = $_.PSStandardMembers.DefaultDisplayPropertySet.ReferencedPropertyNames
+                        $properties = @(if ($shown) { foreach ($name in $shown) { $_.PSObject.Properties[$name] } } else { $_.PSObject.Properties })
+                    }
+                    if ($properties.Count -eq 0) { $last[0] = $_; $text.Process($_); return }
+                    $total[0]++
+                    if ($total[0] -gt $maxRows) { return }
+                    $row = [System.Collections.Generic.List[object]]::new()
+                    foreach ($property in $properties) {
+                        $value = $null
+                        try {
+                            $value = $property.Value
+                            if ($null -eq $value) { }
+                            elseif ($value -is [string]) { $value = "$value" }   # without what Get-Content and others attach to it
+                            elseif ($value -is [DateTime] -or $value -is [DateTimeOffset]) { $value = $value.ToString('yyyy-MM-dd HH:mm:ss', $invariant) }
+                            elseif ($value -is [DateOnly]) { $value = $value.ToString('yyyy-MM-dd', $invariant) }
+                            elseif ($value -is [ValueType]) {
+                                # numbers stay numbers as far as the page can hold them exactly (2^53)
+                                $number = $value -isnot [enum] -and [int][Type]::GetTypeCode($value.GetType()) -in 5..15 -and
+                                    [Math]::Abs([double]$value) -le 9007199254740992
+                                if (-not $number) { $value = "$value" }
+                            } elseif ($value -is [System.Collections.IDictionary]) {
+                                $value = "@{$(@(foreach ($entry in $value.GetEnumerator()) { "$($entry.Key)=$($entry.Value)" }) -join '; ')}"
+                            } elseif ($value -is [System.Collections.IEnumerable]) { $value = @(foreach ($entry in $value) { "$entry" }) -join ', ' }
+                            else { $value = "$value" }
+                        } catch { $value = $null }   # a property that cannot be read is empty, as in the console
+                        $row.Add($property.Name)
+                        $row.Add($value)
+                    }
+                    , $row.ToArray()
+                }
                 $code = if ($?) { 0 } else { [int]$LASTEXITCODE }
-                [pscustomobject]@{ Result = "$($last[0])"; ExitCode = $code }
-            }.ToString()).AddArgument((Get-Location -PSProvider FileSystem).ProviderPath).AddArgument($file).AddArgument($params)
+                $text.End()
+                [pscustomobject]@{ Result = "$($last[0])"; ExitCode = $code; Total = $total[0] }
+            }.ToString()).AddArgument((Get-Location -PSProvider FileSystem).ProviderPath).AddArgument($file).AddArgument($params).AddArgument($maxRows)
         $nothing = [System.Management.Automation.PSDataCollection[psobject]]::new()
         $nothing.Complete()
         $output = [System.Management.Automation.PSDataCollection[psobject]]::new()
         $this.Runs[$area] = @{ Process = $process; Space = $space; Shell = $shell; Output = $output; Handle = $shell.BeginInvoke($nothing, $output)
             CancelFile = $cancelFile; StopAt = $null; KillAt = $null; Info = 0; Errors = 0; Progress = 0
-            Nr = 0; Log = [System.Collections.Generic.List[object]]::new() }
+            Nr = 0; Log = [System.Collections.Generic.List[object]]::new(); MaxRows = $maxRows }
         $this.Update([ordered]@{ "$area.running" = $true; "$area.phase" = 'running'; "$area.percent" = $null; "$area.status" = ''
                 "$area.log" = @(); "$area.last" = $null; "$area.result" = ''; "$area.exit_code" = $null })
         $this.Log('INFO', "run ${area}: started $file")
@@ -571,9 +630,15 @@ class UikitApp {
                     $news["$area.status"] = $record.StatusDescription
                 }
             }
+            $data = @{}
             if ($ended) {
                 $outcome = $null
                 if ($run.Output.Count -gt 0) { $outcome = $run.Output[$run.Output.Count - 1] }
+                if ($outcome -is [System.Collections.IList]) { $outcome = $null }   # a row: the script did not get to its end
+                if ($run.MaxRows -gt 0) {
+                    $data = [UikitApp]::RunTable($run.Output.ReadAll())
+                    if ($null -ne $outcome) { $data['total'] = $outcome.Total }
+                }
                 $phase = 'done'
                 if ("$($end.State)" -eq 'Stopped' -or ($dead -and $null -ne $run.StopAt)) { $phase = 'stopped' }
                 elseif ($null -eq $outcome -or $outcome.ExitCode -ne 0) { $phase = 'failed' }
@@ -601,10 +666,43 @@ class UikitApp {
             if ($news.Count -gt 0) { $this.Update($news) }
             if ($ended -and $this.Handlers.ContainsKey("$area.ended")) {
                 $handler = $this.Handlers["$area.ended"]
-                try { $null = & $handler @{} $this }
+                try { $null = & $handler $data $this }
                 catch { $this.Log('ERROR', "handler for '$area.ended' failed: $($_ | Out-String)$($_.ScriptStackTrace)") }
             }
         }
+    }
+
+    # The flat arrays (name, value, name, value ...) of a run as rows and columns of a table.
+    hidden static [hashtable] RunTable([object]$entries) {
+        $known = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+        $columns = [System.Collections.Generic.List[object]]::new()
+        $omitted = [System.Collections.Generic.List[string]]::new()
+        $rows = [System.Collections.Generic.List[object]]::new()
+        foreach ($entry in $entries) {
+            if ($entry -isnot [System.Collections.IList]) { continue }   # the outcome
+            $row = @{ nr = $rows.Count + 1 }
+            for ($i = 0; $i -lt $entry.Count; $i += 2) {
+                $name = [string]$entry[$i]
+                $value = $entry[$i + 1]
+                $column = $null
+                if (-not $known.TryGetValue($name, [ref]$column)) {
+                    if ($columns.Count -lt $script:RunColumns) {
+                        # the template must not read the name as a {placeholder} or an @translation
+                        $title = ($name -replace '\{(!?[A-Za-z_][A-Za-z0-9_.]*)\}', '{ $1 }') -replace '^@', ' @'
+                        $column = @{ key = "c$($columns.Count + 1)"; title = $title; align = '' }
+                        $columns.Add($column)
+                    } else { $omitted.Add($name) }
+                    $known[$name] = $column
+                }
+                if ($null -eq $column) { continue }
+                $row[$column.key] = $value
+                if ($null -eq $value) { continue }
+                if ($value -is [string]) { $column.align = 'start' } elseif (-not $column.align) { $column.align = 'end' }
+            }
+            $rows.Add($row)
+        }
+        foreach ($column in $columns) { if (-not $column.align) { $column.align = 'start' } }
+        return @{ rows = $rows.ToArray(); columns = $columns.ToArray(); omitted = $omitted.ToArray(); total = $rows.Count }
     }
 
     # ---- handlers ---------------------------------------------------------------------

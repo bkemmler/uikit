@@ -599,6 +599,18 @@ To end cleanly on Cancel the script needs one line in its loop:
 `if (Test-Path -LiteralPath $CancelFile) { break }`. Without a cancel file (leave out the last
 argument) Cancel stops the script hard.
 
+**Objects as table rows** (since library version 0.9.0), only if asked for with a fifth argument, the
+highest number of rows: `$app.StartRun('run', $script, $params, '', 5000)`. Objects with properties
+then no longer go to the log. The handler `run.ended` gets them in `$data`, also after an error or a
+cancel (after a hard stop the last ones may be missing); the library puts nothing of it into the state.
+
+| In `$data` | Content |
+|---|---|
+| `rows` | `@{ nr = 1; c1 = …; c2 = … }` per object, in the order of the script. Numbers stay numbers, dates are `2026-12-25 14:30:00`, lists are joined by commas. |
+| `columns` | `@{ key = 'c1'; title = …; align = 'start' or 'end' }`: the default display properties of the type, otherwise all properties, at most 30. |
+| `omitted` | Names of the properties beyond 30. |
+| `total` | Number of all objects, more than `rows` if the limit was reached. |
+
 **Template**, to copy. It works with both libraries:
 
 ```json
@@ -938,7 +950,7 @@ pwsh -NoProfile -File powershell/Start-UikitCatalog.ps1
 | `RefreshRows(id)`, `Notify(text[, level[, timeout]])` | As in the Python library. |
 | `NotifyDesktop(text, level, event)` | See "Messages of the desktop"; `''` as event: a click does nothing. |
 | `SetLang(lang)`, `SetMode(mode)`, `Load()`, `Load(doc)` | Switch language or light/dark, or re-read template, theme and texts. |
-| `StartRun(area, script, params[, cancelFile])`, `CancelRun(area)` | Run a script in its own process with progress, log and result in the window, or stop it. See "Long runs". |
+| `StartRun(area, script, params[, cancelFile[, maxRows]])`, `CancelRun(area)` | Run a script in its own process with progress, log and result in the window, or stop it. See "Long runs". |
 | `Start()`, `Url`, `Step(timeoutMs)`, `Run()`, `Run($false)`, `Close()` | `Run` blocks until `Close()` or until the native window ends; `Run($false)` prints the address instead of opening the browser. `Close` cancels long runs first. |
 
 `Find-UikitNative` returns the path of the native display program or `$null`. Full help:
@@ -1309,6 +1321,23 @@ hand or create the form again; existing files are replaced only after a question
   can end in good order, let it look for a file in its loop and enter that file as `$cancelFile` in
   the start script.
 - `$targetScript` in the start script is the path to your script, relative to the start script.
+- **Result as a table** (since 0.28.0): objects the script returns stand under `Result`, with sorting, a
+  filter and `Save as CSV`; texts stay in the `Log`. The rows appear when the script has ended.
+  - The columns are the ones PowerShell shows by default for the type, otherwise all properties, at
+    most 30; what is left out is named. For other columns end the script with `Select-Object`.
+    `Format-Table` and similar make text, which goes to the log.
+  - At most 5,000 rows, also in the CSV file; the window names the total. `$maxRows` in the start
+    script changes the limit, `0` sends the objects to the log as before.
+  - After an error or a cancel the rows so far stay there, marked as incomplete. The next start
+    empties the table.
+  - Everything the script returns is visible to everybody who has the window open, secrets too.
+- **`Show command`** (since 0.28.0) shows the call with the current values for the PowerShell console,
+  to select and copy.
+  - Passwords and fields whose name sounds like a secret are not in it: the command asks for them
+    (`Read-Host`, `Get-Credential`). **A secret in a field with an ordinary name stands there in
+    plain text.**
+  - Password fields of the window are empty afterwards; fill them in again before `Start`.
+- Forms made before 0.28.0 stay as they are; create the form again to get the table and the command.
 - **Values of the last run** (since 0.27.0): when the script starts, the form saves text, number, date,
   selection and list fields as `<Name>.last.json` next to the start script and fills them in at the
   next start; a line above the fields says so. `Reset` brings back the defaults of all fields, empties

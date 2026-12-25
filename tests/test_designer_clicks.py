@@ -448,7 +448,9 @@ class DesignerClickTest(unittest.TestCase):
     def test_a_form_from_a_script_remembers_and_resets(self):
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder, True)
-        folder.joinpath("tool.ps1").write_text("param([string]$Site = 'none', [securestring]$Pin, [switch]$WhatIf)\n'ran'", encoding="utf-8")
+        folder.joinpath("tool.ps1").write_text(
+            "param([string]$Site = 'none', [securestring]$Pin, [switch]$WhatIf)\n'ran'\n"
+            "foreach ($n in 10, 9, 100) { [pscustomobject]@{ Name = \"n$n\"; Size = $n } }", encoding="utf-8")
         self.d = designer_app.Designer(folder)
         self.d.start()
         self.addCleanup(self.d.close)
@@ -488,6 +490,31 @@ class DesignerClickTest(unittest.TestCase):
         until(lambda: "Done." in self.ff.texts(".uk-text"), "the run")
         until(lambda: (folder / "tool.last.json").exists(), "the file")
         self.assertEqual(json.loads((folder / "tool.last.json").read_text(encoding="utf-8")), {"Site": "Bonn"})
+
+        # the window has jumped to the objects of the script
+        def cells(column):
+            return self.ff.js("return [...document.querySelectorAll('.tabulator-cell')].filter((c) => c.checkVisibility() && "
+                              "c.getAttribute('tabulator-field') === arguments[0]).map((c) => c.textContent)", column)
+
+        until(lambda: cells("c2") == ["10", "9", "100"], "the result")
+        for want in (["9", "10", "100"], ["100", "10", "9"]):
+            self.ff.js("for (const h of document.querySelectorAll('.tabulator-col')) h.classList.toggle('wanted-col', "
+                       "h.getAttribute('tabulator-field') === 'c2')")
+            self.ff.click(".wanted-col")
+            until(lambda: cells("c2") == want, f"sorted {want}")
+        self.ff.js("[...document.querySelectorAll('wa-input')].find((i) => i.label === 'Filter' || i.textContent.includes('Filter')).id = 'filter'")
+        self.ff.click("#filter")
+        self.ff.type("n9")
+        until(lambda: cells("c1") == ["n9"], "the filter")
+
+        write(pin, "1234")
+        button("Show command")
+        area = "wa-dialog[open] wa-textarea"
+        until(lambda: self.ff.visible(area), "the command")
+        self.assertTrue(value(area).endswith("tool.ps1' -Site 'Bonn' -Pin (Read-Host 'Pin' -AsSecureString) -WhatIf"), value(area))
+        button("Close")
+        until(lambda: not self.ff.visible(area), "the dialog is closed")
+        self.assertEqual(value(pin), "")
         proc.kill()
         proc.wait()
 

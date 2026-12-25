@@ -500,22 +500,44 @@ $given | ConvertTo-Json -Compress
 
         def ended():
             self.until_state(c, state, lambda s: s["run"]["running"])
-            self.until_state(c, state, lambda s: not s["run"]["running"] and s["run"]["phase"] in ("done", "failed", "stopped", "cancelled"))
+            self.until_state(c, state, lambda s: not s["run"]["running"] and s["result"]["note"])
             return state["run"]
+
+        def command():
+            """What the shown command hands to the script; the prompts are answered with the same secrets."""
+            event("command.show", secrets=secrets)
+            self.until_state(c, state, lambda s: s["ui"]["command"])
+            event("command.close")
+            self.until_state(c, state, lambda s: not s["ui"]["command"])
+            self.assertNotIn("p'w", json.dumps([state["form"], state["ui"]]))  # the script itself prints it into the log
+            call = self.dir / "call.ps1"
+            call.write_text("""$pw = "p'w ``$x"
+function Read-Host { param($Prompt, [switch]$AsSecureString) ConvertTo-SecureString $pw -AsPlainText -Force }
+function Get-Credential { param($Message, $UserName) [pscredential]::new($UserName, (ConvertTo-SecureString q -AsPlainText -Force)) }
+""".replace("``", "`") + state["ui"]["command_text"], encoding="utf-8")
+            done = subprocess.run([shutil.which("pwsh"), "-NoProfile", "-File", str(call)], capture_output=True, encoding="utf-8", timeout=60)
+            return json.loads(done.stdout.strip().splitlines()[-1])
 
         secrets = {"secret_secret": "p'w $x", "secret_login": "q"}
         change(Name="it's \"$HOME\"")
         event("run.start", secrets=secrets)  # no level chosen: refused
+        event("command.show", secrets=secrets)
         change(Level="High", Items="one\n\n two\r\n", Login="ada", Path="p", Count=None)
         event("run.start", secrets=secrets)
         run = ended()
         self.assertEqual(run["phase"], "done", run)
-        self.assertEqual(json.loads(run["result"]), {
+        given = json.loads(run["result"])
+        self.assertEqual(given, {
             "Name": "it's \"$HOME\"", "Day": "2026-01-05", "Level": "High", "Items": ["one", " two"], "Secret": "p'w $x",
             "Login": "ada/q", "Flag": True, "Path": "p", "Modus": "Automatic", "DebugMode": True, "Confirm": False})
         self.assertIn("WARNING: careful", [row["line"] for row in run["log"]])
+        self.assertEqual((state["ui"]["command"], state["ui"]["tab"], state["result"]["note"]), (False, 0, "The script returned no objects."))
+        self.assertEqual(command(), given)
 
         change(DebugMode=False, Flag=False, Extra=True, Since="2026-02-03", Guard="off", Login="", Items="", Count=7)
+        for name in ("DebugMode", "Login", "Items"):
+            del given[name]
+        self.assertEqual(command(), {**given, "Count": 7, "Since": "2026-02-03", "Guard": "off", "Flag": False, "Extra": True})
         event("run.start", secrets=secrets)
         self.until_state(c, state, lambda s: s["ui"]["confirm"])
         event("confirm.no")
@@ -603,6 +625,68 @@ $given | ConvertTo-Json -Compress
         text = log.read_text(encoding="utf-8")
         self.assertIn("[WARN] uikit: the values of the last run cannot be read", text)
         self.assertIn("[WARN] uikit: the values of this run cannot be remembered", text)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7 (pwsh) is not installed")
+    def test_the_objects_of_a_script_become_a_table(self):
+        script = self.target("""param([string]$Kind, [string]$ApiKey, [string[]]$Tokens, [switch]$Fast, [bool]$Flag)
+            if ($Kind -eq 'text') { 'only text'; return }
+            foreach ($n in 10, 9, 100) { [pscustomobject]@{ Name = "n$n"; '{ui.tab}' = $n } }
+            if ($Kind -eq 'broken') { throw 'no more' }""", "tool.ps1")
+        self.assertEqual(self.post("/api/from-script", script=script.name, name="tool", set="")[0], 200)
+        start = self.dir / "Start-Tool.ps1"
+        text = start.read_text(encoding="utf-8")
+        self.assertIn("$maxRows = 5000 ", text)
+        start.write_text(text.replace("$maxRows = 5000 ", "$maxRows = 2 "), encoding="utf-8")
+        _proc, c, init = self.started([shutil.which("pwsh"), "-NoProfile", "-File", str(start), "-NoBrowser", "-LogPath", str(self.dir / "x.log")])
+        c.sock.settimeout(30)
+        state, built = init["state"], []
+
+        def recv(real=c.recv):
+            message = real()
+            if message["type"] == "init":
+                built.append(message)
+            return message
+        c.recv = recv
+
+        def run(kind):
+            c.send({"type": "change", "path": "form.Kind", "value": kind})
+            c.send({"type": "event", "name": "run.start", "data": {}})
+            self.until_state(c, state, lambda s: s["run"]["running"])
+            self.until_state(c, state, lambda s: s["result"]["note"] == "" and s["ui"]["tab"] == 0)
+            self.assertEqual(state["result"]["rows"], [])
+            self.until_state(c, state, lambda s: not s["run"]["running"] and s["result"]["note"])
+            return state["run"]["phase"], state["ui"]["tab"], state["result"]["note"], [row["c1"] for row in state["result"]["rows"]]
+
+        def sort(key, way):
+            c.send({"type": "change", "path": "result.view", "value": {"sort": {"key": key, "dir": way}}})
+            state["result"]["view"] = {"sort": {"key": key, "dir": way}}
+            c.send({"type": "event", "name": "result.sort", "data": {"key": key, "dir": way}})
+
+        self.assertEqual(run("text"), ("done", 0, "The script returned no objects.", []))
+        self.assertEqual(built, [])
+        self.assertEqual(run("rows"), ("done", 1, "2 of 3 rows, also in the CSV.", ["n10", "n9"]))
+        self.assertEqual(len(built), 1)  # the columns are new
+        self.assertIn('"title": "{ ui.tab }"', json.dumps(built[0]["template"]))
+        self.assertNotIn("n10", "".join(row["line"] for row in state["run"]["log"]))
+        sort("c2", "asc")  # by value: 9 before 10
+        self.until_state(c, state, lambda s: [row["c2"] for row in s["result"]["rows"]] == [9, 10])
+        sort("c2", "none")
+        self.until_state(c, state, lambda s: [row["c2"] for row in s["result"]["rows"]] == [10, 9])
+        sort("c2", "asc")
+        self.until_state(c, state, lambda s: [row["c2"] for row in s["result"]["rows"]] == [9, 10])
+        phase, tab, note, names = run("broken")  # the sorting stays, the window does not jump
+        self.assertEqual((phase, tab, names), ("failed", 0, ["n9", "n10"]))
+        self.assertTrue(note.startswith("Incomplete: the script did not finish."), note)
+        self.assertEqual(len(built), 1)
+
+        for key, value in (("ApiKey", "s3cret"), ("Tokens", "s3cret\nb"), ("Fast", True), ("Flag", True)):
+            c.send({"type": "change", "path": f"form.{key}", "value": value})
+        c.send({"type": "event", "name": "command.show", "data": {}})
+        self.until_state(c, state, lambda s: s["ui"]["command"])
+        self.assertEqual(state["ui"]["command_text"].split("tool.ps1' ")[1],
+                         "-Kind 'broken' -ApiKey (Read-Host 'ApiKey' -MaskInput) "
+                         "-Tokens ((Read-Host 'Tokens, separated by commas' -MaskInput) -split '\\s*,\\s*') -Fast -Flag:$true")
+        self.assertNotIn("ERROR", (self.dir / "x.log").read_text(encoding="utf-8"))
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7 (pwsh) is not installed")
     def test_a_script_without_dry_run_or_parameters_starts_unasked(self):

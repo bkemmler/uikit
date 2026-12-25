@@ -367,6 +367,11 @@ try {
         deaf = 'Write-Host ready; try { Start-Sleep -Seconds 120 } finally { Set-Content -LiteralPath "$PSCommandPath.pending" -Value left }'
         stuck = 'Write-Host ready; try { Start-Sleep -Seconds 120 } finally { [System.Threading.Thread]::Sleep(120000) }'
         dies = 'Stop-Process -Id $PID -Force'
+        objects = '"before"; [pscustomobject]@{ Name = "a"; Size = 10; When = [datetime]"2026-12-25 14:30:00"; "{x}" = 1, 2 }
+            Write-Warning careful; [pscustomobject]@{ name = "b"; Size = 9.5; Extra = @{ k = "v" }; Big = [long]::MaxValue }
+            Get-Item -LiteralPath $PSCommandPath; @{ hash = 1 }; "x" | Format-Table; "after"; [pscustomobject]@{ Name = "beyond" }'
+        wide = '$o = [ordered]@{}; foreach ($i in 1..32) { $o["p$i"] = $i }; [pscustomobject]$o; throw "broke"'
+        endless = '[pscustomobject]@{ A = 1 }; Write-Host ready; Start-Sleep -Seconds 120'
     }
     foreach ($name in $scripts.Keys) { Set-Content -LiteralPath (Join-Path $folder "$name.ps1") -Value $scripts[$name] }
     $path = { param($name) Join-Path $folder "$name.ps1" }
@@ -418,6 +423,29 @@ try {
     $lines = @($script:app.Get('jobs.output.log') | ForEach-Object { "$($_['line'])".Trim() } | Where-Object { $_ })
     Assert-Equal $lines @('one', 'two', 'WARNING: three', 'Name Size', '---- ----', 'four    5', ('x' * 300), '6') 'output and warnings are in the log, in order'
     Assert-Equal $script:app.Get('jobs.output.result') '6' 'the result stays the last output'
+
+    # objects as rows, on request
+    $script:tables = @{}
+    foreach ($name in 'objects', 'wide', 'endless') {
+        $script:app.On("jobs.$name.ended", { param($data, $app) $script:tables[$name] = $data }.GetNewClosure())
+        $null = $script:app.StartRun("jobs.$name", (& $path $name), [ordered]@{}, '', 3)
+    }
+    $null = Wait-State 'jobs.endless.last' 1
+    $null = $script:app.CancelRun('jobs.endless')
+    foreach ($name in 'objects', 'wide', 'endless') { $null = Wait-State "jobs.$name.running" $false }
+    $table = $script:tables['objects']
+    Assert-Equal @($table['columns'] | ForEach-Object { "$($_['key']) $($_['title']) $($_['align'])" }) @('c1 Name start', 'c2 Size end',
+        'c3 When start', 'c4 { x } start', 'c5 Extra start', 'c6 Big start', 'c7 LastWriteTime start', 'c8 Length end') 'columns: all properties in order, of a file those the console shows'
+    Assert-Equal @($table['rows'][0]['c1'], $table['rows'][0]['c2'], $table['rows'][0]['c3'], $table['rows'][0]['c4']) @('a', 10, '2026-12-25 14:30:00', '1, 2') 'values of the first row'
+    Assert-Equal @($table['rows'][1]['c1'], $table['rows'][1]['c2'], $table['rows'][1]['c5'], $table['rows'][1]['c6']) @('b', 9.5, '@{k=v}', '9223372036854775807') 'values of the second row'
+    Assert-Equal @($table['rows'].Count, $table['rows'][2]['nr'], $table['rows'][2]['c1'], $table['total'], $table['omitted'].Count) @(3, 3, 'objects.ps1', 4, 0) 'no more rows than asked for, and the number of all'
+    $lines = @($script:app.Get('jobs.objects.log') | ForEach-Object { "$($_['line'])".Trim() } | Where-Object { $_ })
+    Assert-Equal @($lines[0], ($lines -contains 'WARNING: careful'), ($lines -contains 'hash 1' -or ($lines -match '^hash\s+1$').Count -eq 1), $lines[-1], ($lines -match 'beyond').Count) @('before', $true, $true, 'after', 0) 'texts and dictionaries stay in the log'
+    Assert-Equal @($script:app.Get('jobs.objects.result'), $script:app.Get('jobs.objects.phase')) @('after', 'done') 'the result is the last text'
+    $table = $script:tables['wide']
+    Assert-Equal @($script:app.Get('jobs.wide.phase'), $table['columns'].Count, "$($table['omitted'])", $table['rows'][0]['c30'], $table['total']) @('failed', 30, 'p31 p32', 30, 1) 'at most 30 columns; a failed run keeps its rows'
+    Assert-Equal @($script:app.Get('jobs.endless.phase'), $script:tables['endless']['rows'].Count, $script:app.Get('jobs.endless.exit_code')) @('stopped', 1, $null) 'a stopped run keeps its rows'
+
     $null = Wait-State 'jobs.code.running' $false
     $run = $script:app.Get('jobs.code')
     Assert-Equal @($run['phase'], $run['percent'], $run['status'], $run['result'], $run['exit_code']) @('failed', 0, 'how long?', 'partial.csv', 3) 'exit code not 0: failed'

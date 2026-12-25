@@ -43,6 +43,70 @@ REMEMBER = """
         catch { $app.Log('WARN', "the values of this run cannot be remembered: $($_.Exception.Message)") }
     }"""
 
+# Generated for every form, below Get-TargetParameter.
+RESULT = r"""
+    # The objects of a run in the table "result". Other columns than before: the window is built again with them.
+    function Show-Result {
+        param($app, $data)
+        if (-not $data.Count) { return }   # $maxRows is 0
+        $rows = $data['rows']
+        $done = $app.Get('run.phase') -eq 'done'
+        $number = { $args[0].ToString('N0', [cultureinfo]::InvariantCulture) }
+        $notes = @(
+            if (-not $done) { 'Incomplete: the script did not finish.' }
+            if ($data['total'] -gt $rows.Count) { "$(& $number $rows.Count) of $(& $number $data['total']) rows, also in the CSV." }
+            elseif ($rows.Count) { "Rows: $(& $number $rows.Count)." }
+            else { 'The script returned no objects.' }
+            if ($data['omitted'].Count) { "Columns left out: $($data['omitted'] -join ', ')." })
+        $table = Find-Element $app.Template['root'] 'result'
+        if ($data['columns'].Count -and $table) {
+            $describe = { "$($_['key']) $($_['align']) $($_['title'])" }
+            if (Compare-Object @($table['columns'] | ForEach-Object $describe) @($data['columns'] | ForEach-Object $describe) -CaseSensitive) {
+                $table['columns'] = @(foreach ($column in $data['columns']) { $column + @{ sortable = $true } })
+                $app.Set('result.view', @{})   # sorting and widths belong to the old columns
+                $app.Load($app.Template)
+            }
+        }
+        $news = @{ 'result.rows' = @(Get-SortedRow $rows $app.Get('result.view.sort')); 'result.note' = $notes -join ' ' }
+        if ($done -and $rows.Count) { $news['ui.tab'] = 1 }
+        $app.Update($news)
+    }
+
+    function Find-Element {
+        param($node, $id)
+        if ($node['id'] -eq $id) { return $node }
+        foreach ($child in $node['children']) { Find-Element $child $id }
+    }
+
+    function Get-SortedRow {
+        param($rows, $sort)
+        $key = 'nr'   # the order of the script
+        if ($sort -and $sort['dir'] -in 'asc', 'desc') { $key = $sort['key'] }
+        $rows | Sort-Object -Property @{ Expression = { $_[$key] }; Descending = $key -ne 'nr' -and $sort['dir'] -eq 'desc' }, @{ Expression = { $_['nr'] } }
+    }
+
+    # The call for the console. It asks for passwords and for the parameters in $asked, whose names sound like a secret.
+    function Get-CommandText {
+        param($params)
+        $asked = @(__ASKED__)
+        $booleans = @(__BOOLEANS__)   # no switches: they need their value
+        $quote = { "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent("$($args[0])") + "'" }
+        $text = "& $(& $quote ([System.IO.Path]::GetFullPath($targetScript)))"
+        foreach ($entry in $params.GetEnumerator()) {
+            $value = $entry.Value
+            $name = & $quote $entry.Key
+            $text += " -$($entry.Key)"
+            if ($value -is [securestring]) { $text += " (Read-Host $name -AsSecureString)" }
+            elseif ($value -is [pscredential]) { $text += " (Get-Credential -Message $name -UserName $(& $quote $value.UserName))" }
+            elseif ($value -is [bool]) { if (-not $value -or $entry.Key -in $booleans) { $text += ":`$$value".ToLowerInvariant() } }
+            elseif ($entry.Key -in $asked -and $value -is [array]) { $text += " ((Read-Host '$($entry.Key), separated by commas' -MaskInput) -split '\s*,\s*')" }
+            elseif ($entry.Key -in $asked) { $text += " (Read-Host $name -MaskInput)" }
+            elseif ($value -is [array] -or $value -is [string]) { $text += " $(@($value | ForEach-Object { & $quote $_ }) -join ', ')" }
+            else { $text += " $value" }
+        }
+        return $text
+    }"""
+
 
 class Refused(Exception):
     """Not possible; the text is the reason for the user."""
@@ -111,6 +175,8 @@ def build(info, chosen, title, script, quoted):
     dry = min((p["name"] for p in fields if p["kind"] == "switch" and p["name"].lower() in ("debugmode", "whatif")),
               key=str.lower, default=None)
     children, form, fixed, passed, checks, remember, secret = [], {}, [], [], [], [], False
+    asked = [f"'{p['name']}'" for p in fields if p["kind"] != "switch" and SECRET.search(p["name"])]
+    booleans = [f"'{p['name']}'" for p in fields if p["kind"] == "switch" and "switch" not in p.get("type", "switch").lower()]
     idle = {"enabled": "{!run.running}"}
 
     for nr, p in enumerate(fields, 1):
@@ -196,34 +262,55 @@ def build(info, chosen, title, script, quoted):
         {"type": "row", "gap": "s", "children": [
             {"type": "button", "text": "Start", "variant": "primary", "on_click": "run.start", "validate": True, **idle},
             *([{"type": "button", "text": "Reset", "on_click": "form.reset", **idle}] if form else []),
-            {"type": "button", "text": "Cancel", "variant": "danger", "on_click": "run.cancel", "enabled": "{run.running}"}]},
+            {"type": "button", "text": "Cancel", "variant": "danger", "on_click": "run.cancel", "enabled": "{run.running}"},
+            {"type": "button", "text": "Show command", "on_click": "command.show", "validate": True, **idle},
+            when_phase("cancelling", "Stopping \u2026"),
+            when_phase("done", "Done."),
+            when_phase("cancelled", "Cancelled."),
+            when_phase("failed", "Failed: see the log."),
+            when_phase("stopped", "Stopped. Work may be left half done."),
+            {"type": "text", "text": "Exit code: {run.exit_code}", "visible": "{run.exit_code}"}]},
         {"type": "progress", "value": "{run.percent}", "label": "{run.status}"},
-        when_phase("cancelling", "Stopping \u2026"),
-        when_phase("done", "Done."),
-        when_phase("cancelled", "Cancelled."),
-        when_phase("failed", "Failed: see the log."),
-        when_phase("stopped", "Stopped. Work may be left half done."),
-        {"type": "text", "text": "Result: {run.result}", "visible": "{run.result}"},
-        {"type": "text", "text": "Exit code: {run.exit_code}", "visible": "{run.exit_code}"},
-        {"type": "table", "id": "log", "label": "Log", "grow": 1, "rows": "{run.log}", "row_key": "nr", "selected": "{run.last}",
-         "columns": [{"key": "line", "title": "Log (last 200 lines)"}]},
+        {"type": "tabs", "grow": 1, "value": "{ui.tab}", "children": [
+            {"type": "tab", "title": "Log", "children": [
+                {"type": "text", "text": "Last output: {run.result}", "visible": "{run.result}"},
+                {"type": "table", "id": "log", "label": "Log", "grow": 1, "rows": "{run.log}", "row_key": "nr", "selected": "{run.last}",
+                 "columns": [{"key": "line", "title": "Log (last 200 lines)"}]}]},
+            {"type": "tab", "title": "Result", "children": [
+                {"type": "row", "gap": "s", "children": [
+                    {"type": "input", "label": "Filter", "value": "{result.filter}", "live": True, "grow": 1},
+                    {"type": "button", "text": "Save as CSV", "csv": "result", "enabled": "{result.rows}"}]},
+                {"type": "text", "style": "muted", "text": "{result.note}", "visible": "{result.note}"},
+                {"type": "table", "id": "result", "label": "Result", "grow": 1, "rows": "{result.rows}", "row_key": "nr",
+                 "filter": "{result.filter}", "view": "{result.view}", "on_sort": "result.sort",
+                 "columns": [{"key": "c1", "title": "Result"}]}]}]},
     ]
-    dialogs = [dialog("stop", "Stop the script?", "The script is stopped at once. Work may be left half done.", "Stop")]
+    dialogs = [dialog("stop", "Stop the script?", "The script is stopped at once. Work may be left half done.", "Stop"),
+               {"type": "dialog", "id": "command", "title": "Command", "open": "{ui.command}", "on_close": "command.close", "children": [
+                   {"type": "input", "kind": "multiline", "rows": 6, "label": "For the PowerShell console", "value": "{ui.command_text}"},
+                   {"type": "text", "style": "muted", "text":
+                    "It asks for passwords and for fields whose name sounds like a secret. A secret in any other field stands here in plain text."
+                    + (" The password fields of the window are empty again: fill them in before Start." if secret else "")},
+                   {"type": "button", "text": "Close", "on_click": "command.close", "default": True}]}]
     if dry:
         dialogs.insert(0, dialog("confirm", f"Run without {dry}?", f"{dry} is off: the script will make changes.", "Run"))
     # two panes: however many fields there are, the buttons and the log stay in sight
     template = {"uikit": 1, "root": {"type": "window", "title": title, "padding": "m", "children": [
-        {"type": "split", "orientation": "vertical", "ratio": 0.55, "grow": 1, "children": [
+        {"type": "split", "orientation": "vertical", "ratio": 0.45, "grow": 1, "children": [
             {"type": "column", "gap": "s", "children": children},
             {"type": "column", "gap": "s", "children": run_area}]}, *dialogs]}}
     state = {"form": form,
              "run": {"running": False, "phase": "", "percent": 0, "status": "Not started", "log": [], "last": None,
                      "result": "", "exit_code": None},
-             "ui": {"stop": False, **({"confirm": False} if dry else {}), **({"remembered": False} if form else {})}}
+             "result": {"rows": [], "note": "Objects the script returns appear here.", "filter": "", "view": {}},
+             "ui": {"tab": 0, "stop": False, "command": False, "command_text": "",
+                    **({"confirm": False} if dry else {}), **({"remembered": False} if form else {})}}
 
     run = [f"if (-not {get}) {{ $app.Notify('Choose a value for {name}.', 'warning'); return }}" for get, name in checks]
     if run:
         run.insert(0, "$form = $app.Get('form')")
+    show = [*run, f"$params = Get-TargetParameter $app{' $data[' + repr('secrets') + ']' if secret else ''}",
+            "$app.Update(@{ 'ui.command_text' = (Get-CommandText $params); 'ui.command' = $true })"]
     if secret:
         run.append("$script:secrets = $data['secrets']   # they come only with this event")
     if dry:
@@ -241,19 +328,30 @@ def build(info, chosen, title, script, quoted):
         "    if (-not (Test-Path -LiteralPath $targetScript)) { throw \"the script was not found: $targetScript\" }",
         "    # A file your script looks for in its loop, to end in good order. Without one, Cancel stops it at once.",
         "    $cancelFile = ''",
+        "    $maxRows = 5000   # objects of the script shown under Result; more make the window slow. 0: they go to the log",
         *(["    $secrets = @{}"] if secret else []),
         *([REMEMBER.replace("__NAMES__", ", ".join(remember)).replace("__FILE__", quoted(f"{title}.last.json"))] if form else []),
         "",
+        "    function Get-TargetParameter {",
+        f"        param($app{', $secrets' if secret else ''})",
+        "        $form = $app.Get('form')",
+        "        $params = [ordered]@{}   # an empty field is left out: then the default of the script counts",
+        *(f"        {line}" for line in fixed + passed),
+        "        return $params",
+        "    }",
+        "",
         "    function Start-Target {",
         "        param($app)",
-        "        $form = $app.Get('form')",
-        "        $params = @{}   # an empty field is left out: then the default of the script counts",
-        *(f"        {line}" for line in fixed + passed),
+        f"        $params = Get-TargetParameter $app{' $secrets' if secret else ''}",
         *(f"        {line}" for line in forget),
-        "        if ($app.StartRun('run', $targetScript, $params, $cancelFile)) { Save-LastValue $app }" if form
-        else "        $null = $app.StartRun('run', $targetScript, $params, $cancelFile)",
-        "    }"])
-    events = [on("run.start", *run)]
+        "        if ($app.StartRun('run', $targetScript, $params, $cancelFile, $maxRows)) {",
+        "            $app.Update(@{ 'result.rows' = @(); 'result.note' = ''; 'ui.tab' = 0 })",
+        *(["            Save-LastValue $app"] if form else []),
+        "        }",
+        "    }",
+        RESULT.replace("__ASKED__", ", ".join(asked)).replace("__BOOLEANS__", ", ".join(booleans))])
+    events = [on("run.start", *run), on("command.show", *show), on("command.close", "$app.Set('ui.command', $false)"),
+              on("result.sort", "$app.Set('result.rows', @(Get-SortedRow $app.Get('result.rows') $data))")]
     if form:
         events.append(on("form.reset", "$app.Update($defaults + @{ 'ui.remembered' = $false })",
                          "try { if (Test-Path -LiteralPath $lastPath) { Remove-Item -LiteralPath $lastPath } }",
@@ -264,5 +362,5 @@ def build(info, chosen, title, script, quoted):
     events += [on("run.cancel", "$app.Set('ui.stop', $true)"),
                on("stop.yes", "$app.Set('ui.stop', $false)", "$null = $app.CancelRun('run')"),
                on("stop.no", "$app.Set('ui.stop', $false)"),
-               on("run.ended", "$app.Set('ui.stop', $false)   # nothing left to stop")]
+               on("run.ended", "$app.Set('ui.stop', $false)   # nothing left to stop", "Show-Result $app $data")]
     return template, state, "\n\n".join([code, *events])
