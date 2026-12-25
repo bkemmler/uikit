@@ -408,6 +408,41 @@ class DesignerClickTest(unittest.TestCase):
         until(lambda: self.ff.text("#name") == "old.ui.json", "the other template")
         self.ready()
 
+    @unittest.skipUnless(shutil.which("pwsh"), "needs PowerShell 7")
+    def test_a_form_from_a_script(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        folder.joinpath("Get-Report.ps1").write_text(
+            "[CmdletBinding(DefaultParameterSetName = 'Site')]param([Parameter(ParameterSetName = 'Site')][string]$Url,\n"
+            "[Parameter(ParameterSetName = 'All')][switch]$All, [scriptblock]$Filter)\nRead-Host 'x'", encoding="utf-8")
+        folder.joinpath("Get-Report.state.json").write_text("mine", encoding="utf-8")
+        self.d = designer_app.Designer(folder)
+        self.d.start()
+        self.addCleanup(self.d.close)
+        self.ff.call("WebDriver:SwitchToFrame", {"id": None})
+        self.ff.open(self.d)
+        until(lambda: self.ff.visible("#from-script"), "the start page")
+        self.ff.js("document.getElementById('from-script').focus()")
+        self.ff.press("ArrowDown")
+        until(lambda: self.ff.visible("#script-name"), "the script was read")
+        self.assertEqual(self.ff.js("return document.getElementById('script-name').value"), "Get-Report")
+        notes = " ".join(self.ff.texts("#start .notes li"))
+        self.assertIn("Filter [scriptblock]", notes)
+        self.assertIn("Read-Host (line 3)", notes)
+        self.ff.click("#start input[value=All]")
+        create = "#script-name ~ button"
+        self.ff.click(create)
+        until(lambda: self.question(), "the question")
+        self.assertIn("Get-Report.state.json exists already", self.question())
+        self.ff.call("WebDriver:DismissAlert", {})
+        self.assertFalse((folder / "Get-Report.ui.json").exists())
+        self.ff.click(create)
+        until(lambda: self.question(), "the question")
+        self.ff.call("WebDriver:AcceptAlert", {})
+        until(lambda: self.ff.text("#name") == "Get-Report.ui.json", "the editor")
+        self.ready()
+        self.assertEqual(self.d.preview.state["form"], {"All": False})
+
     def test_bindings_follow_into_a_list(self):
         self.show(json.dumps({"uikit": 1, "root": {"type": "window", "title": "T", "children": [
             {"type": "repeat", "items": "{people}", "children": [{"type": "column", "children": [{"type": "text", "text": "{.name}"}]}]},

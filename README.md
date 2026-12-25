@@ -574,7 +574,8 @@ def cancel(data):
 ```
 
 **PowerShell** runs a script in its own process. The script stays as it is: its `Write-Progress`,
-its `Write-Host` and error lines and its exit code are picked up.
+its `Write-Host` lines, output, warnings (`WARNING: …`) and errors (`ERROR: …`) and its exit code
+are picked up. Objects it puts out stand in the log as the console would show them.
 
 ```powershell
 $app.On('run.start', { param($data, $app)
@@ -636,7 +637,8 @@ argument) Cancel stops the script hard.
   hanging after Ctrl+C. With redirected input or your own loop around `Step()`, Ctrl+C kills the
   script at once, without its cleanup.
 - PowerShell: `StartRun` blocks for about half a second while the process starts. The script cannot
-  ask (`Read-Host`), and `Write-Warning` and `Write-Verbose` lines are not shown.
+  ask (`Read-Host`), and `Write-Verbose` lines are not shown. What the script puts out is in the
+  log since library version 0.8.0: a script that returns secrets shows them.
 
 ### Global hotkey
 
@@ -1202,6 +1204,7 @@ How to use it:
 - **Start page**: `New` creates a template from a name and a starter (empty window, form, table
   with toolbar), `Open` lists the templates of the project folder, up to four folders deep, without
   hidden folders, `node_modules`, `vendor` and `venv`. `Start page` in the header leads back.
+  `From script` makes a form for an existing PowerShell script, see below.
 - **Insert**: select an element in the tree or the preview, then click a type in the palette.
   Elements always land in a container (window, row, column, tab, ...), never at a pixel position.
   The designer assigns ids, bindings and event names and adds matching test data.
@@ -1253,9 +1256,49 @@ How to use it:
   Linux (`start.sh`) with a short `README.txt`. First it lists the files; check the test data, it
   goes along as it is. The other computer needs PowerShell 7.5 or newer and a browser, but no Python
   and no installation of uikit. Your own script stays as it is, only the copy gets the path to the
-  library in the package; for that the script must keep the line `$library = '...'`. Other files that
-  your script uses are not found and have to be added by hand. The package is not signed: Windows and
+  library in the package; for that the script must keep the line `$library = '...'`. The script behind
+  a form made with `From script` is packed too, unchanged. Other files that your scripts use are not
+  found and have to be added by hand. The package is not signed: Windows and
   macOS may warn about files from the internet.
+
+### Form from a PowerShell script
+
+`From script` on the start page (since 0.26.0) reads the `param()` block of a script in the project
+folder and writes three files: the template, its test data and a start script `Start-<Name>.ps1`. The
+script itself is only parsed, never run and never changed. Needs PowerShell 7.5 or newer; a script
+that demands Windows PowerShell 5.1 is refused. Afterwards the form is an ordinary project: change it
+in the designer and in the start script. If the parameters of the script change later, adapt it by
+hand or create the form again; existing files are replaced only after a question.
+
+| In the script | In the form |
+|---|---|
+| `[string]`, no type, `[uri]`, `[timespan]`, `[System.IO.FileInfo]` and similar | Text field |
+| whole and decimal numbers, `[datetime]` | Number (limits from `ValidateRange`), date |
+| `[switch]`, `[bool]` | Switch |
+| `ValidateSet`, an enumeration | Selection |
+| `[string[]]` and lists of numbers, dates or enumerations | Text field with one value per line |
+| `[securestring]`, `[pscredential]` | Password field; its content never becomes part of the state |
+| `Mandatory` | Required field |
+| help text or comment of the parameter | Text below the field |
+| fixed default | Stands in the field |
+| computed default, e.g. `(Get-Date)` | Only named below the field |
+| several parameter sets | You choose one when creating the form |
+| `-Modus` with `Manual` and `Automatic` | No field, always `Automatic` |
+| any other type | Left out and named; if such a parameter is mandatory, no form is made |
+
+- An empty field is not passed on, so the default of the script counts.
+- The fields scroll in the upper part of the window; `Start`, `Cancel`, progress, log and result stay
+  in sight below. The script runs through `StartRun`, see "Long runs".
+- **Dry run**: a `-DebugMode` or `-WhatIf` switch (the latter with `SupportsShouldProcess`) is on at
+  first. Without it the form asks once before the script starts. A script without a dry run starts
+  without a question.
+- With `SupportsShouldProcess` the start script passes `-Confirm:$false`, because nobody can answer
+  in a window without a console. Other places that ask (`Read-Host` and similar) are named with their line numbers
+  on the start page; change them in the script.
+- **`Cancel`** asks once, then stops the script at once; its work may be left half done. If the script
+  can end in good order, let it look for a file in its loop and enter that file as `$cancelFile` in
+  the start script.
+- `$targetScript` in the start script is the path to your script, relative to the start script.
 
 How it works:
 
@@ -1275,8 +1318,8 @@ How it works:
 
 Security: bound to 127.0.0.1, access token in the address, requests from other sites refused.
 With a project folder the designer opens and creates templates only in there. It writes only the open
-template, its test data and, on request, a start script that does not exist yet and the zip file of
-`Hand over` (an existing one only after the dialog said so). `Run` starts only the
+template, its test data and, on request, a start script that does not exist yet, the three files of
+`From script` and the zip file of `Hand over` (existing ones only after a question). `Run` starts only the
 start script of the open template (`Start-<Name>.ps1` next to it), with your rights and only on a
 click. Look into a script you got from someone else before you run it. Its output is not logged.
 

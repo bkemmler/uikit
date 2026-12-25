@@ -5,7 +5,7 @@
 Starts the window __NAME__, built with uikit.
 .DESCRIPTION
 Shows the template next to this script and answers its events. The uikit designer wrote this file
-once with an empty function for every event; from now on it is yours, the designer never changes it.
+once with a function for every event; from now on it is yours, the designer never changes it.
 The window starts with the test data of the designer. End it with Ctrl+C in the console.
 Exit codes: 0 ended normally, 1 error, 2 the uikit library was not found.
 .PARAMETER NoBrowser

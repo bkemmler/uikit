@@ -360,6 +360,7 @@ try {
         good = 'param([int]$Count) foreach ($i in 1..$Count) { Write-Host "line $i" }
             Write-Progress -Activity a -Status half -PercentComplete 50; Start-Sleep -Milliseconds 600
             Write-Error soft -ErrorAction Continue; "first"; "report.csv"; exit 0'
+        output = 'Write-Host one; "two"; Write-Warning three; [pscustomobject]@{ Name = "four"; Size = 5 }; "x" * 300; 6'
         code = 'Write-Progress -Activity a -Status "how long?"; "partial.csv"; exit 3'
         throws = 'throw "no connection"'
         polite = 'param($File) Write-Host ready; while (-not (Test-Path -LiteralPath $File)) { Start-Sleep -Milliseconds 50 }; "part.csv"'
@@ -392,7 +393,7 @@ try {
     Assert-Equal $script:app.StartRun('run', (& $path 'good'), @{ Count = 250 }) $true 'a run starts'
     Assert-Equal (Receive-Message $c)['ops'][0]['path'] 'run.running' 'the renderer sees the start'
     Assert-Equal $script:app.StartRun('run', (& $path 'good'), @{ Count = 1 }) $false 'a second start in the same area is refused'
-    foreach ($name in 'code', 'throws', 'dies') { $null = $script:app.StartRun("jobs.$name", (& $path $name), @{}) }
+    foreach ($name in 'code', 'throws', 'dies', 'output') { $null = $script:app.StartRun("jobs.$name", (& $path $name), @{}) }
     $null = $script:app.StartRun('jobs.deaf', (& $path 'deaf'), @{}, $cancel)
     $null = $script:app.StartRun('jobs.nofile', (& $path 'deaf'), $null)
     $null = $script:app.StartRun('jobs.stuck', (& $path 'stuck'), $null)
@@ -411,8 +412,12 @@ try {
     $run = $script:app.Get('run')
     Assert-Equal @($run['phase'], $run['percent'], $run['status'], $run['result'], $run['exit_code'], $run['folder']) @('done', 100, 'half', 'report.csv', 0, 'own') 'end of a good run'
     Assert-Equal $script:app.Get('seen') 'done False' 'the handler run.ended sees the final state'
-    Assert-Equal @($run['log'].Count, $run['last'], $run['log'][199]['nr'], $run['log'][198]['line']) @(200, 251, 251, 'line 250') 'the last 200 log lines, newest last'
-    Assert-Equal $run['log'][199]['line'].StartsWith('ERROR: ') $true 'errors of the script are in the log'
+    Assert-Equal @($run['log'].Count, $run['last'], $run['log'][199]['nr'], $run['log'][198]['line']) @(200, 253, 253, 'report.csv') 'the last 200 log lines, newest last'
+    Assert-Equal @($run['log'] | Where-Object { $_['line'] -like 'ERROR: *soft' }).Count 1 'errors of the script are in the log'
+    $null = Wait-State 'jobs.output.running' $false
+    $lines = @($script:app.Get('jobs.output.log') | ForEach-Object { "$($_['line'])".Trim() } | Where-Object { $_ })
+    Assert-Equal $lines @('one', 'two', 'WARNING: three', 'Name Size', '---- ----', 'four    5', ('x' * 300), '6') 'output and warnings are in the log, in order'
+    Assert-Equal $script:app.Get('jobs.output.result') '6' 'the result stays the last output'
     $null = Wait-State 'jobs.code.running' $false
     $run = $script:app.Get('jobs.code')
     Assert-Equal @($run['phase'], $run['percent'], $run['status'], $run['result'], $run['exit_code']) @('failed', 0, 'how long?', 'partial.csv', 3) 'exit code not 0: failed'

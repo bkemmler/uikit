@@ -76,7 +76,8 @@ class PowerShellTest(unittest.TestCase):
         self.assertEqual(c.recv()["ops"], [{"path": "status.message", "value": 'tab.changed {"index":1}'}])
         phases, job = c.catalog_job()
         self.assertEqual((phases, job["percent"], job["result"], job["exit_code"]), (["running", "done"], 100, "30/40", 0))
-        self.assertEqual((len(job["log"]), job["log"][1]["line"]), (40, "nas01: online"))
+        lines = [entry["line"] for entry in job["log"]]  # 40 devices, then what the script returned
+        self.assertEqual((len(lines), lines[1], lines[-1]), (41, "nas01: online", "30/40"))
         phases, job = c.catalog_job(cancel=True)
         self.assertEqual((phases, job["exit_code"]), (["running", "cancelling", "cancelled"], 0))
         self.assertLess(job["percent"], 100)

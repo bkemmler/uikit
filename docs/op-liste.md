@@ -16,7 +16,7 @@ Flächen und Überlagerungen kommen nie (R1.2).
 
 | Nr. | Thema | Beschreibung | Nächster Schritt | Wartet auf |
 |---|---|---|---|---|
-| OP5 | Startmaske aus einem PowerShell-Skript | Formular aus dem `param()`-Block erzeugen: `[switch]` wird Schalter, `ValidateSet` Auswahlliste, `Mandatory` Pflichtfeld | Grill-Runde, dann Generator. Meine Empfehlung als erster Punkt | ein zweites echtes Skript (Abschnitt 13) |
+| OP51 | Web: Tabelle ohne `grow` in einer Spalte | Sie wird so hoch wie der übrige Inhalt der Spalte statt 240 px wie dokumentiert und nativ (gemessen 2026-12-25: 881 und 1696 px) | Höhe im Web auf 240 px festlegen; bestehende Fenster, die sich auf die volle Höhe verlassen, brauchen dann `grow` | Entscheidung |
 
 ## 3 Wünsche aus den Projekten
 
@@ -43,8 +43,8 @@ Flächen und Überlagerungen kommen nie (R1.2).
 
 | Nr. | Thema | Nächster Schritt | Wartet auf |
 |---|---|---|---|
-| OP25 | „Rückgängig“ in der Meldung | Knopf mit Ereignis in `notify` | Entscheidung |
-| OP26 | PowerShell auf den Stand von Python: zuerst Download und Dateidialog, dann `route`, Fokus, Fenster, Verbinden/Trennen, Zustand je Nutzer, Login | Download und Dateidialog | Skript, das es braucht |
+| OP25 | „Rückgängig“ in der Meldung | Knopf mit Ereignis in `notify`; zurückgestellt in der Grill-Runde 2026-12-25 | Projekt, das es braucht |
+| OP26 | PowerShell auf den Stand von Python: zuerst Download und Dateidialog, dann `route`, Fokus, Fenster, Verbinden/Trennen, Zustand je Nutzer, Login | Download und Dateidialog (der Dateidialog geht nur nativ); zurückgestellt in der Grill-Runde 2026-12-25 | Skript, das es braucht |
 
 ## 6 Prüfungen, die nur der Nutzer machen kann
 
@@ -52,7 +52,7 @@ Flächen und Überlagerungen kommen nie (R1.2).
 |---|---|---|
 | OP29 | Ergebnis zu TaxMe G18/G19 zurückmelden | R3.58 |
 | OP30 | Texteingabe und Fenster unter Wayland | R12.5, R12.7 |
-| OP27 | Designer ansehen; danach baut ein Kollege ohne Formatkenntnis ein kleines Formular und startet es; `designer.cmd` unter Windows | R6.5 bis R6.8 |
+| OP27 | Ein Kollege baut ohne Formatkenntnis ein kleines Formular und startet es; `designer.cmd` unter Windows | R6.5 bis R6.8 |
 | OP31 | Native Vorschau im Designer | R6.3 |
 | OP32 | PowerShell-Bibliothek unter Windows und macOS ansehen (Selbsttests unter Windows sind grün, R7.10) | R5.6 |
 | OP33 | Pilot-Umstellungen der Projekte | R10.3, R10.5, R10.6 |

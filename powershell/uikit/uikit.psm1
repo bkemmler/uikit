@@ -9,7 +9,8 @@
 #     $app.On('count.up', { param($data, $app) $app.Set('count', $app.Get('count') + 1) })
 #     $app.Run()
 #
-# Version 0.7.1
+# Version 0.8.0
+# 0.8.0 - long runs: output and warnings of the script are in the log too
 # 0.7.1 - unchanged files of the page are not sent again (ETag, status 304)
 # 0.7.0 - foreign pages cannot show the window in a frame; FrameAncestors names exceptions
 # 0.6.4 - the log line 'stopped' says how long each part of Close() took
@@ -465,7 +466,7 @@ class UikitApp {
 
     # Run a script in its own process and show it in the state below $area: running, phase
     # (running, cancelling, done, cancelled, failed, stopped), percent and status (Write-Progress),
-    # log (last 200 lines of Write-Host and errors, @{ nr; line }), last (nr of the newest),
+    # log (last 200 lines of Write-Host, output, warnings and errors, @{ nr; line }), last (nr of the newest),
     # result (last output of the script or the error that ended it) and exit_code. $cancelFile: a
     # file the script looks for in its loop; CancelRun creates it. Returns $false and does nothing
     # if a run in this area is still going or the application is ending. Call it from a handler:
@@ -489,10 +490,15 @@ class UikitApp {
         $null = $shell.AddScript({
                 param($folder, $path, $params)
                 Set-Location -LiteralPath $folder
-                $out = & $path @params
+                $PSStyle.OutputRendering = 'PlainText'   # no colour codes in the log
+                $last = [object[]]::new(1)
+                # as log lines already here, so that they keep their order with Write-Host
+                & $path @params 3>&1 | ForEach-Object {
+                    if ($_ -is [System.Management.Automation.WarningRecord]) { Write-Host "WARNING: $_" } else { $last[0] = $_; $_ }
+                } | Out-String -Stream | ForEach-Object { Write-Host $_ }
                 # $? is false after 'exit <not 0>'; $LASTEXITCODE alone may come from a program the script called
                 $code = if ($?) { 0 } else { [int]$LASTEXITCODE }
-                [pscustomobject]@{ Result = "$(@($out) | Select-Object -Last 1)"; ExitCode = $code }
+                [pscustomobject]@{ Result = "$($last[0])"; ExitCode = $code }
             }.ToString()).AddArgument((Get-Location -PSProvider FileSystem).ProviderPath).AddArgument($file).AddArgument($params)
         $nothing = [System.Management.Automation.PSDataCollection[psobject]]::new()
         $nothing.Complete()

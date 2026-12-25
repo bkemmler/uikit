@@ -12,7 +12,8 @@ a live web preview, or edit the template text itself (button "Text").
 Every change in the editor is checked; a draft without errors is shown in the preview at once,
 without saving. Events of the preview appear there as messages. Only "Save" writes the template
 and its test data, and only "PowerShell" writes a start script, if there is none yet. All of them
-lie in the project folder or next to the template named on the command line. "Run" starts that
+lie in the project folder or next to the template named on the command line. "From script" on the
+start page makes all three for an existing PowerShell script, which is only read. "Run" starts that
 script and shows its output; missing files are written first, after asking. The script ends with
 the designer. "Hand over" writes a zip file for a colleague: the window, the uikit library and
 start files for Windows, macOS and Linux.
@@ -40,6 +41,8 @@ from urllib.parse import urlsplit
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "python"))
 
+import from_script  # noqa: E402
+from from_script import Refused  # noqa: E402
 from uikit import App, check  # noqa: E402
 
 log = logging.getLogger("uikit.designer")
@@ -59,8 +62,15 @@ class Conflict(Exception):
     """A file was changed on disk after the designer read it."""
 
 
-class Refused(Exception):
-    """Not possible; the text is the reason for the user."""
+def stem(template):
+    return template.name[:-len(".ui.json")] if template.name.endswith(".ui.json") else template.stem
+
+
+def start_script(template):
+    """The path of the start script of a template and the name in it."""
+    words = re.findall(r"[A-Za-z0-9]+", stem(template))
+    title = "".join(w[0].upper() + w[1:] for w in words) or "Ui"
+    return template.with_name(f"Start-{title}.ps1"), title
 
 
 def relative(path, folder):
@@ -112,6 +122,7 @@ def quoted(text):
 # ---- package for a colleague ----------------------------------------------------------------
 
 LIBRARY_LINE = re.compile(rb"""(?mi)^([ \t]*\$library[ \t]*=[ \t]*)('(?:[^'\r\n]|'')*'|"[^"\r\n]*")""")
+TARGET_LINE = re.compile(rb"""(?mi)^[ \t]*\$targetScript[ \t]*=[ \t]*'((?:[^'\r\n]|'')*)'""")
 INSTALL = "https://learn.microsoft.com/powershell/scripting/install"
 WINGET = "winget install --id Microsoft.PowerShell --source winget"
 
@@ -223,15 +234,11 @@ class Designer:
     def _use(self, template, state=None, kind="blank"):
         """Work on this template from now on; kind: the starter if the file does not exist."""
         self.template_path = template
-        self.state_path = Path(state).resolve() if state else template.with_name(self._stem() + ".state.json")
+        self.state_path = Path(state).resolve() if state else template.with_name(stem(template) + ".state.json")
         self._kind = kind
         self._mtime = {}
         self._state_text = None
         self.preview.template_path = template  # language files relative to the real file
-
-    def _stem(self):
-        name = self.template_path.name
-        return name[:-len(".ui.json")] if name.endswith(".ui.json") else self.template_path.stem
 
     @property
     def name(self):
@@ -242,8 +249,8 @@ class Designer:
         if name is not None and (self.template_path is None or name != self.name):
             raise Refused("another template was opened in this designer meanwhile; copy what you need and reload the page")
 
-    def files(self):
-        """The templates of the project folder, as paths below it."""
+    def files(self, ending=".ui.json"):
+        """The templates of the project folder (or its scripts, ".ps1"), as paths below it."""
         if not self.folder:
             raise Refused("the designer was started for one file, not for a folder")
         found = []
@@ -252,7 +259,7 @@ class Designer:
         for folder, dirs, names in os.walk(self.folder):
             deep = len(Path(folder).relative_to(self.folder).parts) >= MAX_DEPTH
             dirs[:] = [] if deep else [d for d in dirs if not d.startswith(".") and d not in SKIP]
-            found += [path for name in names if name.endswith(".ui.json") for path in [Path(folder, name)]
+            found += [path for name in names if name.endswith(ending) for path in [Path(folder, name)]
                       if self.folder in path.resolve().parents]  # no link that leads out of the folder
         return sorted((p.relative_to(self.folder).as_posix() for p in found), key=str.lower)
 
@@ -265,17 +272,69 @@ class Designer:
         else:
             if kind not in STARTERS:
                 raise ValueError(f"unknown starter {kind!r}")
-            name = name.strip()
-            name = name[:-len(".ui.json")] if name.endswith(".ui.json") else name
-            if not NEW_NAME.fullmatch(name):
-                raise Refused("The name needs 1 to 64 letters (a-z), digits, spaces, - or _, with a letter or digit first")
-            name += ".ui.json"
+            name = self._new_name(name)
             if (self.folder / name).exists():
                 raise Refused(f"{name} exists already; open it in the list")
+        self._switch(self.folder / name, kind or "blank")
+
+    @staticmethod
+    def _new_name(name):
+        name = name.strip().removesuffix(".ui.json")
+        if not NEW_NAME.fullmatch(name):
+            raise Refused("The name needs 1 to 64 letters (a-z), digits, spaces, - or _, with a letter or digit first")
+        return name + ".ui.json"
+
+    def _own_script(self, name):
+        if name not in self.files(".ps1"):
+            raise Refused(f"{name} is not a script of this folder")
+        return self.folder / name
+
+    def read_script(self, name):
+        """What "From script" can make of a script: {name, sets, prompts}; only reads it."""
+        script = self._own_script(name)
+        info = from_script.summary(from_script.read(script))
+        return {"name": re.sub(r"[^A-Za-z0-9 _-]+", "-", script.stem).strip(" _-")[:64], **info}
+
+    def from_script(self, script, name, chosen="", force=False):
+        """Write template, state and start script for a script of the project folder and open them."""
+        script, template = self._own_script(script), self.folder / self._new_name(name)
+        start, title = start_script(template)
+        state = template.with_name(stem(template) + ".state.json")
+        if start.exists() and start.samefile(script):
+            raise Refused(f"the start script would be called {start.name} like your script; choose another name")
+        info = from_script.read(script)
+        if chosen not in (info["sets"] or [""]):
+            raise Refused(f"{script.name} has no parameter set {chosen!r}")
+        doc, data, code = from_script.build(info, chosen, stem(template), relative(script, self.folder), quoted)
+        problems = check.check_template(doc, self.folder, self.schema, "web", data)
+        if problems:
+            raise Refused(f"no form can be made for {script.name}: {problems[0]}")
+        exist = [p.name for p in (template, state, start) if p.exists()]
+        if exist and not force:
+            raise Conflict(f"{', '.join(exist)} exists already")
+        texts = {state: json.dumps(data, indent=2, ensure_ascii=False) + "\n",
+                 start: self._start_text(template, state, code),
+                 template: json.dumps({"$schema": relative(check.SCHEMA_DIR / "template.schema.json", self.folder), **doc},
+                                      indent=2, ensure_ascii=False) + "\n"}
+        for path, text in texts.items():
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_bytes(text.encode("utf-8"))
+            os.replace(tmp, path)
+        log.info("made %s, %s and %s from %s", *(p.name for p in texts), script)
+        self._switch(template)
+
+    @staticmethod
+    def _start_text(template, state, code):
+        parts = {"NAME": start_script(template)[1], "TEMPLATE": quoted(template.name),
+                 "STATE": quoted(relative(state, template.parent)),
+                 "LIBRARY": quoted(relative(LIBRARY, template.parent)), "FUNCTIONS": code}
+        return fill((HERE / "start-script.ps1").read_text(encoding="utf-8"), **parts)
+
+    def _switch(self, template, kind="blank"):
         with self._run_lock, self._lock:
             self._end()
             self._output, self._process = "", None
-            self._use(self.folder / name, kind=kind or "blank")
+            self._use(template, kind=kind)
             # nothing of the template before may stay visible
             self.preview.lang = None
             self.preview.state = {}
@@ -396,18 +455,12 @@ class Designer:
             return SAMPLE_ROWS, [{**{k: f"{k} {n + 1}" for k in keys}, row_key: n + 1} for n in numbers]
         return provider
 
-    def _script(self):
-        """The path of the start script and the name in it."""
-        words = re.findall(r"[A-Za-z0-9]+", self._stem())
-        title = "".join(w[0].upper() + w[1:] for w in words) or "Ui"
-        return self.template_path.with_name(f"Start-{title}.ps1"), title
-
     def script(self, name=None, create=False):
         """The PowerShell start script next to the template: {script, path, created, missing, code},
         or None if there is none. create: write it if there is none; an existing one stays as it is."""
         with self._lock:
             self._same(name)
-            path, title = self._script()
+            path, _title = start_script(self.template_path)
             if not create and not path.exists():
                 return None
             try:
@@ -423,11 +476,8 @@ class Designer:
             wanted = handlers(doc)
             created = not path.exists()
             if created:
-                parts = {"NAME": title, "TEMPLATE": quoted(self.template_path.name),
-                         "STATE": quoted(relative(self.state_path, self.template_path.parent)),
-                         "LIBRARY": quoted(relative(LIBRARY, self.template_path.parent)),
-                         "FUNCTIONS": functions(wanted) or "    # The template has no events yet."}
-                text = re.sub(r"__([A-Z]+)__", lambda m: parts[m[1]], (HERE / "start-script.ps1").read_text(encoding="utf-8"))
+                text = self._start_text(self.template_path, self.state_path,
+                                        functions(wanted) or "    # The template has no events yet.")
                 with path.open("x", encoding="utf-8", newline="\n") as f:  # x: never overwrites
                     f.write(text)
                 log.info("created %s", path)
@@ -443,7 +493,7 @@ class Designer:
             raise Refused('There is no start script yet; write it with "PowerShell" first')
         with self._lock:
             self._same(name)
-            script, title = self._script()
+            script, title = start_script(self.template_path)
             folder = self.template_path.parent
             texts = json.loads(self.template_path.read_text(encoding="utf-8")).get("i18n", {}).values()
             absolute = [t for t in texts if Path(t).is_absolute()]
@@ -453,6 +503,13 @@ class Designer:
             own = [self.template_path, script, *(Path(os.path.normpath(folder / t)) for t in texts)]
             if self.state_path.exists():
                 own.append(self.state_path)
+            for line in TARGET_LINE.findall(script.read_bytes()):  # made "From script": the script it runs
+                runs = re.sub("(['\u2018\u2019\u201a\u201b])\\1", r"\1", line.decode("utf-8", "replace"))
+                path = Path(os.path.normpath(folder / runs))
+                if Path(runs).is_absolute() or not path.is_file():
+                    raise Refused(f"$targetScript in {script.name} has to name an existing script, relative to the start script; "
+                                  f"it says {runs!r}")
+                own.append(path)
             try:
                 base = os.path.commonpath([p.parent for p in own])  # "../lang/de.json" has to work in the package too
             except ValueError:
@@ -523,7 +580,7 @@ class Designer:
         """{script, exists, running, code, output} of the start script; code: how it ended."""
         with self._run_lock:
             self._same(name)
-            path, _title = self._script()
+            path, _title = start_script(self.template_path)
             code = self._process.poll() if self._process else None
             if code is not None:
                 self._reader.join(1)  # the last lines; a browser it opened may keep the pipe open
@@ -622,7 +679,8 @@ class Designer:
                     if not self.allowed():
                         return
                     try:
-                        return self.reply(200, {"folder": str(designer.folder), "files": designer.files()})
+                        return self.reply(200, {"folder": str(designer.folder), "files": designer.files(),
+                                                "scripts": designer.files(".ps1")})
                     except Refused as e:
                         return self.reply(400, {"error": str(e)})
                 if path.endswith("/template.schema.json"):
@@ -664,7 +722,15 @@ class Designer:
                             return self.reply(200, designer.script(name, create=True))
                         designer.open(name, kind)
                         return self.reply(200, {})
-                    if path in ("/api/run", "/api/output", "/api/stop"):
+                    if path in ("/api/read-script", "/api/from-script"):
+                        texts = [body["script"], *((body["name"], body["set"]) if path == "/api/from-script" else ())]
+                        if not all(isinstance(text, str) for text in texts):
+                            raise ValueError("script, name and set must be strings")
+                        if path == "/api/read-script":
+                            return self.reply(200, designer.read_script(*texts))
+                        designer.from_script(*texts, force=body.get("force") is True)
+                        return self.reply(200, {})
+                    if path in ("/api/run","/api/output", "/api/stop"):
                         if not isinstance(body["name"], str):
                             raise ValueError("name must be a string")
                         return self.reply(200, getattr(designer, path[len("/api/"):])(body["name"]))

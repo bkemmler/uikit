@@ -369,6 +369,196 @@ class DesignerTest(unittest.TestCase):
         self.addCleanup(c.close)
         return proc, c, c.hello(url.split("#token=")[1])
 
+    # ---- form from a PowerShell script ----
+
+    TARGET = """<#
+.SYNOPSIS
+Has a parameter of every kind and returns what it was given.
+.PARAMETER Name
+Text with {form.x} and "quotes".
+#>
+[CmdletBinding(SupportsShouldProcess, DefaultParameterSetName = 'One')]
+param(
+    [Parameter(Mandatory)][string]$Name,
+    # A comment
+    [ValidateRange(1, 10)][int]$Count = 5,
+    [datetime]$Day = '2026-01-05',
+    [datetime]$Since = (Get-Date),
+    [ValidateSet('on', 'off')][string]$Guard,
+    [Parameter(Mandatory)][ValidateSet('Low', 'High')][string]$Level,
+    [string[]]$Items = @('a', 'b'),
+    [securestring]$Secret,
+    [pscredential]$Login,
+    [bool]$Flag = $true,
+    [switch]$Extra,
+    [Parameter(ParameterSetName = 'One')][string]$OnlyOne,
+    [Parameter(Mandatory, ParameterSetName = 'Two')][hashtable]$Table,
+    [scriptblock]$Odd,
+    [string]$Path = (Join-Path $HOME 'x.log'),
+    [ValidateSet('Manual', 'Automatic')][string]$Modus = 'Manual',
+    [switch]$DebugMode
+)
+if ($Name -eq 'never') { Read-Host 'really?' }
+if ($Name -eq 'wait') { Write-Output 'waiting'; Start-Sleep 60 }
+Write-Warning 'careful'
+$given = @{} + $PSBoundParameters
+foreach ($key in @($given.Keys)) { if ($given[$key] -is [switch]) { $given[$key] = [bool]$given[$key] } }
+if ($Secret) { $given.Secret = [Net.NetworkCredential]::new('', $Secret).Password }
+if ($Login) { $given.Login = $Login.UserName + '/' + $Login.GetNetworkCredential().Password }
+foreach ($key in 'Day', 'Since') { if ($given.ContainsKey($key)) { $given[$key] = $given[$key].ToString('yyyy-MM-dd') } }
+$given | ConvertTo-Json -Compress
+"""
+
+    def target(self, text=None, name="Get It's.ps1"):
+        script = self.dir / name
+        script.write_text(text or self.TARGET, encoding="utf-8")
+        self.in_folder()
+        return script
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7 (pwsh) is not installed")
+    def test_a_script_is_read_and_its_limits_are_named(self):
+        script = self.target()
+        self.assertEqual(json.loads(self.request("GET", "/api/files")[1])["scripts"], [script.name])
+        status, data = self.post("/api/read-script", script=script.name)
+        self.assertEqual((status, data["name"], [s["name"] for s in data["sets"]]), (200, "Get It-s", ["One", "Two"]))
+        self.assertEqual(data["sets"][0], {"name": "One", "omitted": ["Odd [scriptblock]"], "refused": None})
+        self.assertIn("Table is mandatory", data["sets"][1]["refused"])
+        self.assertEqual(data["prompts"], ["Read-Host (line 28)"])
+        self.assertEqual([p.name for p in self.dir.iterdir()], [script.name])
+
+        for name in ("nope.ps1", "../x.ps1", str(script)):
+            self.assertEqual(self.post("/api/read-script", script=name)[0], 400, name)
+        for text, reason in (("param([string]$A", "line 1"), ("#Requires -PSEdition Desktop\nparam()", "5.1")):
+            script.write_text(text, encoding="utf-8")
+            status, data = self.post("/api/read-script", script=script.name)
+            self.assertEqual((status, reason in data["error"]), (400, True), data)
+        with mock.patch.object(designer_app.shutil, "which", return_value=None):
+            status, data = self.post("/api/read-script", script=script.name)
+        self.assertEqual((status, "aka.ms/powershell" in data["error"]), (400, True))
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7 (pwsh) is not installed")
+    def test_a_form_from_a_script_never_replaces_files_unasked(self):
+        script = self.target("param([string]$A)", "Start-Tool.ps1")
+        status, data = self.post("/api/from-script", script=script.name, name="tool", set="", force=True)
+        self.assertEqual((status, "like your script" in data["error"]), (400, True))
+        self.assertEqual(self.post("/api/from-script", script=script.name, name="x", set="nope")[0], 400)
+        self.assertEqual(self.post("/api/from-script", script=script.name, name="../x", set="")[0], 400)
+        self.assertEqual([p.name for p in self.dir.iterdir()], [script.name])
+        own = self.dir / "x.state.json"
+        own.write_text("mine", encoding="utf-8")
+        status, data = self.post("/api/from-script", script=script.name, name="x", set="")
+        self.assertEqual((status, own.name in data["error"], own.read_text(encoding="utf-8")), (409, True, "mine"))
+        self.assertEqual(self.post("/api/from-script", script=script.name, name="x", set="", force=True), (200, {}))
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["Start-Tool.ps1", "Start-X.ps1", "x.state.json", "x.ui.json"])
+        self.assertEqual((self.d.doc()["name"], self.d.doc()["new"]), ("x.ui.json", False))
+        self.assertEqual(script.read_text(encoding="utf-8"), "param([string]$A)")
+
+    def until_state(self, client, state, done):
+        """Follow the patches of a window until done(state)."""
+        while not done(state):
+            message = client.recv()
+            for op in message.get("ops", []):
+                node = state
+                *way, last = op["path"].split(".")
+                for key in way:
+                    node = node[key]
+                node[last] = op["value"]
+        return state
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7 (pwsh) is not installed")
+    def test_the_form_runs_the_script_with_the_values_of_its_fields(self):
+        script = self.target()
+        status, data = self.post("/api/from-script", script=script.name, name="tool", set="One")
+        self.assertEqual((status, data), (200, {}))
+        doc = self.d.doc()
+        result = self.d.draft(doc["template"], doc["state"])
+        self.assertEqual((result["problems"], result["shown"]), ([], True))
+        form = json.loads(doc["state"])["form"]
+        self.assertEqual(form, {"Name": "", "Count": 5, "Day": "2026-01-05", "Since": "", "Guard": "", "Level": "", "Items": "a\nb",
+                                "Login": "", "Flag": True, "Extra": False, "OnlyOne": "", "Path": "", "DebugMode": True})
+        self.assertIn("Text with { form.x } and", doc["template"])
+        self.assertIn("Default: (Join-Path $HOME 'x.log')", doc["template"])
+        self.assertEqual(self.post("/api/script", name="tool.ui.json")[1]["missing"], [])
+
+        # from here on the package runs, on its own
+        self.assertEqual(self.post("/api/package", name="tool.ui.json", write=True)[0], 200)
+        with zipfile.ZipFile(self.dir / "Tool.zip") as z:
+            z.extractall(self.dir / "out")
+        script.unlink()
+        _proc, c, init = self.started([shutil.which("pwsh"), "-NoProfile", "-File", str(self.dir / "out/Tool/app/Start-Tool.ps1"),
+                                       "-NoBrowser", "-LogPath", str(self.dir / "x.log")])
+        c.sock.settimeout(30)
+        state = init["state"]
+
+        def event(name, **data):
+            c.send({"type": "event", "name": name, "data": data})
+
+        def change(**values):
+            for key, value in values.items():
+                c.send({"type": "change", "path": f"form.{key}", "value": value})
+                state["form"][key] = value
+
+        def ended():
+            self.until_state(c, state, lambda s: s["run"]["running"])
+            self.until_state(c, state, lambda s: not s["run"]["running"] and s["run"]["phase"] in ("done", "failed", "stopped", "cancelled"))
+            return state["run"]
+
+        secrets = {"secret_secret": "p'w $x", "secret_login": "q"}
+        change(Name="it's \"$HOME\"")
+        event("run.start", secrets=secrets)  # no level chosen: refused
+        change(Level="High", Items="one\n\n two\r\n", Login="ada", Path="p", Count=None)
+        event("run.start", secrets=secrets)
+        run = ended()
+        self.assertEqual(run["phase"], "done", run)
+        self.assertEqual(json.loads(run["result"]), {
+            "Name": "it's \"$HOME\"", "Day": "2026-01-05", "Level": "High", "Items": ["one", " two"], "Secret": "p'w $x",
+            "Login": "ada/q", "Flag": True, "Path": "p", "Modus": "Automatic", "DebugMode": True, "Confirm": False})
+        self.assertIn("WARNING: careful", [row["line"] for row in run["log"]])
+
+        change(DebugMode=False, Flag=False, Extra=True, Since="2026-02-03", Guard="off", Login="", Items="", Count=7)
+        event("run.start", secrets=secrets)
+        self.until_state(c, state, lambda s: s["ui"]["confirm"])
+        event("confirm.no")
+        self.until_state(c, state, lambda s: not s["ui"]["confirm"])
+        event("run.start", secrets={"secret_secret": "", "secret_login": ""})
+        self.until_state(c, state, lambda s: s["ui"]["confirm"])
+        event("confirm.yes")
+        run = ended()
+        self.assertEqual(run["phase"], "done", run)
+        self.assertEqual(json.loads(run["result"]), {
+            "Name": "it's \"$HOME\"", "Count": 7, "Day": "2026-01-05", "Since": "2026-02-03", "Guard": "off", "Level": "High",
+            "Flag": False, "Extra": True, "Path": "p", "Modus": "Automatic", "Confirm": False})
+
+        change(Name="wait", DebugMode=True)
+        event("run.start", secrets=secrets)
+        self.until_state(c, state, lambda s: s["run"]["running"] and any("waiting" in row["line"] for row in s["run"]["log"]))
+        event("run.cancel")
+        self.until_state(c, state, lambda s: s["ui"]["stop"])
+        event("stop.no")
+        self.until_state(c, state, lambda s: not s["ui"]["stop"])
+        self.assertTrue(state["run"]["running"])
+        event("run.cancel")
+        event("stop.yes")
+        self.until_state(c, state, lambda s: not s["run"]["running"])
+        self.assertIn(state["run"]["phase"], ("cancelled", "stopped"))
+        log = (self.dir / "x.log").read_text(encoding="utf-8")
+        self.assertNotIn("ERROR", log)
+        self.assertNotIn("p'w", log)
+        self.assertNotIn("p'w", json.dumps(state["form"]))
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7 (pwsh) is not installed")
+    def test_a_script_without_dry_run_or_parameters_starts_unasked(self):
+        script = self.target("'hello'", "plain.ps1")
+        self.assertEqual(self.post("/api/from-script", script=script.name, name="plain", set="")[0], 200)
+        template = self.d.doc()["template"]
+        self.assertNotIn("confirm", template)
+        self.assertEqual(self.d.draft(template, self.d.doc()["state"])["problems"], [])
+        # -WhatIf that the script gets from SupportsShouldProcess is offered as the dry run
+        script.write_text("[CmdletBinding(SupportsShouldProcess)]param()", encoding="utf-8")
+        self.assertEqual(self.post("/api/from-script", script=script.name, name="plain", set="", force=True)[0], 200)
+        self.assertEqual(json.loads(self.d.doc()["state"])["form"], {"WhatIf": True})
+        self.assertIn("Run without WhatIf?", self.d.doc()["template"])
+
     # ---- package for a colleague ----
 
     def handed_over(self):
