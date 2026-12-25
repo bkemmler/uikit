@@ -296,6 +296,9 @@ class AppTest(unittest.TestCase):
     def test_static_files_only_from_the_web_folder(self):
         index = self.http("/")
         self.assertEqual((index.status, index.getheader("Content-Type")), (200, "text/html"))
+        self.assertEqual(index.getheader("Content-Security-Policy"), "frame-ancestors 'self'")
+        self.app.frame_ancestors = "'self' https://start.example"
+        self.assertEqual(self.http("/").getheader("Content-Security-Policy"), "frame-ancestors 'self' https://start.example")
         self.assertEqual(self.http("/core.js").getheader("Content-Type"), "text/javascript")
         self.assertEqual(self.http("/vendor/tabulator/tabulator.min.js").status, 200)
         # the Web Awesome loader finds its components only through this attribute

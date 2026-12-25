@@ -267,6 +267,7 @@ try {
     $index = Get-Http '/'
     Assert-Equal @($index.Status, $index.Type) @(200, 'text/html') 'the start page is served'
     Assert-Equal ($index.Head -match '(?im)^X-Content-Type-Options: *nosniff') $true 'answers carry the security headers'
+    Assert-Equal ($index.Head -match "(?im)^Content-Security-Policy: *frame-ancestors 'self'") $true 'foreign pages cannot show the window in a frame'
     Assert-Equal (Get-Http '/core.js').Type 'text/javascript' 'scripts have the right type'
     Assert-Equal (Get-Http '/vendor/webawesome/components/button/button.js').Status 200 'vendor files are served'
     foreach ($path in '/../python/uikit/app.py', '/../catalog/state.json', '/%2e%2e/README.md', '/..%2fREADME.md', '/nope.js', '/vendor') {

@@ -536,6 +536,15 @@ func TestStaticFiles(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(body, "uikit.js") || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Error("start page")
 	}
+	if got := resp.Header.Get("Content-Security-Policy"); got != "frame-ancestors 'self'" {
+		t.Errorf("frames: %q", got)
+	}
+	rec := httptest.NewRecorder()
+	rec.Header().Set("Content-Security-Policy", "own")
+	a.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if got := rec.Header().Get("Content-Security-Policy"); got != "own" {
+		t.Errorf("policy of the own server: %q", got)
+	}
 	if resp, _ := get(t, a, "/uikit.js"); !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/javascript") {
 		t.Error("type of scripts")
 	}

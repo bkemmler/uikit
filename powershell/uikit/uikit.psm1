@@ -9,7 +9,8 @@
 #     $app.On('count.up', { param($data, $app) $app.Set('count', $app.Get('count') + 1) })
 #     $app.Run()
 #
-# Version 0.6.4
+# Version 0.7.0
+# 0.7.0 - foreign pages cannot show the window in a frame; FrameAncestors names exceptions
 # 0.6.4 - the log line 'stopped' says how long each part of Close() took
 # 0.6.3 - Close() ends as soon as all renderers have answered, after one second at the latest
 # 0.6.2 - Close() waits until the renderers have read the end (Windows)
@@ -247,6 +248,7 @@ class UikitApp {
     [string]$Address = '127.0.0.1'
     [int]$Port
     [string]$Token
+    [string]$FrameAncestors = "'self'"   # who may show the page in a frame, as in Content-Security-Policy
     [string]$Renderer = 'web'
     [string]$LogPath
     [string]$Url
@@ -793,6 +795,7 @@ class UikitApp {
         $res.Headers['Cache-Control'] = 'no-cache'
         $res.Headers['X-Content-Type-Options'] = 'nosniff'
         $res.Headers['Referrer-Policy'] = 'no-referrer'
+        $res.Headers['Content-Security-Policy'] = "frame-ancestors $($this.FrameAncestors)"
         if ($body) {
             $res.ContentType = $type
             $res.ContentLength64 = $body.Length

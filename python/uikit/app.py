@@ -376,6 +376,7 @@ class App:
         self.mode, self.lang = mode, lang
         self.host, self.port = host, port
         self.tls = tls
+        self.frame_ancestors = "'self'"  # who may show the page in a frame, as in Content-Security-Policy
         self._icon = _read_icon(icon) if icon else None
         self.login = auth.Login(users, session_idle) if users else None
         self._local = threading.local()
@@ -911,8 +912,8 @@ class App:
             pass
 
     def _send(self, conn, msg):
-        # shortcut: an ended login is noticed at the next message in either direction, so an
-        # idle window keeps its last picture; add a timer if that picture must disappear.
+        # an ended login is noticed at the next message in either direction; the page's `ping`
+        # comes every 30 s, so an idle window does not keep its last picture for long
         if not self._alive(conn):
             return self._kick(conn)
         try:
@@ -1009,7 +1010,7 @@ class App:
                     msg = conn.receive()
                     if msg is None:
                         return
-                    if not self._alive(conn, touch=True):
+                    if not self._alive(conn, touch=msg["type"] != "ping"):  # sent by an unused window too
                         return self._kick(conn)
                     if conn.ready:
                         self._dispatch(conn, msg)
@@ -1259,6 +1260,7 @@ class App:
                 self.send_header("Cache-Control", "no-cache")
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Content-Security-Policy", f"frame-ancestors {app.frame_ancestors}")
                 self.end_headers()
                 self.wfile.write(body)
 

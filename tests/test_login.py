@@ -202,9 +202,12 @@ class LoginTest(unittest.TestCase):
         c, _ = self.connected(cookie)
         clock[0] += 8 * 3600 - 10
         self.assertEqual(self.request("GET", "/", cookie=cookie).status, 200)  # counts as activity
-        clock[0] += 8 * 3600 + 1
+        clock[0] += 8 * 3600 - 10
+        c.send({"type": "ping"})  # the page's question whether the connection lives is no activity
+        self.assertEqual(c.recv()["code"], "unknown_type")
+        clock[0] += 11
         with self.assertLogs("uikit"):
-            c.send({"type": "event", "name": "form.save"})
+            c.send({"type": "ping"})
             self.assertEqual(c.recv()["code"], "logged_out")
         self.assertEqual(self.ws(cookie).status, 401)
 

@@ -109,6 +109,16 @@ Back or Forward changed the address. `{}` is the plain address.
 The application ignores more than 20 values, values that are no strings, and more than 2000
 characters. Without a handler for `uikit.link` it ignores the message. PowerShell and Go do not know it.
 
+### ping (web)
+
+`{ "type": "ping" }` asks whether the connection still works; a web page does not see WebSocket
+pings. The type stays unknown on purpose: every application, older ones too, answers it with `error`
+(`unknown_type`), in order with the other messages, and the page takes that as the answer. An
+application with a login must not count `ping` as activity of the user.
+
+The page asks every 30 s, when its tab is shown or hidden, and when the network returns. Without any
+message within 10 s (60 s if it has sent something else since the last answer) it connects again.
+
 ### change
 
 The user changed a value bound with `value`, `selected`, `open` or `view`. Sent on every change of a

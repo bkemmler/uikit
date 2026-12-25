@@ -531,6 +531,15 @@ Behaviour worth knowing:
   written to the log. The renderer removes it from the address bar after reading it.
 - Requests with a foreign `Origin` header are refused (403). Behind a reverse proxy the proxy
   must pass the original `Host` header through, and it does TLS and login.
+- Other sites cannot show the window in a frame (`Content-Security-Policy: frame-ancestors 'self'`).
+  This also holds for the `embed` element of another uikit application, since another port is
+  another site. To allow it, name the outer page before `start()`:
+  `app.frame_ancestors = "'self' https://start.example"`. The login page is never shown in a frame.
+- The page checks every 30 s, and when its tab comes back or the network returns, whether the
+  application still answers. If not (after sleep, or when a proxy dropped the connection), it
+  connects again and builds the window anew, usually after 10 s. After user input it waits 60 s,
+  because a handler may still be running; a handler that blocks longer needs a long run (below).
+  These checks do not count as activity for `session_idle`.
 
 ### Long runs
 
@@ -925,7 +934,9 @@ Everything under "Behaviour worth knowing" above also holds here. Differences an
 
 - One thread: handlers run inside `Run()` (or your own loop around `Start()` and `Step()`), so
   a slow handler holds up every renderer. There is no background server as in Python. Put long
-  work into a script and start it with `StartRun`.
+  work into a script and start it with `StartRun`. If nothing answers for 10 s (60 s in the window
+  that sent something last), a browser window shows "Connection lost" until the handler is done.
+- Allow another page to show the window in a frame: `$app.FrameAncestors = "'self' https://start.example"`.
 - Several windows (see "Several windows" above): call `Start()` on both apps, then
   `while ($running) { $main.Step(50); $editor.Step(50) }` instead of `Run()`, and `Close()` both
   at the end. With `OpenNative()` your loop also watches the returned process (`HasExited`).
@@ -1061,15 +1072,16 @@ mux.Handle("/", requireSession(app.Handler()))
 
 `Allow` is asked when a window connects, before every message in both directions and before a
 download, from several goroutines at once, so keep it fast. On a "no" the connection ends and the
-page goes to `/login`, which your application has to serve. An idle window is therefore only
-dropped with the next message. State is the same for every window; there is no per-user state.
+page goes to `/login`, which your application has to serve. An open page sends a `ping` every 30 s,
+so an idle window is dropped soon too; `Allow` must not count as activity of the user. State is the same for every window; there is no per-user state.
 
 Without `NoToken` a window needs the access token: open the page as `/#token=` + `app.Token()` and
 never write that address to a log. `NoToken` without `Allow` lets everybody in who reaches the port.
 
 ### Content-Security-Policy
 
-The library sets `X-Content-Type-Options` and `Referrer-Policy`; everything else is up to your
+The library sets `X-Content-Type-Options`, `Referrer-Policy` and, unless your server has already set
+a `Content-Security-Policy` on the response, `frame-ancestors 'self'`; everything else is up to your
 server. This is the strictest policy tried that the page works with (`tests/test_clicks.py` runs the
 catalog under exactly this line, in Firefox):
 

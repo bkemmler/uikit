@@ -30,22 +30,70 @@ let ws;
 let ended = false;
 let ctx = null; // everything belonging to the currently built window
 
-const send = (msg) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(msg));
+// A connection can hang without closing (after sleep, or dropped by a proxy), and a page sees no WebSocket
+// pings. So it asks with `ping`, which every application answers: with `unknown_type`.
+let asked = 0; // questions without an answer yet
+let busy = false; // sent something since: its handler may still run, and holds up the answer
+let silence; // timer: no message at all since the question
+
+function send(msg) {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  if (msg.type === 'ping') asked++;
+  else busy = true;
+  ws.send(JSON.stringify(msg));
+}
+
+function ask() {
+  if (silence || ws.readyState !== WebSocket.OPEN) return;
+  // shortcut: a handler that blocks for more than a minute without a sign of life looks like a dead
+  // connection and the window is built again; long work belongs into a long run.
+  silence = setTimeout(lost, busy ? 60_000 : 10_000);
+  send({ type: 'ping' });
+}
+setInterval(ask, 30_000);
+document.addEventListener('visibilitychange', ask);
+addEventListener('online', ask);
+
+function heard() {
+  clearTimeout(silence);
+  silence = undefined;
+}
+
+function lost() {
+  heard();
+  ws.onopen = ws.onmessage = ws.onclose = null; // a hanging one reports its end only minutes later
+  ws.close();
+  if (ended) return;
+  diagnostics.lost();
+  show(MSG.lost);
+  setTimeout(async () => {
+    // login option: without a valid login the server answers the page with a redirect
+    const page = await fetch('/', { redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(10_000) }).catch(() => null);
+    if (page?.type === 'opaqueredirect') return toLogin();
+    return connect();
+  }, 2000);
+}
 
 function connect() {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   fresh = true;
+  asked = 0;
   ws.onopen = () => {
     diagnostics.socket();
     send({ type: 'hello', protocol: PROTOCOL, renderer: 'web', token, lang: navigator.language.slice(0, 2), link: linkOf(), opened });
     opened = false;
   };
   ws.onmessage = (e) => {
+    heard();
     let msg;
     try {
       msg = JSON.parse(e.data);
     } catch {
       return send({ type: 'error', code: 'bad_message', message: 'not JSON' });
+    }
+    if (asked && msg.type === 'error' && msg.code === 'unknown_type') {
+      if (!--asked) busy = false;
+      return undefined;
     }
     const handled = diagnostics.message(msg, e.data.length);
     try {
@@ -54,19 +102,9 @@ function connect() {
       console.error('uikit: failed to handle', msg.type, err);
       diagnostics.error(err);
     }
-    handled();
+    return handled();
   };
-  ws.onclose = () => {
-    if (ended) return;
-    diagnostics.lost();
-    show(MSG.lost);
-    setTimeout(async () => {
-      // login option: without a valid login the server answers the page with a redirect
-      const page = await fetch('/', { redirect: 'manual', cache: 'no-store' }).catch(() => null);
-      if (page?.type === 'opaqueredirect') return toLogin();
-      return connect();
-    }, 2000);
-  };
+  ws.onclose = lost;
 }
 
 function show(text) {
@@ -449,6 +487,7 @@ const sayRegion = () => {
 // to nodes out here, ids cannot; a browser without them ignores the link.
 async function inner(ctl) {
   await customElements.whenDefined(ctl.localName);
+  customElements.upgrade(ctl); // outside the page the browser does not; then the next line waits until it is shown
   await ctl.updateComplete;
   return ctl.shadowRoot.querySelector('[role="combobox"], input, textarea');
 }

@@ -124,6 +124,9 @@ func (a *App) Handler() http.Handler { return http.HandlerFunc(a.serveHTTP) }
 func (a *App) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	if w.Header().Get("Content-Security-Policy") == "" { // the application's own server may set a policy
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'self'")
+	}
 	if origin := r.Header.Get("Origin"); origin != "" {
 		if u, err := url.Parse(origin); err != nil || !strings.EqualFold(u.Host, r.Host) {
 			a.log.Warn("uikit: request refused, foreign origin", "origin", origin, "host", r.Host)

@@ -1156,6 +1156,57 @@ class ClickTest(unittest.TestCase):
         self.show([{"type": "text", "id": "x", "text": "{x}"}], {"x": "one"})
         self.restart({"x": "two"})
 
+    def test_silent_connection_is_replaced(self):
+        """R14.42: a connection that hangs without closing; a slow handler is not one."""
+        self.show([{"type": "text", "id": "x", "text": "{x}"}, {"type": "button", "id": "slow", "text": "Slow", "on_click": "slow"}],
+                  {"x": "one"}, lambda app: app.on("slow")(lambda data: (time.sleep(11), app.set("x", "two"))))
+        looks = "document.dispatchEvent(new Event('visibilitychange'))"  # as after waking up; else every 30 s
+        [first] = self.app._conns
+        self.ff.click(uk("slow"))
+        self.ff.js(looks)
+        time.sleep(10.5)  # past the limit of an idle connection
+        self.assertFalse(self.ff.visible("#overlay"))
+        until(lambda: self.ff.text(uk("x")) == "two", "the slow handler is done")
+        self.assertEqual(self.app._conns, {first})
+        time.sleep(0.3)  # the answer to the question arrives after the patch
+
+        hang, receive = threading.Event(), first.receive
+        self.addCleanup(hang.set)
+        first.receive = lambda: (receive(), hang.wait(), None)[2]  # reads on and never answers
+        self.ff.js(looks)  # the message already being waited for is still answered
+        time.sleep(0.3)
+        self.ff.js(looks)
+        time.sleep(9)
+        self.assertFalse(self.ff.visible("#overlay"))
+        until(lambda: self.ff.visible("#overlay"), "the overlay appears")
+        until(lambda: self.app._conns - {first}, "a new connection")
+        until(lambda: not self.ff.visible("#overlay"), "the window is back")
+        self.app.set("x", "three")
+        until(lambda: self.ff.text(uk("x")) == "three", "the new connection works")
+
+    def test_window_rebuilt_before_its_components_have_loaded(self):
+        """R14.40: the first input never gets its shadow root; tearDownClass sees the error."""
+        loaded = threading.Event()
+        self.addCleanup(loaded.set)
+        script = ROOT / "web" / "vendor" / "webawesome" / "components" / "input" / "input.js"
+
+        def late(_request):
+            loaded.wait()
+            return 200, script.read_bytes(), {"Content-Type": "text/javascript"}
+
+        def setup(app):
+            app._routes["/vendor/webawesome/components/input/input.js"] = (late, ("GET",), True)
+        self.show([{"type": "text", "id": "x", "text": "x"}], {"a": "", "e": "wrong"}, setup)
+        doc = copy.deepcopy(self.doc)  # only now, the browser's load event would wait for the script
+        doc["root"]["children"] = [{"type": "input", "id": "a", "label": "A", "value": "{a}", "error": "{e}"}]
+        self.app.load(doc)
+        until(lambda: self.ff.js("return document.querySelector('wa-input')?.toggleAttribute('data-first', true)"), "the first input")
+        self.app.load(doc)
+        until(lambda: self.ff.js("return !!document.querySelector('wa-input:not([data-first])')"), "the window is built again")
+        loaded.set()
+        field = "document.querySelector('wa-input').shadowRoot?.querySelector('input')"
+        until(lambda: self.ff.js(f"return {field}?.getAttribute('aria-invalid')") == "true", "the new input is linked to its error")
+
     # ---- direct links (R14.28) ----
 
     def shows(self, search, text):
@@ -1234,7 +1285,7 @@ class ClickTest(unittest.TestCase):
     # every word that may be in the file, apart from "<browser> <number>"
     DIAG_WORDS = set("""uikit renderer browser os window build tables inputs entries script connected init built shown elements
         table rows columns input type longest_ms t kind element no drawn_ms answer_ms kb ms code error file line
-        web Linux 0.23.3 action message rows_request connection_lost text button entry submit select patch notify
+        web Linux 0.23.4 action message rows_request connection_lost text button entry submit select patch notify
         TypeError other uikit bad_message""".split())
 
     def diagnostics(self):

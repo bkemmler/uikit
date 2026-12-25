@@ -695,6 +695,7 @@ class Designer:
         self._server = ThreadingHTTPServer((host, port), Handler)
         self._server.daemon_threads = True
         self.url = f"http://{host}:{self._server.server_address[1]}/"
+        self.preview.frame_ancestors = self.url.rstrip("/")
         threading.Thread(target=self._server.serve_forever, daemon=True, name="designer-server").start()
         log.info("designer on %s, preview on %s", self.url, self.preview.url)
         return self.url
