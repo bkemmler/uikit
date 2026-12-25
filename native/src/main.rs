@@ -31,6 +31,8 @@ It is started by a uikit application, not by hand. Environment:
   UIKIT_URL    address of the application, e.g. http://127.0.0.1:8123/   (required)
   UIKIT_TOKEN  access token of the application
 
+uikit-native --version prints the version.
+
 Exit codes: 0 window or application closed, 1 connection or protocol error,
 2 the template cannot be shown (invalid, or it uses web-only elements).";
 
@@ -2385,6 +2387,21 @@ impl Rt {
         if response.gained_focus() || response.clicked() {
             self.fire(el, "on_focus", None);
         }
+        // R14.49: a letter on the closed select takes the next option that starts with it
+        if response.has_focus() && response.enabled() && !egui::Popup::is_any_open(ui.ctx()) {
+            let typed = ui.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Text(t) if !t.trim().is_empty() && !i.modifiers.alt && !i.modifiers.command => Some(t.to_lowercase()),
+                    _ => None,
+                })
+            });
+            if let Some(typed) = typed {
+                let at = options.iter().position(|(v, _)| rules::same(v, &current));
+                let others = options.len() - usize::from(at.is_some());
+                let mut next = options.iter().cycle().skip(at.map_or(0, |i| i + 1)).take(others);
+                pick = next.find(|(_, l)| l.to_lowercase().starts_with(&typed)).map(|(v, _)| v.clone());
+            }
+        }
         if let Some(value) = pick {
             self.flush(nodes);
             self.sel.insert(n, value.clone());
@@ -3324,8 +3341,12 @@ fn fonts() -> egui::FontDefinitions {
 }
 
 fn main() {
-    if std::env::args().len() > 1 {
-        println!("{USAGE}");
+    if let Some(arg) = std::env::args_os().nth(1) {
+        if arg == "--version" {
+            println!("uikit-native {}", env!("CARGO_PKG_VERSION"));
+        } else {
+            println!("{USAGE}");
+        }
         return;
     }
     let start = Instant::now();
@@ -3997,6 +4018,44 @@ mod tests {
         assert!(h.state().select_focus);
         press(&mut h, Key::N);
         assert!(told(&sent).is_empty(), "not on a select");
+    }
+
+    /// R14.49
+    #[test]
+    fn letters_choose_on_a_closed_select() {
+        use egui::{Event, Key};
+        let options = json!([{"value": 1, "label": "Bolt"}, {"value": 2, "label": "Nut"}, {"value": 3, "label": "bracket"},
+            {"value": 4, "label": "Übermaß"}]);
+        let letter = |h: &mut Harness<'static, Rt>, t: &str| {
+            h.event(Event::Text(t.into()));
+            h.run();
+        };
+        // value bound to the state, and kept by the display program itself
+        for bound in [true, false] {
+            let mut select = json!({"type": "select", "id": "s", "label": "Part", "options": options, "on_change": "picked"});
+            if bound {
+                select["value"] = json!("{s}");
+            }
+            let (mut h, sent) = shown(json!([select]), json!({"s": null}));
+            letter(&mut h, "b");
+            assert!(told(&sent).is_empty(), "not without the focus");
+            press(&mut h, Key::Tab);
+            assert!(h.state().select_focus);
+            for (typed, value) in [("b", 1), ("b", 3), ("B", 1), ("ü", 4), ("n", 2)] {
+                letter(&mut h, typed);
+                let picked = json!(["picked", {"value": value}]);
+                let expected = if bound { vec![json!(["change", "s", value]), picked] } else { vec![picked] };
+                assert_eq!(told(&sent), expected, "{typed}, bound: {bound}");
+            }
+            for typed in ["n", "x", " "] {
+                letter(&mut h, typed);
+                assert!(told(&sent).is_empty(), "'{typed}' finds no other option");
+            }
+            h.get_by_role(egui::Role::ComboBox).click();
+            h.run();
+            letter(&mut h, "b");
+            assert!(told(&sent).is_empty(), "not while the list is open");
+        }
     }
 
     /// R14.35: only what the desktop did not take is shown in the window.

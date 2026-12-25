@@ -1354,6 +1354,9 @@ with web-only elements, and `run()` starts the program and returns when the wind
 | `UIKIT_TOKEN` | Access token, set by the library. Passed in the environment so it does not show up in the process list. |
 | `UIKIT_NATIVE` | Path of the program, if it is not at `native/target/release/uikit-native` or on `PATH`. |
 
+`uikit-native --version` prints `uikit-native <version>` (since 0.25.0), so an application can notice an outdated
+program. Programs up to 0.24.1 print the usage text instead: no number in the answer means outdated.
+
 Exit codes: `0` window closed or application said `close`, `1` `UIKIT_URL` missing or wrong, connection lost, or refused by the application (wrong
 protocol version, bad token), `2` the template cannot be shown (invalid, or web-only
 elements). The reason is on stderr.
@@ -1381,6 +1384,9 @@ Known limits:
 - `choose_file` opens the system's file dialog through the XDG desktop portal; the window waits while it is open. Without a running `xdg-desktop-portal` the
   application gets `{"path": null}`, the same as a cancel.
 - Shortcuts work as in the web; a button also counts its parents' `enabled`.
+- A closed `select` with the focus: a letter takes the next option that starts with it (case ignored,
+  starting over at the end) and sends `on_change`. Each letter counts on its own. In the web a letter
+  opens the list and marks the option, Enter takes it.
 - Table `context_menu`: a right click selects the row and opens the menu, as in the web; unlike
   the web, entries with `visible` false are left out, as in the main menu.
 - An image's `alt` goes to screen readers (accesskit), untested; a `src` that is no png/jpeg
