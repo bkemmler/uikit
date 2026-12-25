@@ -36,7 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Collection, Iterable, Iterator, Mapping, Sequence, TypeVar, Union
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from . import auth, check
 
@@ -119,6 +119,19 @@ def get_path(state: Any, path: str, default: Any = None) -> Any:
         else:
             return default
     return cur
+
+
+def _match_route(route, path):
+    """Values of the {placeholders} if path fits the route, else None."""
+    want, got, params = route.split("/"), path.split("/"), {}
+    if len(want) != len(got):
+        return None
+    for w, g in zip(want, got):
+        if w.startswith("{") and g:
+            params[w[1:-1]] = unquote(g)
+        elif w != g:
+            return None
+    return params
 
 
 def set_path(state: Any, path: str, value: Any) -> None:
@@ -660,12 +673,13 @@ class App:
             self._show_link(conn.user, params, skip=skip)
         return self._reserved("uikit.link", dict(params))
 
-    def refresh_rows(self, table_id: str) -> None:
+    def refresh_rows(self, table_id: str, user: str | None = None) -> None:
         """Tell renderers that the rows of a paged table changed; they request them again.
-        Inside a handler only those of the user who caused it (all without login)."""
+        Inside a handler only those of the user who caused it (all without login), with user=
+        only those of that user."""
         with self._lock:
             self._broadcast({"type": "rows", "id": table_id, "reset": True, "offset": 0, "total": 0, "rows": []},
-                            conns=self._user_conns())
+                            conns=self._user_conns(None if user is None else self._who(user)))
 
     def _targets(self):
         """Inside a handler: the connection that caused it; otherwise all connections."""
@@ -868,22 +882,46 @@ class App:
 
     def route(self, path: str, methods: Iterable[str] = ("GET",), public: bool = False) -> Callable[[F], F]:
         """Decorator: handler(request) for an own HTTP path beside the window, e.g. a health
-        check or a JSON API. Exact path, no placeholders; the paths of the framework (/, /ws,
-        /login, /download/..., files of the web renderer) cannot be taken.
-        request: method, path, query (dict of lists), headers, body (bytes), user.
+        check or a JSON API. "/api/devices/{id}" takes any text in place of {id}, one segment, in
+        request.params["id"]; a fixed path wins over one with placeholders, then the first
+        registered. One handler per path and method. The paths of the framework (/, /ws, /login,
+        /download/..., files of the web renderer) cannot be taken, nor the first segment by a placeholder.
+        request: method, path, params (dict of str), query (dict of lists), headers, body (bytes), user.
         The handler returns (status, body) or (status, body, headers dict); body is bytes,
         str (text/plain), dict or list (JSON) or None.
         public=False: needs the login (login option) or, else, the access token as header
         'Authorization: Bearer <token>'. public=True: no check, the handler does its own."""
-        rel = path.lstrip("/")
+        fixed = path.split("{")[0].strip("/")  # "" for "/{x}": WEB_DIR itself, so refused
         if (not path.startswith("/") or path in RESERVED_PATHS or path.startswith("/download/")
-                or "?" in path or "#" in path or (WEB_DIR / rel).exists()):
+                or "?" in path or "#" in path or (WEB_DIR / fixed).exists()):
             raise ValueError(f"route {path!r} is reserved by the framework or not a plain path")
+        names = [s[1:-1] for s in path.split("/") if s.startswith("{") and s.endswith("}")]
+        if (not all(n.isidentifier() for n in names) or len(set(names)) < len(names)
+                or path.count("{") != len(names) or path.count("}") != len(names)):
+            raise ValueError(f"route {path!r}: a placeholder is a whole segment with a name of its own, /{{id}}")
+        wanted = {m.upper() for m in methods}
+
+        def shape(p):
+            return re.sub(r"\{\w+\}", "{}", p)
 
         def register(func: F) -> F:
-            self._routes[path] = (func, tuple(m.upper() for m in methods), public)
+            for other, handlers in self._routes.items():
+                if shape(other) == shape(path) and wanted & handlers.keys():
+                    raise ValueError(f"route {path!r} has a handler for {', '.join(sorted(wanted & handlers.keys()))} already")
+            self._routes.setdefault(path, {}).update({m: (func, public) for m in wanted})
             return func
         return register
+
+    def _find_route(self, method, path):
+        """(handler, public, params) for a request; handler None: not with this method; None: no such path."""
+        found = None
+        for route in sorted(list(self._routes), key=lambda r: "{" in r):  # fixed paths first, else as registered
+            params = _match_route(route, path)
+            if params is not None:
+                found = (*self._routes[route].get(method, (None, False)), params)
+                if found[0]:
+                    break
+        return found
 
     # ---- connections ----------------------------------------------------------------
 
@@ -1141,9 +1179,10 @@ class App:
 
             def own_route(self, method, path):
                 """Serve an app.route() path; False if there is none."""
-                if path not in app._routes:
+                found = app._find_route(method, path)
+                if not found:
                     return False
-                func, methods, public = app._routes[path]
+                func, public, params = found
                 length = self.headers.get("Content-Length", "0")
                 user = self.header_user()
                 if not public and (app.login or app.user_header):
@@ -1152,7 +1191,7 @@ class App:
                 else:
                     allowed = public or app.token is None or hmac.compare_digest(
                         self.headers.get("Authorization", ""), f"Bearer {app.token}")
-                problem = (405 if method not in methods else 401 if not allowed
+                problem = (405 if not func else 401 if not allowed
                            else 403 if method != "GET" and not self.same_origin()
                            else 413 if not length.isdigit() or int(length) > MAX_MESSAGE else None)
                 if problem:
@@ -1160,8 +1199,9 @@ class App:
                     self.send_error(problem)
                     return True
                 app._local.user = user
-                request = SimpleNamespace(method=method, path=path, query=parse_qs(urlsplit(self.path).query),
-                                          headers=self.headers, body=self.rfile.read(int(length)), user=user)
+                request = SimpleNamespace(method=method, path=path, params=params,
+                                          query=parse_qs(urlsplit(self.path).query), headers=self.headers,
+                                          body=self.rfile.read(int(length)), user=user)
                 try:
                     status, body, *rest = func(request)
                     headers = dict(rest[0]) if rest else {}

@@ -1195,7 +1195,7 @@ class ClickTest(unittest.TestCase):
             return 200, script.read_bytes(), {"Content-Type": "text/javascript"}
 
         def setup(app):
-            app._routes["/vendor/webawesome/components/input/input.js"] = (late, ("GET",), True)
+            app._routes["/vendor/webawesome/components/input/input.js"] = {"GET": (late, True)}
         self.show([{"type": "text", "id": "x", "text": "x"}], {"a": "", "e": "wrong"}, setup)
         doc = copy.deepcopy(self.doc)  # only now, the browser's load event would wait for the script
         doc["root"]["children"] = [{"type": "input", "id": "a", "label": "A", "value": "{a}", "error": "{e}"}]
@@ -1285,7 +1285,7 @@ class ClickTest(unittest.TestCase):
     # every word that may be in the file, apart from "<browser> <number>"
     DIAG_WORDS = set("""uikit renderer browser os window build tables inputs entries script connected init built shown elements
         table rows columns input type longest_ms t kind element no drawn_ms answer_ms kb ms code error file line
-        web Linux 0.23.4 action message rows_request connection_lost text button entry submit select patch notify
+        web Linux 0.24.0 action message rows_request connection_lost text button entry submit select patch notify
         TypeError other uikit bad_message""".split())
 
     def diagnostics(self):

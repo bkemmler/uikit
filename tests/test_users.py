@@ -115,6 +115,15 @@ class CheckFunctionTest(Base):
         _, init = self.connected("ben")
         self.assertEqual(init["lang"], "en")  # ben's language did not change
 
+    def test_refresh_rows_reaches_only_the_named_user(self):
+        a1, _ = self.connected("anna")
+        a2, _ = self.connected("anna")
+        b, _ = self.connected("ben")
+        self.app.refresh_rows("t", user="anna")
+        self.app.refresh_rows("all")
+        for window, tables in ((a1, ["t", "all"]), (a2, ["t", "all"]), (b, ["all"])):
+            self.assertEqual([window.recv()["id"] for _ in tables], tables)
+
     def test_link_belongs_to_one_user(self):
         self.app.on("go")(lambda data: self.app.link(task="12"))
         a1, _ = self.connected("anna")

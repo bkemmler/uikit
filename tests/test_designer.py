@@ -147,6 +147,10 @@ class DesignerTest(unittest.TestCase):
         for path in ("/../app.py", "/%2e%2e/app.py", "/../blank.ui.json", "/nope.js"):
             self.assertEqual(self.request("GET", path, token=False)[0], 404, path)
 
+    def test_no_page_can_frame_the_editor(self):
+        with urllib.request.urlopen(self.d.url, timeout=5) as resp:
+            self.assertEqual(resp.headers["Content-Security-Policy"], "frame-ancestors 'none'")
+
     def test_only_the_preview_gets_the_selection_script(self):
         def get(url):
             with urllib.request.urlopen(url, timeout=5) as resp:

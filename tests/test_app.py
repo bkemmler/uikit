@@ -586,6 +586,44 @@ class AppTest(unittest.TestCase):
             with self.assertRaises(ValueError, msg=path):
                 self.app.route(path)
 
+    def test_route_placeholders_and_a_handler_per_method(self):
+        def tell(name):
+            return lambda req: (200, {"by": name, **req.params})
+
+        route = self.app.route
+        route("/api/devices/{id}", public=True)(tell("get"))
+        route("/api/devices/{key}", methods=("DELETE",), public=True)(tell("delete"))
+        route("/api/devices/export", public=True)(tell("fixed"))  # registered later, still first
+        route("/api/devices/{id}/ports/{port}")(tell("port"))
+        for method, path, answer in (
+                ("GET", "/api/devices/7?x=1", {"by": "get", "id": "7"}),
+                ("GET", "/api/devices/a%20b%2Fc", {"by": "get", "id": "a b/c"}),
+                ("GET", "/api/devices/{id}", {"by": "get", "id": "{id}"}),
+                ("DELETE", "/api/devices/7", {"by": "delete", "key": "7"}),
+                ("GET", "/api/devices/export", {"by": "fixed"}),
+                ("DELETE", "/api/devices/export", {"by": "delete", "key": "export"})):
+            with self.subTest(method=method, path=path):
+                self.assertEqual(json.loads(self.request(method, path).body), answer)
+        for method, path, status in (("GET", "/api/devices/", 404), ("GET", "/api/devices/7/8", 404),
+                                     ("PUT", "/api/devices/7", 405), ("GET", "/api/devices/7/ports/1", 401)):
+            with self.subTest(method=method, path=path):
+                self.assertEqual(self.request(method, path).status, status)
+        port = self.request("GET", "/api/devices/7/ports/1", {"Authorization": f"Bearer {self.app.token}"})
+        self.assertEqual(json.loads(port.body), {"by": "port", "id": "7", "port": "1"})
+        evil = {"Origin": "http://evil.example"}
+        self.assertEqual(self.request("DELETE", "/api/devices/7", evil).status, 403)
+        for path in ("/{x}", "/{x}/a", "/vendor/{x}", "/download/{x}", "/a/{}", "/a/{x}y", "/a/{x", "/a/x}", "/a/{x}/{x}", "/a/{1}"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                route(path)
+        for path in ("/api/devices/export", "/api/devices/{other}"):  # would silently never be called
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "GET already"):
+                route(path, methods=("get", "PUT"))(tell("again"))
+        self.assertEqual(self.request("PUT", "/api/devices/7").status, 405)  # a refused one leaves nothing behind
+
+    def test_refresh_rows_for_a_user_needs_users(self):
+        with self.assertRaisesRegex(ValueError, "user="):
+            self.app.refresh_rows("log", user="anna")
+
     def test_progress_value_is_not_writable(self):
         from uikit.app import writable_paths
         doc = {"type": "window", "children": [
