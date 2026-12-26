@@ -848,6 +848,170 @@ function Get-Credential { param($Message, $UserName) [pscredential]::new($UserNa
         self.assertNotIn("s3cret", json.dumps(state))
         self.assertNotIn("ERROR", log.read_text(encoding="utf-8"))
 
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7 (pwsh) is not installed")
+    def test_a_result_is_compared_with_the_kept_one(self):
+        script = self.target("""param([string]$Kind)
+            $row = { param($Url, $Size, $Price) [pscustomobject]@{ Kind = 'x'; Url = $Url; Size = $Size; Price = $Price } }
+            if ($Kind -eq 'none') { return }
+            if ($Kind -eq 'broken') { & $row a 1; throw 'no more' }
+            if ($Kind -eq 'other') { [pscustomobject]@{ URL = 'a'; Owner = 'me' }; [pscustomobject]@{ URL = 'c' }; return }
+            if ($Kind -eq 'other key') { [pscustomobject]@{ Name = 'a' }; return }
+            if ($Kind -eq 'twice') { & $row a 1; & $row a 2; return }
+            if ($Kind -eq 'empty') { & $row a 1; & $row '' 2; return }
+            if ($Kind -eq 'many') { & $row a 1; & $row b 2; & $row c 3; & $row d 4; & $row e 5; return }
+            & $row a 1 1.50d
+            if ($Kind -eq 'later') { & $row A 5; & $row c 12 0.1; return }
+            & $row b 2; & $row c 10 0.1""", "list.ps1")
+        (self.dir / "act.ps1").write_text("param([string]$Url)\nAdd-Content (Join-Path $PSScriptRoot did.txt) $Url", encoding="utf-8")
+        self.assertEqual(self.post("/api/from-script", script=script.name, name="my list", set="", follow="act.ps1")[0], 200)
+        self.assertEqual(self.d.draft(self.d.doc()["template"], self.d.doc()["state"])["problems"], [])
+        start, kept, log = self.dir / "Start-MyList.ps1", self.dir / "my list.compare.json", self.dir / "x.log"
+        text = start.read_text(encoding="utf-8")
+        text.encode("ascii")
+        start.write_text(text.replace("$maxRows = 5000 ", "$maxRows = 4 "), encoding="utf-8")
+        _proc, c, init = self.started([shutil.which("pwsh"), "-NoProfile", "-File", str(start), "-NoBrowser", "-LogPath", str(log)])
+        c.sock.settimeout(30)
+        state, notes = init["state"], []
+
+        def recv(real=c.recv):
+            message = real()
+            if message["type"] == "notify":
+                notes.append(message["text"])
+            return message
+        c.recv = recv
+
+        def send(name, **data):
+            c.send({"type": "event", "name": name, "data": data})
+
+        def change(path, value):
+            c.send({"type": "change", "path": path, "value": value})
+            node, key = path.split(".")
+            state[node][key] = value
+
+        def told():
+            before = len(notes)
+            while len(notes) == before:
+                c.recv()
+            return notes[-1]
+
+        def run(kind):
+            change("form.Kind", kind)
+            send("run.start")
+            self.until_state(c, state, lambda s: s["run"]["running"] and not s["result"]["note"] and not s["compare"]["used"])
+            self.until_state(c, state, lambda s: not s["run"]["running"] and s["result"]["note"])
+            return state["compare"]["note"]
+
+        def changes():
+            return [(row.get("c2"), row.get("change")) for row in state["result"]["rows"]]
+
+        def dialog(is_open=True):
+            if is_open:
+                send("compare.open")
+            self.until_state(c, state, lambda s: s["ui"]["compare"] == is_open)
+
+        dialog()
+        self.assertEqual((state["compare"]["locked"], state["compare"]["saved"]), ("There is no result yet.", ""))
+        send("compare.keep")  # locked: nothing happens
+        send("compare.close")
+        dialog(False)
+        for kind, reason in (("broken", "The script did not finish."), ("many", "Only 4 of 5 rows are here."), ("none", "The result has no rows.")):
+            self.assertEqual((run(kind), state["compare"]["locked"]), ("", reason))
+            send("compare.keep")
+        self.assertFalse(kept.exists())
+
+        # the key column has to fit, nothing is written before
+        self.assertEqual((run(""), state["compare"]["locked"]), ("", ""))
+        dialog()
+        self.assertEqual([(o["value"], o["label"]) for o in state["compare"]["keys"]],
+                         [("c1", "Kind"), ("c2", "Url"), ("c3", "Size"), ("c4", "Price")])
+        self.assertEqual(state["compare"]["key"], "c2")  # the first with different values
+        change("compare.key", "c1")
+        send("compare.keep")
+        self.assertEqual(told(), "The key column Kind holds x more than once.")
+        change("compare.key", "c4")
+        send("compare.keep")
+        self.assertEqual(told(), "The key column Price is empty in row 2.")
+        self.assertFalse(kept.exists())
+        change("compare.key", "c2")
+        send("compare.keep")
+        dialog(False)
+        self.until_state(c, state, lambda s: s["compare"]["used"])
+        self.assertTrue(state["compare"]["note"].endswith(": 0 new, 0 removed, 0 changed."), state["compare"]["note"])
+        data = json.loads(kept.read_text(encoding="utf-8"))
+        self.assertEqual((data["key"], data["columns"], data["rows"][0]),
+                         ("Url", ["Kind", "Url", "Size", "Price"], {"Kind": "x", "Url": "a", "Size": 1, "Price": 1.5}))
+        self.assertEqual(list(self.dir.glob("*.tmp")), [])
+        packed = [f["name"] for f in self.post("/api/package", name="my list.ui.json")[1]["files"]]
+        self.assertNotIn(kept.name, packed)
+
+        # the same again, then other rows; keys differ by case
+        self.assertTrue(run("").endswith(": 0 new, 0 removed, 0 changed."))
+        self.assertEqual(changes(), [("a", None), ("b", None), ("c", None)])
+        self.assertTrue(run("later").endswith(": 1 new, 1 removed, 1 changed."), state["compare"]["note"])
+        self.assertEqual(changes(), [("a", None), ("A", "New"), ("c", "Size: 10 \u2192 12"), ("b", "Removed")])
+        change("compare.changes", True)
+        send("compare.show")
+        self.until_state(c, state, lambda s: len(s["result"]["rows"]) == 3)
+        self.assertEqual(changes(), [("A", "New"), ("c", "Size: 10 \u2192 12"), ("b", "Removed")])
+
+        # rows that are gone take no tick and get no call; hidden ones keep theirs
+        self.until_state(c, state, lambda s: s["follow"]["ticked"] == "0 of 3 ticked")
+        send("result.edit", row_key=4, key="tick", value=True)
+        self.assertEqual(told(), "This row is only in the kept result.")
+        send("tick.shown")
+        self.until_state(c, state, lambda s: s["follow"]["ticked"] == "2 of 3 ticked")
+        send("tick.none")
+        self.until_state(c, state, lambda s: s["follow"]["ticked"] == "0 of 3 ticked")
+        change("result.filter", "size:")
+        send("tick.shown")
+        self.until_state(c, state, lambda s: s["follow"]["ticked"] == "1 of 3 ticked")
+        change("result.filter", "")
+        send("follow.start", secrets={})
+        self.until_state(c, state, lambda s: s["ui"]["follow"])
+        send("follow.yes")
+        self.until_state(c, state, lambda s: s["follow"]["note"] == "Follow-up: 1 ok, 0 failed.")
+        self.until_state(c, state, lambda s: s["follow"]["ticked"] == "0 of 3 ticked")
+        self.assertEqual((self.dir / "did.txt").read_text(encoding="utf-8").split(), ["c"])
+        self.assertEqual([row.get("status") for row in state["result"]["rows"]], [None, "Done", None])
+
+        # only the changes, and there are none
+        self.assertTrue(run("").endswith(": 0 new, 0 removed, 0 changed."))
+        self.assertEqual((state["result"]["rows"], state["ui"]["tab"]), ([], 1))
+        change("compare.changes", False)
+        send("compare.show")
+        self.until_state(c, state, lambda s: len(s["result"]["rows"]) == 3)
+
+        # what cannot be compared says so
+        for kind, reason in (("broken", "The script did not finish."), ("many", "Only 4 of 5 rows are here."),
+                             ("other key", "The key column Url is missing."), ("twice", "The key column Url holds a more than once."),
+                             ("empty", "The key column Url is empty in row 2.")):
+            self.assertRegex(run(kind), r"^Not compared with the result of \d{4}-\d\d-\d\d \d\d:\d\d\. " + reason.replace(".", r"\.") + "$")
+            self.assertFalse(state["compare"]["used"])
+        self.assertTrue(run("other").endswith(": 0 new, 1 removed, 0 changed. Columns only in this result: Owner. "
+                                              "Columns only in the kept one: Kind, Size, Price."), state["compare"]["note"])
+        self.assertTrue(run("none").endswith(": 0 new, 3 removed, 0 changed."), state["compare"]["note"])
+        self.assertEqual(changes(), [("a", "Removed"), ("b", "Removed"), ("c", "Removed")])
+        self.assertEqual((state["ui"]["tab"], state["compare"]["locked"]), (1, "The result has no rows."))
+        self.assertNotIn("WARN", log.read_text(encoding="utf-8"))
+
+        # a file that cannot be read is named; deleting it ends the comparison
+        kept.write_text('{"kept": "2026-01-05T10:00:00+01:00", "key": "Url", "columns": ["Url"], "rows": [1]}', encoding="utf-8")
+        self.assertEqual(run(""), "Not compared. The kept result cannot be read, see the log file.")
+        self.assertIn("[WARN] uikit: the kept result cannot be read", log.read_text(encoding="utf-8"))
+        dialog()
+        self.assertTrue(state["compare"]["saved"])
+        send("compare.delete")
+        dialog(False)
+        self.until_state(c, state, lambda s: not s["compare"]["note"])
+        self.assertFalse(kept.exists())
+        (self.dir / "my list.compare.json.tmp").mkdir()  # nothing can be written
+        send("compare.open")
+        self.until_state(c, state, lambda s: s["ui"]["compare"])
+        send("compare.keep")
+        self.assertEqual(told(), "The result cannot be kept, see the log file.")
+        self.assertFalse(kept.exists())
+        self.assertNotIn("ERROR", log.read_text(encoding="utf-8"))
+
     # ---- package for a colleague ----
 
     def handed_over(self):

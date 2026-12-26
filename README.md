@@ -1357,6 +1357,23 @@ hand or create the form again; existing files are replaced only after a question
   - `Save as CSV` includes the columns `Tick` (1 or 0) and, after a run, `Follow-up`.
   - Not possible: more than one follow-up script, calls at the same time, `Show command` for it.
   - Forms made before 0.29.0 stay as they are; create the form again to get this.
+- **Comparison with an earlier result** (since 0.30.0): `Keep for comparison` saves the shown result. Later
+  results are compared with it until you keep another one.
+  - **Key column**: tells the rows apart, e.g. a URL or an ID. The first column with a different value in
+    every row is proposed; a column with empty or repeated values is refused.
+  - The column `Change` shows `New`, `Removed` or what is different, e.g. `SizeMB: 222 → 225`. `Only
+    changes` hides the other rows. Removed rows cannot be ticked. A line above the table names the date
+    of the kept result and the totals, also columns that only one of the two results has.
+  - After an error, a cancel or with more than 5,000 rows the result is incomplete: it can neither be
+    kept nor compared, and the window says why. **An error the script only writes (`Write-Error`) does
+    not make the result incomplete**: objects missing because of it appear as `Removed`.
+  - `Save as CSV` saves the shown rows, so with the column `Change` and the removed rows.
+  - **The kept result is a plain text file** with all rows, `<Name>.compare.json` next to the start
+    script. It is only written with this button; `Delete kept result` in the same dialog removes it.
+    `Hand over` does not pack it. Keep it out of Git (`*.compare.json`). People who use the form from
+    one shared folder share the file.
+  - Not possible: several kept results, comparing two files of your choice.
+  - Forms made before 0.30.0 stay as they are; create the form again to get this.
 - **Values of the last run** (since 0.27.0): when the script starts, the form saves text, number, date,
   selection and list fields as `<Name>.last.json` next to the start script and fills them in at the
   next start; a line above the fields says so. `Reset` brings back the defaults of all fields, empties

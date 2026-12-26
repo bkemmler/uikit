@@ -587,7 +587,7 @@ class DesignerClickTest(unittest.TestCase):
         click("wa-button", "Tick shown")
         shows("3 of 3 ticked")
         click("wa-tab", "Follow-up")
-        until(lambda: self.ff.visible("wa-tab-group wa-switch"), "the tab")
+        until(lambda: self.ff.visible("wa-tab-group wa-select"), "the tab")
         self.assertEqual(self.ff.js("const s = document.querySelector('wa-tab-group wa-select');"
                                     "return [...s.querySelectorAll('wa-option')].find((o) => o.value === s.value).textContent.trim()"), "Url")
         click("wa-button", "Start follow-up")
@@ -595,7 +595,7 @@ class DesignerClickTest(unittest.TestCase):
         shows("3 of 3 ticked")
 
         click("wa-tab", "Follow-up")
-        until(lambda: self.ff.visible("wa-tab-group wa-switch"), "the tab")
+        until(lambda: self.ff.visible("wa-tab-group wa-select"), "the tab")
         self.ff.click("wa-tab-group wa-switch")
         click("wa-button", "Start follow-up")
         until(lambda: self.ff.visible("wa-dialog[open] .tabulator-cell"), "the question")
@@ -605,6 +605,69 @@ class DesignerClickTest(unittest.TestCase):
         shows("Follow-up: 2 ok, 1 failed.")
         shows("1 of 3 ticked")
         self.assertEqual((cells("tick"), cells("status")), ([False, True], ["Done", "Failed: no"]))
+
+    @unittest.skipUnless(shutil.which("pwsh"), "needs PowerShell 7")
+    def test_a_form_from_a_script_compares_two_results(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        folder.joinpath("list.ps1").write_text(
+            "param([switch]$Later)\n$size = if ($Later) { 12 } else { 10 }\n"
+            "foreach ($n in 'a', 'b', $(if ($Later) { 'd' } else { 'c' })) { [pscustomobject]@{ Kind = 'x'; Url = $n; Size = $n -eq 'b' ? $size : 1 } }",
+            encoding="utf-8")
+        self.d = designer_app.Designer(folder)
+        self.d.start()
+        self.addCleanup(self.d.close)
+        self.d.from_script("list.ps1", "list")
+        self.ff.call("WebDriver:SwitchToFrame", {"id": None})
+        proc = subprocess.Popen([shutil.which("pwsh"), "-NoProfile", "-File", str(folder / "Start-List.ps1"), "-NoBrowser",
+                                 "-LogPath", str(folder / "x.log")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        url = next(line for line in proc.stdout if line.startswith("Open in the browser: ")).split(": ", 1)[1].strip()
+        self.ff.call("WebDriver:Navigate", {"url": url})
+
+        def click(tag, text):
+            self.ff.js("for (const b of document.querySelectorAll('.wanted')) b.classList.remove('wanted');"
+                       "[...document.querySelectorAll(arguments[0])].find((b) => b.checkVisibility() && b.textContent.trim() === arguments[1])"
+                       ".classList.add('wanted')", tag, text)
+            self.ff.click(".wanted")
+
+        def shows(text):
+            until(lambda: any(text in t for t in self.ff.js("return [...document.querySelectorAll('.uk-text')]"
+                                                            ".filter((n) => n.checkVisibility()).map((n) => n.textContent)")), text)
+
+        def cells(column):
+            return self.ff.js("return [...document.querySelectorAll('.tabulator-cell')].filter((c) => c.checkVisibility() && "
+                              "c.getAttribute('tabulator-field') === arguments[0]).map((c) => c.textContent.trim())", column)
+
+        until(lambda: self.ff.visible("wa-button"), "the form")
+        click("wa-button", "Start")
+        until(lambda: cells("c2") == ["a", "b", "c"], "the result")
+        self.assertEqual(cells("change"), [])
+        click("wa-button", "Keep for comparison")
+        until(lambda: self.ff.visible("wa-dialog[open] wa-select"), "the dialog")
+        until(lambda: self.ff.js("const s = document.querySelector('wa-dialog[open] wa-select');"
+                                 "return [...s.querySelectorAll('wa-option')].find((o) => o.value === s.value)?.textContent.trim()") == "Url", "the key")
+        click("wa-dialog[open] wa-button", "Keep")
+        shows("0 new, 0 removed, 0 changed.")
+        until(lambda: not self.ff.visible("wa-dialog[open]"), "the dialog is closed")
+
+        click("wa-tab", "Log")
+        self.ff.click("wa-switch")
+        click("wa-button", "Start")
+        shows("1 new, 1 removed, 1 changed.")
+        until(lambda: cells("change") == ["", "Size: 10 \u2192 12", "New", "Removed"], "the changes")
+        self.assertEqual(cells("c2"), ["a", "b", "d", "c"])
+        self.ff.click("wa-tab-group wa-switch")
+        until(lambda: cells("c2") == ["b", "d", "c"], "only the changes")
+
+        click("wa-button", "Keep for comparison")
+        until(lambda: self.ff.visible("wa-dialog[open] wa-select"), "the dialog")
+        click("wa-dialog[open] wa-button", "Delete kept result")
+        until(lambda: cells("c2") == ["a", "b", "d"], "the plain result")
+        self.assertEqual(cells("change"), [])
+        self.assertFalse((folder / "list.compare.json").exists())
 
     def test_bindings_follow_into_a_list(self):
         self.show(json.dumps({"uikit": 1, "root": {"type": "window", "title": "T", "children": [

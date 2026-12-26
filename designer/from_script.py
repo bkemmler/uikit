@@ -46,6 +46,10 @@ REMEMBER = """
 
 # Generated for every form, below Get-TargetParameter.
 RESULT = r"""
+    $script:all = @()        # every row of the last result; the state holds the ones that are shown
+    $script:found = @()      # its columns
+    $script:partial = ''     # why it is not the whole result; empty: it is
+
     # The objects of a run in the table "result". Other columns than before: the window is built again with them.
     function Show-Result {
         param($app, $data)
@@ -53,6 +57,17 @@ RESULT = r"""
         $rows = $data['rows']
         $done = $app.Get('run.phase') -eq 'done'
         $number = { $args[0].ToString('N0', [cultureinfo]::InvariantCulture) }
+        $script:partial = if (-not $done) { 'The script did not finish.' }
+        elseif ($data['total'] -gt $rows.Count) { "Only $(& $number $rows.Count) of $(& $number $data['total']) rows are here." }
+        else { '' }
+        if ($done -and -not $data['columns'].Count) {   # nothing there any more: the kept result has the names of what is gone
+            $kept = Get-Kept $app
+            $nr = 0
+            if ($kept) { $data['columns'] = @(foreach ($title in $kept['columns']) { $nr++; @{ key = "c$nr"; title = $title; align = 'start' } }) }
+        }
+        foreach ($row in $rows) {   # a file in JSON gives 1.50 back as 1.5
+            foreach ($key in @($row.Keys)) { if ($row[$key] -is [decimal]) { $row[$key] = [double]$row[$key] } }
+        }
         $notes = @(
             if (-not $done) { 'Incomplete: the script did not finish.' }
             if ($data['total'] -gt $rows.Count) { "$(& $number $rows.Count) of $(& $number $data['total']) rows, also in the CSV." }
@@ -69,9 +84,20 @@ RESULT = r"""
                 $app.Load($app.Template)
             }
         }
-        $news = @{ 'result.rows' = @(Get-SortedRow $rows $app.Get('result.view.sort')); 'result.note' = $notes -join ' ' }
-        if ($done -and $rows.Count) { $news['ui.tab'] = 1 }
+        $script:all = @($rows)
+        if ($data['columns'].Count) { $script:found = @($data['columns']) }
+        $app.Set('compare.locked', $(if ($script:partial) { $script:partial } elseif (-not $rows.Count) { 'The result has no rows.' } else { '' }))
+        Update-Comparison $app
+        $news = @{ 'result.note' = $notes -join ' ' }
+        if ($done -and $script:all.Count) { $news['ui.tab'] = 1 }
         $app.Update($news)
+    }
+
+    function Update-Row {
+        param($app, $sort)
+        $rows = $script:all
+        if ($app.Get('compare.used') -and $app.Get('compare.changes')) { $rows = @($rows | Where-Object { $_['change'] }) }
+        $app.Set('result.rows', @(Get-SortedRow $rows $sort))
     }
 
     function Find-Element {
@@ -109,12 +135,158 @@ RESULT = r"""
         return $text
     }"""
 
+# Generated for every form.
+COMPARE = r"""
+    # The result kept for comparison, as plain text; written only by the button. Later results are compared with it.
+    $keptPath = Join-Path $PSScriptRoot '__FILE__'
+
+    # Reads the file every time: it may lie in a shared folder.
+    function Get-Kept {
+        param($app)
+        $kept = $null
+        $saved = ''
+        if (Test-Path -LiteralPath $keptPath) {
+            try {
+                $kept = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $keptPath -Raw -Encoding utf8) -AsHashtable -DateKind String
+                if ($kept['key'] -cnotin $kept['columns'] -or @($kept['rows'] | Where-Object { $_ -isnot [System.Collections.IDictionary] }).Count) { throw 'rows or columns are missing' }
+                $kept['date'] = ([datetimeoffset]$kept['kept']).ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)
+                $saved = "Kept: $($kept['date']), rows: $(@($kept['rows']).Count), key column: $($kept['key'])."
+            } catch {
+                $kept = $null
+                $saved = 'The kept result cannot be read, see the log file.'
+                $app.Log('WARN', "the kept result cannot be read: $($_.Exception.Message)")
+            }
+        }
+        $app.Set('compare.saved', $saved)
+        return $kept
+    }
+
+    # Why this column cannot tell the rows apart; empty: it can.
+    function Test-Key {
+        param($column)
+        $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($row in $script:all) {
+            $value = "$($row[$column['key']])"
+            if ($value -eq '') { return "The key column $($column['title']) is empty in row $($row['nr'])." }
+            if (-not $seen.Add($value)) { return "The key column $($column['title']) holds $value more than once." }
+        }
+        return ''
+    }
+
+    # What differs from the kept result: column "change" of the rows, plus the rows that are gone.
+    function Update-Comparison {
+        param($app)
+        $script:all = @($script:all | Where-Object { -not $_['gone'] })
+        foreach ($row in $script:all) { $row.Remove('change') }
+        $news = @{ 'compare.used' = $false; 'compare.note' = '' }
+        $kept = Get-Kept $app
+        if ($kept) {
+            $key = $script:found | Where-Object { $_['title'] -eq $kept['key'] } | Select-Object -First 1
+            $reason = if ($script:partial) { $script:partial } elseif (-not $key) { "The key column $($kept['key']) is missing." } else { Test-Key $key }
+            if ($reason) { $news['compare.note'] = "Not compared with the result of $($kept['date']). $reason" }
+            else { $news = @{ 'compare.used' = $true; 'compare.note' = "Compared with $($kept['date']): $(Compare-Row $kept $key['key'])" } }
+        } elseif ($app.Get('compare.saved')) { $news['compare.note'] = "Not compared. $($app.Get('compare.saved'))" }
+        $app.Update($news)
+        Update-Row $app $app.Get('result.view.sort')
+    }
+
+    function Compare-Row {
+        param($kept, $key)
+        $arrow = [char]0x2192
+        $before = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+        foreach ($row in $kept['rows']) { $before["$($row[$kept['key']])"] = $row }
+        $only = @()
+        $both = @(foreach ($column in $script:found) {
+                $old = $kept['columns'] | Where-Object { $_ -eq $column['title'] } | Select-Object -First 1
+                if ($old) { @{ key = $column['key']; title = $column['title']; old = $old } } else { $only += $column['title'] }
+            })
+        $titles = @($script:found | ForEach-Object { $_['title'] })
+        $lost = @($kept['columns'] | Where-Object { $_ -notin $titles })
+        $new = $changed = 0
+        foreach ($row in $script:all) {
+            $old = $null
+            if (-not $before.Remove("$($row[$key])", [ref]$old)) { $row['change'] = 'New'; $new++; continue }
+            $texts = @(foreach ($column in $both) {
+                    $was = "$($old[$column['old']])"
+                    $is = "$($row[$column['key']])"
+                    if ($was.Equals($is)) { continue }
+                    if (-not $was) { $was = '(empty)' }
+                    if (-not $is) { $is = '(empty)' }
+                    "$($column['title']): $was $arrow $is"
+                })
+            if ($texts.Count) { $row['change'] = $texts -join '; '; $changed++ }
+        }
+        $nr = $script:all.Count
+        $script:all += @(foreach ($old in $before.Values) {
+                $nr++
+                $row = @{ nr = $nr; gone = $true; change = 'Removed' }
+                foreach ($column in $both) { $row[$column['key']] = $old[$column['old']] }
+                $row
+            })
+        $text = "$new new, $($before.Count) removed, $changed changed."
+        if ($only.Count) { $text += " Columns only in this result: $($only -join ', ')." }
+        if ($lost.Count) { $text += " Columns only in the kept one: $($lost -join ', ')." }
+        return $text
+    }
+
+    # The dialog; it proposes the key column of the kept result, otherwise the first one that fits.
+    function Show-Comparison {
+        param($app)
+        $kept = Get-Kept $app
+        $news = @{ 'ui.compare' = $true }
+        if (-not $app.Get('compare.locked')) {
+            $columns = @($script:found | Where-Object { $kept -and $_['title'] -eq $kept['key'] }) + $script:found
+            $fit = @($columns | Where-Object { -not (Test-Key $_) } | Select-Object -First 1) + $columns
+            $news['compare.key'] = $fit[0]['key']
+            $news['compare.keys'] = @($script:found | ForEach-Object { @{ value = $_['key']; label = $_['title'] } })
+        }
+        $app.Update($news)
+    }
+
+    function Save-Comparison {
+        param($app)
+        if ($app.Get('compare.locked')) { return }   # another window has started the script
+        $key = $script:found | Where-Object { $_['key'] -eq $app.Get('compare.key') } | Select-Object -First 1
+        $reason = if ($key) { Test-Key $key } else { 'Choose a key column.' }
+        if ($reason) { $app.Notify($reason, 'warning'); return }
+        $rows = @(foreach ($row in $script:all) {
+                if ($row['gone']) { continue }
+                $cells = [ordered]@{}
+                foreach ($column in $script:found) { $cells[$column['title']] = $row[$column['key']] }
+                $cells
+            })
+        $kept = [ordered]@{ kept = [datetimeoffset]::Now.ToString('yyyy-MM-ddTHH:mm:sszzz', [cultureinfo]::InvariantCulture)
+            key = $key['title']; columns = @($script:found | ForEach-Object { $_['title'] }); rows = $rows }
+        try {   # not straight into the file: a full disk must not cost the result kept before
+            ConvertTo-Json -InputObject $kept -Depth 4 | Set-Content -LiteralPath "$keptPath.tmp" -Encoding utf8
+            Move-Item -LiteralPath "$keptPath.tmp" -Destination $keptPath -Force
+        } catch {
+            Remove-Item -LiteralPath "$keptPath.tmp" -ErrorAction SilentlyContinue
+            $app.Log('WARN', "the result cannot be kept: $($_.Exception.Message)")
+            $app.Notify('The result cannot be kept, see the log file.', 'error')
+            return
+        }
+        $app.Update(@{ 'ui.compare' = $false; 'compare.changes' = $false })
+        Update-Comparison $app
+    }
+
+    function Remove-Comparison {
+        param($app)
+        try { if (Test-Path -LiteralPath $keptPath) { Remove-Item -LiteralPath $keptPath } }
+        catch {
+            $app.Log('WARN', "the kept result cannot be deleted: $($_.Exception.Message)")
+            $app.Notify('The kept result cannot be deleted, see the log file.', 'error')
+            return
+        }
+        $app.Set('ui.compare', $false)
+        Update-Comparison $app
+    }"""
+
 # Generated for a form with a follow-up script. Get-FollowParameter stands above it.
 FOLLOW = r"""
     $followMap = [ordered]@{ __MAP__ }   # parameter = field with its column
     $followRequired = @(__REQUIRED__)
     $followBooleans = @(__BOOLEANS__)
-    $script:found = @()      # columns of the last result
     $script:next = $null     # calls waiting for the answer in the dialog
     $script:called = $null   # the follow-up run that is going on
 
@@ -178,16 +350,17 @@ FOLLOW = r"""
 
     function Update-Ticked {
         param($app)
-        $rows = @($app.Get('result.rows'))
+        $rows = @($script:all | Where-Object { -not $_['gone'] })
         $app.Set('follow.ticked', "$(@($rows | Where-Object { $_['tick'] }).Count) of $($rows.Count) ticked")
     }
 
-    # The rows the filter of the table shows: every word in some visible column.
+    # The rows the filter of the table shows: every word in some visible column. Without those that are gone.
     function Get-ShownRow {
         param($app)
         $words = @("$($app.Get('result.filter'))".ToLowerInvariant() -split '\s+' | Where-Object { $_ })
-        $keys = @($script:found | ForEach-Object { $_['key'] }) + @(if ($app.Get('follow.used')) { 'status' })
+        $keys = @($script:found | ForEach-Object { $_['key'] }) + @(if ($app.Get('follow.used')) { 'status' }) + @(if ($app.Get('compare.used')) { 'change' })
         foreach ($row in $app.Get('result.rows')) {
+            if ($row['gone']) { continue }
             $text = (@(foreach ($key in $keys) { "$($row[$key])" }) -join "`n").ToLowerInvariant()
             if (-not @($words | Where-Object { -not $text.Contains($_) }).Count) { $row }
         }
@@ -197,7 +370,7 @@ FOLLOW = r"""
     function Start-FollowUp {
         param($app, $secrets)
         $form = $app.Get('form')
-        $ticked = @($app.Get('result.rows') | Where-Object { $_['tick'] })
+        $ticked = @(Get-SortedRow @($script:all | Where-Object { $_['tick'] }) $app.Get('result.view.sort'))
         if (-not $ticked.Count) { $app.Notify('Tick rows under Result first.', 'warning'); return }
         $mapped = @(foreach ($entry in $followMap.GetEnumerator()) {
                 foreach ($column in $script:found) {
@@ -254,8 +427,7 @@ FOLLOW = r"""
         $reasons = @{}
         foreach ($row in $data['rows']) { $reasons["$($row['c1'])"] = "$($row['c2'])" }
         $count = @{ good = 0; bad = 0; none = 0 }
-        $rows = @($app.Get('result.rows'))
-        foreach ($row in $rows) {
+        foreach ($row in $script:all) {
             if (-not $called['rows'].ContainsKey($row['nr'])) { continue }
             $reason = $reasons["$($row['nr'])"]
             if ($null -eq $reason) { $row['status'] = 'No result: the run was stopped'; $count['none']++ }
@@ -268,7 +440,8 @@ FOLLOW = r"""
         }
         $note = "$(if ($called['dry']) { 'Dry run' } else { 'Follow-up' }): $($count['good']) ok, $($count['bad']) failed"
         if ($count['none']) { $note += ", $($count['none']) without a result" }
-        $app.Update(@{ 'result.rows' = $rows; 'follow.used' = $true; 'follow.note' = "$note."; 'ui.tab' = 1 })
+        Update-Row $app $app.Get('result.view.sort')
+        $app.Update(@{ 'follow.used' = $true; 'follow.note' = "$note."; 'ui.tab' = 1 })
         Update-Ticked $app
     }
 
@@ -276,6 +449,7 @@ FOLLOW = r"""
 
 
 IDLE = {"enabled": "{!run.running}"}
+NO_RESULT = "There is no result yet."
 
 
 class Refused(Exception):
@@ -525,13 +699,19 @@ def build(info, chosen, title, script, quoted, follow=None):
             {"type": "tab", "title": "Result", "children": [
                 {"type": "row", "gap": "s", "children": [
                     {"type": "input", "label": "Filter", "value": "{result.filter}", "live": True, "grow": 1},
-                    {"type": "button", "text": "Save as CSV", "csv": "result", "enabled": "{result.rows}"}]},
+                    {"type": "button", "text": "Save as CSV", "csv": "result", "enabled": "{result.rows}"},
+                    {"type": "button", "text": "Keep for comparison", "on_click": "compare.open", **idle}]},
                 {"type": "text", "style": "muted", "text": "{result.note}", "visible": "{result.note}"},
+                {"type": "row", "gap": "m", "visible": "{compare.note}", "children": [
+                    {"type": "switch", "label": "Only changes", "value": "{compare.changes}", "on_change": "compare.show",
+                     "visible": "{compare.used}"},
+                    {"type": "text", "text": "{compare.note}"}]},
                 *ticking,
                 {"type": "table", "id": "result", "label": "Result", "grow": 1, "rows": "{result.rows}", "row_key": "nr",
                  "filter": "{result.filter}", "view": "{result.view}", "on_sort": "result.sort",
                  **({"on_edit": "result.edit"} if second else {}),
-                 "columns": [*status, {"key": "c1", "title": "Result"}]}]}, *extra_tabs]},
+                 "columns": [*status, {"key": "change", "title": "Change", "sortable": True, "width": 200, "visible": "{compare.used}"},
+                             {"key": "c1", "title": "Result"}]}]}, *extra_tabs]},
     ]
     dialogs = [dialog("stop", "Stop the script?", "The script is stopped at once. Work may be left half done.", "Stop"),
                {"type": "dialog", "id": "command", "title": "Command", "open": "{ui.command}", "on_close": "command.close", "children": [
@@ -540,7 +720,18 @@ def build(info, chosen, title, script, quoted, follow=None):
                     "It asks for passwords and for fields whose name sounds like a secret. A secret in any other field stands here in plain text."
                     + (" The password fields of the window are empty again: fill them in before Start."
                        if secret or second and second.secret else "")},
-                   {"type": "button", "text": "Close", "on_click": "command.close", "default": True}]}, *extra_dialogs]
+                   {"type": "button", "text": "Close", "on_click": "command.close", "default": True}]},
+               {"type": "dialog", "id": "compare", "title": "Keep for comparison", "open": "{ui.compare}", "on_close": "compare.close", "children": [
+                   {"type": "text", "text": "Not possible now. {compare.locked}", "visible": "{compare.locked}"},
+                   {"type": "text", "text": "Later results are compared with this one, until you keep another."},
+                   {"type": "select", "label": "Key column", "value": "{compare.key}", "options": "{compare.keys}", "enabled": "{!compare.locked}"},
+                   {"type": "text", "style": "muted", "text": "It tells the rows apart: filled in every row, no value twice."},
+                   {"type": "text", "style": "muted", "text": "All rows go as plain text into a file next to the form."},
+                   {"type": "text", "text": "{compare.saved}", "visible": "{compare.saved}"},
+                   {"type": "row", "gap": "s", "children": [
+                       {"type": "button", "text": "Keep", "variant": "primary", "on_click": "compare.keep", "enabled": "{!compare.locked}"},
+                       {"type": "button", "text": "Delete kept result", "variant": "danger", "on_click": "compare.delete", "visible": "{compare.saved}"},
+                       {"type": "button", "text": "Back", "on_click": "compare.close", "default": True}]}]}, *extra_dialogs]
     if dry:
         dialogs.insert(0, dialog("confirm", f"Run without {dry}?", f"{dry} is off: the script will make changes.", "Run"))
     # two panes: however many fields there are, the buttons and the log stay in sight
@@ -552,7 +743,8 @@ def build(info, chosen, title, script, quoted, follow=None):
              "run": {"running": False, "phase": "", "percent": 0, "status": "Not started", "log": [], "last": None,
                      "result": "", "exit_code": None},
              "result": {"rows": [], "note": "Objects the script returns appear here.", "filter": "", "view": {}},
-             "ui": {"tab": 0, "stop": False, "command": False, "command_text": "",
+             "compare": {"locked": NO_RESULT, "saved": "", "used": False, "changes": False, "note": "", "key": "", "keys": []},
+             "ui": {"tab": 0, "stop": False, "command": False, "command_text": "", "compare": False,
                     **({"confirm": False} if dry else {}), **({"remembered": False} if form else {}),
                     **({"follow": False} if second else {})},
              **({"follow": {"columns": [{"value": "", "label": "(column of the same name)"}], "mapped": dict.fromkeys(second.mapping.values(), False), "used": False,
@@ -580,7 +772,8 @@ def build(info, chosen, title, script, quoted, follow=None):
                 f"    if (-not [System.IO.Path]::IsPathRooted(${variable})) {{ ${variable} = Join-Path $PSScriptRoot ${variable} }}",
                 f"    if (-not (Test-Path -LiteralPath ${variable})) {{ throw \"the script was not found: ${variable}\" }}"]
 
-    cleared = {"'result.rows'": "@()", "'result.note'": "''", "'ui.tab'": "0"}
+    cleared = {"'result.rows'": "@()", "'result.note'": "''", "'ui.tab'": "0",
+               "'compare.locked'": f"'{NO_RESULT}'", "'compare.used'": "$false", "'compare.note'": "''"}
     if second:
         cleared |= {"'follow.used'": "$false", "'follow.note'": "''", "'follow.ticked'": "'0 of 0 ticked'"}
     code = "\n".join([
@@ -599,17 +792,22 @@ def build(info, chosen, title, script, quoted, follow=None):
         f"        $params = Get-TargetParameter $app{' $secrets' if secret else ''}",
         *(f"        {line}" for line in forget),
         "        if ($app.StartRun('run', $targetScript, $params, $cancelFile, $maxRows)) {",
+        "            $script:all = @()",
         f"            $app.Update(@{{ {'; '.join(f'{path} = {value}' for path, value in cleared.items())} }})",
         *(["            Save-LastValue $app"] if form else []),
         "        }",
         "    }",
         RESULT.replace("__ASKED__", ", ".join(first.asked)).replace("__BOOLEANS__", ", ".join(first.booleans)),
+        COMPARE.replace("__FILE__", quoted(f"{title}.compare.json")),
         *(["", parameter_function("Get-FollowParameter", second),
            FOLLOW.replace("__MAP__", "; ".join(f"'{name}' = '{field}'" for name, field in second.mapping.items()))
                  .replace("__REQUIRED__", ", ".join(second.required)).replace("__BOOLEANS__", ", ".join(second.flags))
                  .replace("__DRY__", f"[bool]$form['{prefix}own_{second.dry}']" if second.dry else "$false")] if second else [])])
     events = [on("run.start", *run), on("command.show", *show), on("command.close", "$app.Set('ui.command', $false)"),
-              on("result.sort", "$app.Set('result.rows', @(Get-SortedRow $app.Get('result.rows') $data))")]
+              on("result.sort", "Update-Row $app $data"),
+              on("compare.open", "Show-Comparison $app"), on("compare.close", "$app.Set('ui.compare', $false)"),
+              on("compare.show", "Update-Row $app $app.Get('result.view.sort')"),
+              on("compare.keep", "Save-Comparison $app"), on("compare.delete", "Remove-Comparison $app")]
     if form:
         events.append(on("form.reset", "$app.Update($defaults + @{ 'ui.remembered' = $false })",
                          "try { if (Test-Path -LiteralPath $lastPath) { Remove-Item -LiteralPath $lastPath } }",
@@ -624,16 +822,17 @@ def build(info, chosen, title, script, quoted, follow=None):
                on("run.ended", "$app.Set('ui.stop', $false)   # nothing left to stop",
                   *(["if ($script:called) { Show-FollowUp $app $data; return }"] if second else []),
                   "Show-Result $app $data",
-                  *(["if ($data.Count -and $data['columns'].Count) { $script:found = @($data['columns']); Update-Mapping $app }",
-                     "Update-Ticked $app"] if second else []))]
+                  *(["Update-Mapping $app", "Update-Ticked $app"] if second else []))]
     if second:
         events += [
             on("result.edit", "if ($data['key'] -ne 'tick') { return }",
                "$at = [array]::FindIndex([object[]]$app.Get('result.rows'), [Predicate[object]]{ $args[0]['nr'] -eq $data['row_key'] })",
-               "if ($at -ge 0) { $app.Set(\"result.rows.$at.tick\", [bool]$data['value']); Update-Ticked $app }"),
+               "if ($at -lt 0) { return }",
+               "if ($app.Get(\"result.rows.$at.gone\")) { $app.Notify('This row is only in the kept result.', 'warning'); return }",
+               "$app.Set(\"result.rows.$at.tick\", [bool]$data['value'])", "Update-Ticked $app"),
             on("tick.shown", "foreach ($row in Get-ShownRow $app) { $row['tick'] = $true }",
                "$app.Set('result.rows', @($app.Get('result.rows')))", "Update-Ticked $app"),
-            on("tick.none", "foreach ($row in $app.Get('result.rows')) { $row['tick'] = $false }",
+            on("tick.none", "foreach ($row in $script:all) { $row['tick'] = $false }",
                "$app.Set('result.rows', @($app.Get('result.rows')))", "Update-Ticked $app"),
             on("follow.map", "Update-Mapping $app"),
             on("follow.start", f"Start-FollowUp $app{' $data[' + repr('secrets') + ']' if second.secret else ''}"),
