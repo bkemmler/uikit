@@ -56,6 +56,7 @@ MAX_DEPTH = 4
 MAX_BODY = 5_000_000
 SAMPLE_ROWS = 1000
 MAX_OUTPUT = 100_000  # characters of a running script that are kept
+REGIONS = list(json.loads((HERE.parent / "web" / "regions.js").read_text(encoding="utf-8").rpartition("export default")[2].strip().rstrip(";")))
 
 
 class Conflict(Exception):
@@ -393,6 +394,8 @@ class Designer:
                 "rules": {"in_repeat": sorted(check.IN_REPEAT), "window_only": sorted(check.WINDOW_ONLY)},
                 "preview": f"{self.preview.url}#token={self.preview.token}",
                 "mode": self.preview.mode,
+                "region": self.preview.region or "",
+                "regions": REGIONS,
             }
 
     def draft(self, template_text, state_text, name=None):
@@ -631,9 +634,11 @@ class Designer:
         except (RuntimeError, OSError) as e:
             raise ValueError(str(e)) from e
 
-    def view(self, lang=None, mode=None):
+    def view(self, lang=None, mode=None, region=None):
         if mode:
             self.preview.set_mode(mode)
+        if region is not None:  # "": the one of the browser
+            self.preview.set_region(region)
         if lang:
             self.preview.set_lang(lang)
         elif lang == "":  # "Default": the language the browser or the template asks for
@@ -746,7 +751,7 @@ class Designer:
                             raise ValueError("name must be a string")
                         return self.reply(200, designer.package(body["name"], body.get("write") is True, body.get("force") is True))
                     if path == "/api/view":
-                        designer.view(body.get("lang"), body.get("mode"))
+                        designer.view(body.get("lang"), body.get("mode"), body.get("region"))
                         return self.reply(200, {})
                     if path == "/api/native":
                         try:

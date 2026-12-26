@@ -1,6 +1,7 @@
 //! Renderer rules without any window (docs/protocol.md, "Resolving texts and bindings").
 //! Must behave like web/core.js; the tests below mirror tests/test_core.mjs.
 use serde_json::Value as J;
+use std::sync::LazyLock;
 
 static NULL: J = J::Null;
 
@@ -85,8 +86,120 @@ fn is_path(s: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
 }
 
-/// Text property -> shown string: "@key" is translated, then {path} placeholders are filled.
-pub fn text(s: &str, i18n: &J, state: &J) -> String {
+/// How each region writes dates and numbers (R14.52), from the file of the web renderer.
+static REGIONS: LazyLock<J> = LazyLock::new(|| {
+    let file = include_str!("../../web/regions.js");
+    let (_, json) = file.rsplit_once("export default").expect("web/regions.js exports the regions");
+    serde_json::from_str(json).expect("web/regions.js holds JSON")
+});
+
+/// Region code -> its entry in web/regions.js, as `region` in web/core.js. The country counts: en-DE is Germany.
+/// "de" alone is Germany too, "en" alone and every country that is not listed are ISO.
+pub fn region(code: &str) -> &'static J {
+    let all: &'static J = &REGIONS;
+    let country = code.rsplit_once('-').map_or_else(|| code.to_uppercase(), |(_, c)| c.to_string());
+    let same = || all.as_object()?.iter().find(|(k, _)| k.ends_with(&format!("-{country}"))).map(|(_, r)| r);
+    all.get(code).or_else(same).unwrap_or(&all["iso"])
+}
+
+type Moment = (Option<(i16, i8, i8)>, Option<(i8, i8)>);
+
+/// Text -> the date and the time it has; None if it is neither. With a time zone: local time (`zone`).
+fn moment(raw: &str, zone: impl Fn() -> jiff::tz::TimeZone) -> Option<Moment> {
+    static FORM: LazyLock<regex::Regex> = LazyLock::new(|| {
+        let clock = r"([01][0-9]|2[0-3]):([0-5][0-9])(?::[0-5][0-9](?:\.[0-9]+)?)?";
+        let zone = "(Z|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])";
+        regex::Regex::new(&format!(r"^(?:{clock}|([0-9]{{4}})-([0-9]{{2}})-([0-9]{{2}})(?:[T ]{clock} ?{zone}?)?)$")).expect("fixed pattern")
+    });
+    let c = FORM.captures(raw)?;
+    let digits = |i: usize| c.get(i).and_then(|m| m.as_str().parse::<i8>().ok());
+    if let (Some(h), Some(m)) = (digits(1), digits(2)) {
+        return Some((None, Some((h, m))));
+    }
+    let date = jiff::civil::Date::new(c[3].parse().ok()?, digits(4)?, digits(5)?).ok()?;
+    if let Some(offset) = c.get(8) {
+        let mut offset = offset.as_str().to_string();
+        if offset.len() == 5 {
+            offset.insert(3, ':');
+        }
+        let at: jiff::Timestamp = format!("{}-{}-{}T{}:{}:00{offset}", &c[3], &c[4], &c[5], &c[6], &c[7]).parse().ok()?;
+        let at = at.to_zoned_datetime(zone());
+        return Some((Some((at.year(), at.month(), at.day())), Some((at.hour(), at.minute()))));
+    }
+    Some((Some((date.year(), date.month(), date.day())), digits(6).zip(digits(7))))
+}
+
+/// Rounds the written digits, not the binary number, so that web and native agree and 1.005 becomes 1.01.
+fn number(v: Option<&J>, digits: Option<usize>, region: &J, grouped: bool) -> String {
+    static FORM: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^(-?)0*([0-9]+)(?:\.([0-9]*))?$").expect("fixed pattern"));
+    let raw = match v.filter(|v| v.is_f64()).and_then(J::as_f64) {
+        Some(f) if f != 0.0 && f.abs() < 1e-6 => format!("{f:.20}").trim_end_matches('0').to_string(),
+        Some(f) if f.abs() < 1e21 => f.to_string(),
+        _ => show(v),
+    };
+    let Some(c) = FORM.captures(&raw) else { return raw };
+    let (mut whole, mut part) = (c[2].to_string(), c.get(3).map_or("", |m| m.as_str()).to_string());
+    if let Some(d) = digits {
+        let up = part.as_bytes().get(d).is_some_and(|b| *b >= b'5');
+        let kept: String = part.chars().chain(std::iter::repeat('0')).take(d).collect();
+        let Ok(n) = format!("{whole}{kept}").parse::<u128>() else { return raw };
+        let all = format!("{:0>1$}", n + u128::from(up), d + 1);
+        let (w, p) = all.split_at(all.len() - d);
+        (whole, part) = (w.to_string(), p.to_string());
+    }
+    let zero = whole.chars().chain(part.chars()).all(|c| c == '0');
+    let mut out = if zero { String::new() } else { c[1].to_string() };
+    for (i, digit) in whole.chars().enumerate() {
+        if grouped && i > 0 && (whole.len() - i) % 3 == 0 {
+            out.push_str(region["group"].as_str().unwrap_or(""));
+        }
+        out.push(digit);
+    }
+    if !part.is_empty() {
+        out.push_str(region["decimal"].as_str().unwrap_or("."));
+        out.push_str(&part);
+    }
+    out
+}
+
+fn is_format(s: &str) -> bool {
+    matches!(s, "date" | "time" | "datetime" | "number")
+        || s.strip_prefix("number:").is_some_and(|d| matches!(d.as_bytes(), [b'0'..=b'6']))
+}
+
+/// Value -> text as the region writes it, as `format` in web/core.js. `kind`: date, time, datetime, number, number:0 to
+/// number:6; without it, and for a value that is no date or number, the value as it is. `grouped`: with
+/// separators for thousands.
+pub fn format(v: Option<&J>, kind: Option<&str>, region: &J, grouped: bool) -> String {
+    format_in(v, kind, region, grouped, jiff::tz::TimeZone::system)
+}
+
+fn format_in(v: Option<&J>, kind: Option<&str>, region: &J, grouped: bool, zone: impl Fn() -> jiff::tz::TimeZone) -> String {
+    let Some(kind) = kind else { return show(v) };
+    if let Some(rest) = kind.strip_prefix("number") {
+        return number(v, rest.strip_prefix(':').and_then(|d| d.parse().ok()), region, grouped);
+    }
+    let raw = show(v);
+    let Some((date, time)) = moment(&raw, zone) else { return raw };
+    let form = |key: &str| region[key].as_str().unwrap_or("").to_string();
+    let date = date.filter(|_| kind != "time").map(|(y, m, d)| {
+        form("date").replace("YYYY", &format!("{y:04}")).replace("MM", &format!("{m:02}")).replace("DD", &format!("{d:02}"))
+    });
+    let time = time.filter(|_| kind != "date").map(|(h, m)| {
+        let twelve = if h % 12 == 0 { 12 } else { h % 12 };
+        let time = form("time").replace("HH", &format!("{h:02}")).replace('h', &twelve.to_string()).replace("mm", &format!("{m:02}"));
+        time.replace('A', if h < 12 { "AM" } else { "PM" })
+    });
+    match (date, time) {
+        (Some(date), Some(time)) => format!("{date} {time}"),
+        (Some(date), None) => date,
+        (None, Some(time)) if kind == "time" => time,
+        _ => raw,
+    }
+}
+
+/// Text property -> shown string: "@key" is translated, then {path} and {path|format} placeholders are filled.
+pub fn text(s: &str, i18n: &J, state: &J, region: &J) -> String {
     let translated = match s.strip_prefix('@') {
         Some(key) => i18n[key].as_str().unwrap_or(key),
         None => s,
@@ -96,10 +209,14 @@ pub fn text(s: &str, i18n: &J, state: &J) -> String {
     while let Some(start) = rest.find('{') {
         out.push_str(&rest[..start]);
         let after = &rest[start + 1..];
-        let name = after.find('}').map(|end| (end, after[..end].strip_prefix('!').unwrap_or(&after[..end])));
+        let name = after.find('}').map(|end| {
+            let inner = after[..end].strip_prefix('!').unwrap_or(&after[..end]);
+            let (path, kind) = inner.split_once('|').map_or((inner, None), |(path, kind)| (path, Some(kind)));
+            (end, path, kind)
+        });
         match name {
-            Some((end, path)) if is_path(path) => {
-                out.push_str(&show(get(state, path)));
+            Some((end, path, kind)) if is_path(path) && kind.is_none_or(is_format) => {
+                out.push_str(&format(get(state, path), kind, region, true));
                 rest = &after[end + 1..];
             }
             _ => {
@@ -205,8 +322,9 @@ pub fn expand(node: &J, list: &str, index: usize, outer: &[J]) -> J {
     let abs = |p: &str| format!("{list}.{index}{}", if p == "." { "" } else { p });
     match node {
         J::String(s) => {
-            let re = regex::Regex::new(r"\{(!?)(\.[A-Za-z0-9_.]*)\}").expect("fixed pattern");
-            J::String(re.replace_all(s, |c: &regex::Captures| format!("{{{}{}}}", &c[1], abs(&c[2]))).into_owned())
+            let re = regex::Regex::new(r"\{(!?)(\.[A-Za-z0-9_.]*)(\|[a-z0-6:]+)?\}").expect("fixed pattern");
+            let full = |c: &regex::Captures| format!("{{{}{}{}}}", &c[1], abs(&c[2]), c.get(3).map_or("", |m| m.as_str()));
+            J::String(re.replace_all(s, full).into_owned())
         }
         J::Array(a) => J::Array(a.iter().map(|v| expand(v, list, index, outer)).collect()),
         J::Object(o) => {
@@ -230,9 +348,9 @@ pub fn expand(node: &J, list: &str, index: usize, outer: &[J]) -> J {
 }
 
 /// Text of a table cell as the filter and the CSV file see it.
-fn cell_text(column: &J, v: Option<&J>) -> String {
+fn cell_text(column: &J, v: Option<&J>, region: &J, grouped: bool) -> String {
     if column["badges"].is_null() {
-        return show(v);
+        return format(v, column["format"].as_str(), region, grouped);
     }
     crate::badges(v, &J::Null).into_iter().map(|(text, _)| text).collect::<Vec<_>>().join(", ")
 }
@@ -248,16 +366,17 @@ pub fn words(query: &str) -> Vec<String> {
 
 /// Rows in which every word occurs in some of the (visible) columns; in a tree also the rows above
 /// them, as `filterRows` in web/core.js.
-pub fn filter_rows(rows: Vec<J>, columns: &[&J], words: &[String], tree: bool) -> Vec<J> {
+pub fn filter_rows(rows: Vec<J>, columns: &[&J], words: &[String], tree: bool, region: &J) -> Vec<J> {
     if words.is_empty() {
         return rows;
     }
     let keep = |mut row: J| {
         let kids = match row.as_object_mut().filter(|_| tree).and_then(|o| o.remove("children")) {
-            Some(J::Array(kids)) => filter_rows(kids, columns, words, tree),
+            Some(J::Array(kids)) => filter_rows(kids, columns, words, tree, region),
             _ => Vec::new(),
         };
-        let texts: Vec<String> = columns.iter().filter(|c| c["edit"] != "checkbox").map(|c| cell_text(c, cell_value(c, &row))).collect();
+        let searched = columns.iter().filter(|c| c["edit"] != "checkbox");
+        let texts: Vec<String> = searched.map(|c| cell_text(c, cell_value(c, &row), region, true)).collect();
         let shown = texts.join("\n").to_lowercase(); // no word contains a line break
         if kids.is_empty() && !words.iter().all(|w| shown.contains(w.as_str())) {
             return None;
@@ -271,7 +390,8 @@ pub fn filter_rows(rows: Vec<J>, columns: &[&J], words: &[String], tree: bool) -
 }
 
 /// CSV file for Excel (R14.13): semicolon, BOM, CRLF, as `csv` in web/core.js. `rows`: flat, as shown.
-pub fn csv(rows: &[J], columns: &[&J], titles: &[String]) -> String {
+/// Columns with a format are written as the region does, but without separators for thousands, which Excel would take for text.
+pub fn csv(rows: &[J], columns: &[&J], titles: &[String], region: &J) -> String {
     let number = regex::Regex::new(r"^-[0-9]+([.,][0-9]+)?$").expect("fixed pattern");
     let cell = |mut s: String| {
         // text that a spreadsheet would run as a formula; numbers like -5 stay numbers
@@ -287,8 +407,8 @@ pub fn csv(rows: &[J], columns: &[&J], titles: &[String]) -> String {
                 .iter()
                 .map(|c| match cell_value(c, row) {
                     v if c["edit"] == "checkbox" => (if truthy(v) { "1" } else { "0" }).to_string(),
-                    Some(v) if v.is_number() => v.to_string(),
-                    v => cell(cell_text(c, v)),
+                    Some(v) if v.is_number() => format(Some(v), c["format"].as_str(), region, false),
+                    v => cell(cell_text(c, v, region, false)),
                 })
                 .collect(),
         );
@@ -404,11 +524,41 @@ mod tests {
     fn text_translates_then_fills_placeholders() {
         let i18n = json!({"hi": "Hallo {user.name}!"});
         let s = json!({"user": {"name": "Bernd"}, "n": 3, "f": false});
-        assert_eq!(text("@hi", &i18n, &s), "Hallo Bernd!");
-        assert_eq!(text("@missing", &i18n, &s), "missing");
-        assert_eq!(text("{n} of {nothing}, {f}", &i18n, &s), "3 of , false");
-        assert_eq!(text("a {not a path} {", &i18n, &s), "a {not a path} {");
-        assert_eq!(text("ä{n}ö", &i18n, &s), "ä3ö");
+        let text = |t: &str| text(t, &i18n, &s, region("de-DE"));
+        assert_eq!(text("@hi"), "Hallo Bernd!");
+        assert_eq!(text("@missing"), "missing");
+        assert_eq!(text("{n} of {nothing}, {f}"), "3 of , false");
+        assert_eq!(text("a {not a path} {"), "a {not a path} {");
+        assert_eq!(text("ä{n}ö"), "ä3ö");
+    }
+
+    #[test]
+    fn format_as_in_the_web() {
+        // the same examples as in tests/test_core.mjs
+        let berlin = jiff::tz::TimeZone::get("Europe/Berlin").unwrap();
+        let all: Vec<(J, String, String, String)> = serde_json::from_str(include_str!("../../tests/regions.json")).unwrap();
+        for (value, kind, code, expected) in all {
+            let shown = format_in(Some(&value), Some(&kind), region(&code), true, || berlin.clone());
+            assert_eq!(shown, expected, "{value} {kind} {code}");
+        }
+        assert_eq!(format(Some(&json!(1234.5)), None, region("de-DE"), true), "1234.5");
+    }
+
+    #[test]
+    fn formats_in_texts_entries_filter_and_csv() {
+        let de = region("de-DE");
+        let s = json!({"due": "2026-12-26", "price": 1234.5});
+        let i18n = json!({"k": "Due {due|date}: {price|number:2} ({due})"});
+        assert_eq!(text("@k", &i18n, &s, de), "Due 26.12.2026: 1.234,50 (2026-12-26)");
+        assert_eq!(text("{due|day} {price|number:7}", &i18n, &s, de), "{due|day} {price|number:7}");
+        let entry = expand(&json!({"type": "text", "text": "{.due|date} {.|number:2}"}), "list", 0, &[]);
+        assert_eq!(entry["text"], "{list.0.due|date} {list.0|number:2}");
+        let cols = json!([{"key": "due", "format": "date"}, {"key": "price", "format": "number:2"}]);
+        let cols: Vec<&J> = cols.as_array().unwrap().iter().collect();
+        assert_eq!(filter_rows(vec![s.clone()], &cols, &words("26.12. 1.234"), false, de).len(), 1);
+        assert!(filter_rows(vec![s.clone()], &cols, &words("2026-12"), false, de).is_empty());
+        let rows = [s, json!({"due": null, "price": -1234.5})];
+        assert_eq!(csv(&rows, &cols, &["D".into(), "P".into()], de), "\u{feff}D;P\r\n26.12.2026;1234,50\r\n;-1234,50\r\n");
     }
 
     #[test]
@@ -477,7 +627,7 @@ mod tests {
             json!({"id": 1, "name": "Größe A", "tags": ["lab", "old"], "on": true}),
             json!({"id": 2, "name": "b 12", "tags": null, "on": true, "note": "lab"}),
         ];
-        let ids = |query: &str| filter_rows(rows.clone(), &cols, &words(query), false).iter().map(|r| r["id"].as_i64().unwrap()).collect::<Vec<_>>();
+        let ids = |query: &str| filter_rows(rows.clone(), &cols, &words(query), false, region("")).iter().map(|r| r["id"].as_i64().unwrap()).collect::<Vec<_>>();
         assert_eq!(ids("LAB  GRÖß"), [1]);
         assert_eq!(ids("lab"), [1]);
         assert_eq!(ids("12"), [2]);
@@ -488,7 +638,7 @@ mod tests {
             json!({"id": 1, "name": "x", "children": [{"id": 2, "name": "hit"}, {"id": 3, "name": "y"}]}),
             json!({"id": 4, "name": "hit", "children": [{"id": 5, "name": "y"}]}),
         ];
-        assert_eq!(filter_rows(tree, &cols, &words("hit"), true), [
+        assert_eq!(filter_rows(tree, &cols, &words("hit"), true, region("")), [
             json!({"id": 1, "name": "x", "children": [{"id": 2, "name": "hit"}]}),
             json!({"id": 4, "name": "hit"}),
         ]);
@@ -504,7 +654,7 @@ mod tests {
             json!({"a": "-5,2"}), json!({"a": "-5+cmd"}), json!({"a": "+49 1"}), json!({"a": "l1\nl2"}), json!({"a": null}),
         ];
         let want = ["\u{feff}A;'-B;\"C;D\"", "\"x;\"\"y\"\"\";1;p, q", "'=1+1;0;", "-5;0;'@me", "-5,2;0;", "'-5+cmd;0;", "'+49 1;0;", "\"l1\nl2\";0;", ";0;", ""];
-        assert_eq!(csv(&rows, &cols, &["A".into(), "-B".into(), "C;D".into()]), want.join("\r\n"));
+        assert_eq!(csv(&rows, &cols, &["A".into(), "-B".into(), "C;D".into()], region("")), want.join("\r\n"));
     }
 
     #[test]

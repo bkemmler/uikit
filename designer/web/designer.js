@@ -52,6 +52,8 @@ async function main() {
   $('files').addEventListener('click', () => location.assign('/?start')); // beforeunload asks about changes
   $('tab-state').textContent = `Test data (${start.state_name})`;
   $('mode').value = start.mode;
+  $('region').replaceChildren(new Option('Default', ''), ...start.regions.map((r) => new Option(r, r)));
+  $('region').value = start.region;
 
   // ---- the text -------------------------------------------------------------------------
   const uri = (name) => monaco.Uri.parse(`${location.origin}/doc/${encodeURIComponent(name)}`);
@@ -837,6 +839,7 @@ async function main() {
 
   const view = (body) => api('/api/view', body).catch((e) => status(`View not changed: ${e.message}`, true));
   $('lang').addEventListener('change', () => view({ lang: $('lang').value }));
+  $('region').addEventListener('change', () => view({ region: $('region').value }));
   $('mode').addEventListener('change', () => view({ mode: $('mode').value }));
   $('native').addEventListener('click', () => api('/api/native', {})
     .then(() => status('Native preview opened. It follows the editor like the web preview.'))

@@ -114,6 +114,9 @@ def main():
     def lang_en(data):
         app.set_lang("en")
 
+    for event, region in {"device": None, "de": "de-DE", "ch": "de-CH", "us": "en-US", "iso": "iso"}.items():
+        app.on(f"region.{event}")(lambda data, region=region: app.set_region(region))
+
     @app.on("demo.notify")
     def demo_notify(data):
         app.notify("@msg.hello", "info")

@@ -287,7 +287,16 @@ class AppTest(unittest.TestCase):
         self.app.notify("done", desktop=True, event="show")
         self.assertEqual(c.recv(), {"type": "notify", "level": "info", "text": "done", "desktop": True, "event": "show"})
         self.app.set_lang("de")
-        self.assertEqual(c.recv()["lang"], "de")
+        german = c.recv()
+        self.assertEqual((german["lang"], "region" in german), ("de", False))  # none chosen: the renderer's own
+        self.app.set_region("de-CH")
+        self.assertEqual(c.recv()["region"], "de-CH")
+        self.app.set_region("de-CH")  # nothing new, nothing sent
+        self.app.set_region(None)
+        self.assertNotIn("region", c.recv())
+        for bad in ("de_DE", "DE", "de-DE\n", "Germany"):
+            with self.assertRaisesRegex(ValueError, "region"):
+                self.app.set_region(bad)
         self.app.refresh_rows("log")
         self.assertTrue(c.recv()["reset"])
         self.app.close()

@@ -1,6 +1,7 @@
 // Renderer rules of web/core.js. Run: node --test tests/
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as core from '../web/core.js';
 
 const state = () => ({ form: { name: 'nas01', port: 443, active: true, tags: [] }, devices: [{ id: 1 }, { id: 2 }], n: 0 });
@@ -169,6 +170,28 @@ test('csv: BOM, semicolon, quotes, formulas as text, numbers as numbers, tree wi
   assert.equal(core.csv(rows, cols, ['A', '-B', 'C;D'], true), [
     "\ufeffA;'-B;\"C;D\"", '"x;""y""";1;p, q', "'=1+1;0;", "-5;0;'@me", '-5,2;0;', "'-5+cmd;0;", "'+49 1;0;", '"l1\nl2";0;', ';0;', '',
   ].join('\r\n'));
+});
+
+test('format: dates, times and numbers as the region writes them, the same in the native program', () => {
+  process.env.TZ = 'Europe/Berlin';
+  for (const [value, as, code, expected] of JSON.parse(readFileSync(new URL('./regions.json', import.meta.url)))) {
+    assert.equal(core.format(value, as, core.region(code)), expected, `${value} ${as} ${code}`);
+  }
+  assert.equal(core.format(1234.5, undefined, core.region('de-DE')), '1234.5');
+});
+
+test('formats in texts, repeat entries, filter and csv', () => {
+  const de = core.region('de-DE');
+  const s = { due: '2026-12-26', price: 1234.5, list: [{ due: '2026-01-02' }] };
+  assert.equal(core.text('@k', { k: 'Due {due|date}: {price|number:2} ({due})' }, s, de), 'Due 26.12.2026: 1.234,50 (2026-12-26)');
+  assert.deepEqual(core.textDeps('{due|date} {price|number:2}', {}), ['due', 'price']);
+  assert.equal(core.text('{due|day} {price|number:7}', {}, s, de), '{due|day} {price|number:7}'); // unknown: the checker reports it
+  const entry = core.expand({ type: 'text', text: '{.due|date} {.|number:2}' }, 'list', 0);
+  assert.equal(entry.text, '{list.0.due|date} {list.0|number:2}');
+  const cols = [{ key: 'due', format: 'date' }, { key: 'price', format: 'number:2' }];
+  assert.deepEqual(core.filterRows([s], cols, '26.12. 1.234', false, de), [s]);
+  assert.deepEqual(core.filterRows([s], cols, '2026-12', false, de), []);
+  assert.equal(core.csv([s, { due: null, price: -1234.5 }], cols, ['D', 'P'], false, de), '\ufeffD;P\r\n26.12.2026;1234,50\r\n;-1234,50\r\n');
 });
 
 test('keyMatch: modifiers exact, Ctrl is Cmd on macOS, layout letters, Option fallback', () => {

@@ -1,7 +1,9 @@
 // Renderer rules without any DOM access (docs/protocol.md, "Resolving texts and bindings").
 // Kept separate so that they can be tested with node (tests/test_core.mjs).
 
-const PLACEHOLDER = /\{!?([A-Za-z_][A-Za-z0-9_.]*)\}/g;
+import REGIONS from './regions.js';
+
+const PLACEHOLDER = /\{!?([A-Za-z_][A-Za-z0-9_.]*)(?:\|(date|time|datetime|number(?::[0-6])?))?\}/g;
 
 export function get(state, path) {
   let cur = state;
@@ -39,12 +41,65 @@ function translate(str, i18n) {
   return str.startsWith('@') ? (i18n[str.slice(1)] ?? str.slice(1)) : str;
 }
 
+// Region code -> how it writes dates and numbers (R14.52). The country counts: en-DE is Germany. "de" alone is
+// Germany too, "en" alone and every country that is not listed are ISO.
+export function region(code) {
+  const c = String(code ?? '');
+  const country = c.includes('-') ? c.split('-').pop() : c.toUpperCase();
+  return REGIONS[c] ?? REGIONS[Object.keys(REGIONS).find((k) => k.endsWith(`-${country}`))] ?? REGIONS.iso;
+}
+
+const CLOCK = '([01]\\d|2[0-3]):([0-5]\\d)(?::[0-5]\\d(?:\\.\\d+)?)?';
+const TIME = new RegExp(`^${CLOCK}$`);
+const MOMENT = new RegExp(`^(\\d{4})-(\\d\\d)-(\\d\\d)(?:[T ]${CLOCK} ?(Z|[+-](?:[01]\\d|2[0-3]):?[0-5]\\d)?)?$`);
+
+// Text -> the parts it has ({Y, M, D, h, m} as digits); undefined if it is no date or time. With a time zone: local time.
+function moment(raw) {
+  const time = TIME.exec(raw);
+  if (time) return { h: time[1], m: time[2] };
+  const [, Y, M, D, h, m, zone] = MOMENT.exec(raw) ?? [];
+  const day = new Date(`${Y}-${M}-${D}T00:00:00Z`);
+  if (Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== `${Y}-${M}-${D}`) return undefined; // 30 February
+  if (!zone) return { Y, M, D, h, m };
+  const t = new Date(`${Y}-${M}-${D}T${h}:${m}:00${zone.replace(/(\d\d)(\d\d)/, '$1:$2')}`);
+  const two = (n) => String(n).padStart(2, '0');
+  return { Y: String(t.getFullYear()).padStart(4, '0'), M: two(t.getMonth() + 1), D: two(t.getDate()), h: two(t.getHours()), m: two(t.getMinutes()) };
+}
+
+// Rounds the written digits, not the binary number, so that web and native agree and 1.005 becomes 1.01.
+function number(v, raw, digits, reg, group) {
+  if (typeof v === 'number' && raw.includes('e-')) raw = v.toFixed(20).replace(/0+$/, '');
+  let [, sign, whole, part = ''] = /^(-?)0*(\d+)(?:\.(\d*))?$/.exec(raw) ?? [];
+  if (whole === undefined) return raw;
+  if (digits !== undefined) {
+    const d = Number(digits);
+    const n = BigInt(whole + part.slice(0, d).padEnd(d, '0')) + (part[d] >= '5' ? 1n : 0n);
+    const all = String(n).padStart(d + 1, '0');
+    whole = all.slice(0, all.length - d);
+    part = all.slice(all.length - d);
+  }
+  if (!/[1-9]/.test(whole + part)) sign = '';
+  return sign + whole.replace(/\B(?=(\d{3})+$)/g, group) + (part && reg.decimal + part);
+}
+
+// Value -> text as the region writes it. as: date, time, datetime, number, number:0 to number:6; without it, and
+// for a value that is no date or number, the value as it is.
+export function format(v, as, reg = REGIONS.iso, group = reg.group) {
+  const raw = v === undefined || v === null ? '' : String(v);
+  if (!as) return raw;
+  const [kind, digits] = as.split(':');
+  if (kind === 'number') return number(v, raw, digits, reg, group);
+  const p = moment(raw);
+  const date = kind !== 'time' && p?.Y && reg.date.replace('YYYY', p.Y).replace('MM', p.M).replace('DD', p.D);
+  const time = kind !== 'date' && p?.h && reg.time.replace('HH', p.h).replace(/h/, p.h % 12 || 12).replace('mm', p.m)
+    .replace('A', p.h < 12 ? 'AM' : 'PM');
+  if (kind === 'datetime' && !date) return raw; // only a time
+  return [date, time].filter(Boolean).join(' ') || raw;
+}
+
 // Text property -> shown string.
-export function text(str, i18n, state) {
-  return translate(str, i18n).replace(PLACEHOLDER, (_, path) => {
-    const v = get(state, path);
-    return v === undefined || v === null ? '' : String(v);
-  });
+export function text(str, i18n, state, reg) {
+  return translate(str, i18n).replace(PLACEHOLDER, (_, path, as) => format(get(state, path), as, reg));
 }
 
 // State paths a text property depends on.
@@ -80,7 +135,7 @@ export function condDeps(c) {
 // belong to the inner entries and are expanded when the inner repeat draws them.
 export function expand(node, list, index, outer = []) {
   const abs = (p) => `${list}.${index}${p === '.' ? '' : p}`;
-  if (typeof node === 'string') return node.replace(/\{(!?)(\.[A-Za-z0-9_.]*)\}/g, (_, neg, p) => `{${neg}${abs(p)}}`);
+  if (typeof node === 'string') return node.replace(/\{(!?)(\.[A-Za-z0-9_.]*)(\|[a-z0-6:]+)?\}/g, (_, neg, p, as = '') => `{${neg}${abs(p)}${as}}`);
   if (Array.isArray(node)) return node.map((v) => expand(v, list, index, outer));
   if (node === null || typeof node !== 'object') return node;
   const out = {};
@@ -140,28 +195,29 @@ export function badges(value, map) {
 }
 
 // Text of a table cell as the filter and the CSV file see it.
-const cellText = (c, v) => (c.badges ? badges(v, {}).map((b) => b.text).join(', ') : String(v ?? ''));
+const cellText = (c, v, reg, group) => (c.badges ? badges(v, {}).map((b) => b.text).join(', ') : format(v, c.format, reg, group));
 
 const words = (query) => String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
 export const filtering = (query) => words(query).length > 0;
 
 // Rows in which every word of query occurs in some of the (visible) columns; in a tree also the rows above them.
-export function filterRows(rows, columns, query, tree) {
+export function filterRows(rows, columns, query, tree, reg) {
   const all = words(query);
   if (!all.length) return rows;
   const cols = columns.filter((c) => c.edit !== 'checkbox');
   const keep = (list) => list.flatMap((row) => {
     const { children, ...own } = row;
     const kids = tree ? keep(children ?? []) : [];
-    const shown = cols.map((c) => cellText(c, row[c.key])).join('\n').toLowerCase(); // no word contains a line break
+    const shown = cols.map((c) => cellText(c, row[c.key], reg)).join('\n').toLowerCase(); // no word contains a line break
     if (!kids.length && !all.every((w) => shown.includes(w))) return [];
     return [tree ? { ...own, ...(kids.length ? { children: kids } : {}) } : row];
   });
   return keep(rows);
 }
 
-// CSV file for Excel: semicolon, BOM, CRLF. titles: shown titles of the columns.
-export function csv(rows, columns, titles, tree) {
+// CSV file for Excel: semicolon, BOM, CRLF. titles: shown titles of the columns. Columns with a format are written as
+// the region does, but without separators for thousands, which Excel would take for text.
+export function csv(rows, columns, titles, tree, reg) {
   const cell = (s) => {
     // text that a spreadsheet would run as a formula; numbers like -5 stay numbers
     if (/^[=+\-@]/.test(s) && !/^-[0-9]+([.,][0-9]+)?$/.test(s)) s = `'${s}`;
@@ -169,7 +225,7 @@ export function csv(rows, columns, titles, tree) {
   };
   const lines = [titles.map(cell)];
   const add = (list) => list.forEach((row) => {
-    lines.push(columns.map((c) => (c.edit === 'checkbox' ? (row[c.key] ? '1' : '0') : typeof row[c.key] === 'number' ? String(row[c.key]) : cell(cellText(c, row[c.key])))));
+    lines.push(columns.map((c) => (c.edit === 'checkbox' ? (row[c.key] ? '1' : '0') : typeof row[c.key] === 'number' ? format(row[c.key], c.format, reg, '') : cell(cellText(c, row[c.key], reg, '')))));
     if (tree) add(row.children ?? []);
   });
   add(rows);

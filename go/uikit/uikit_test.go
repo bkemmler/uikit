@@ -682,8 +682,16 @@ func TestLoadLangMode(t *testing.T) {
 		t.Error("unknown value accepted")
 	}
 	a.SetLang("de")
-	if c.expect("init")["lang"] != "de" {
+	if m := c.expect("init"); m["lang"] != "de" || m["region"] != nil {
 		t.Error("lang")
+	}
+	if a.SetRegion("de_DE") == nil || a.SetRegion("de-CH") != nil || c.expect("init")["region"] != "de-CH" {
+		t.Error("region")
+	}
+	a.SetRegion("de-CH") // nothing new, nothing sent
+	a.SetRegion("")
+	if c.expect("init")["region"] != nil {
+		t.Error("region of the renderer")
 	}
 	a.SetMode("dark")
 	if c.expect("init")["mode"] != "dark" {

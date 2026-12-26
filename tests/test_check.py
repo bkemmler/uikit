@@ -95,8 +95,26 @@ class BrokenTemplates(unittest.TestCase):
                 d = {"uikit": 1, "root": root}
                 self.assertProblem(d, f"csv '{bad}' is not the id of a table")
                 self.assertEqual(check(json.loads(json.dumps(d).replace(f'"csv": "{bad}"', '"csv": "ok"'))), [])
+        root["children"][-1] = {"type": "button", "text": "x", "on_click": "x", "shown": "paged"}
+        self.assertProblem(d, "shown 'paged' is not the id of a table")
+        root["children"][-1]["shown"] = "ok"
+        self.assertEqual(check(d), [])
         root["children"][1]["filter"] = "{ui.find}"
         self.assertProblem(d, "a paged table cannot have filter")
+
+    def test_formats_of_the_region(self):
+        def doc(text, **column):
+            return {"uikit": 1, "root": {"type": "window", "title": "x", "children": [
+                {"type": "text", "text": text},
+                {"type": "table", "label": "T", "rows": "{rows}", "on_edit": "e", "columns": [{"key": "a", "title": "A", **column}]}]}}
+        state = {"rows": [], "due": ""}
+        for good in ("date", "time", "datetime", "number", "number:2"):
+            self.assertEqual(check(doc(f"{{due|{good}}}", format=good), state=state), [])
+        self.assertProblem(doc("{due|dat}"), "dat", state=state)
+        self.assertProblem(doc("{gone|date}"), "gone", state=state)  # still a path that has to exist
+        self.assertTrue(check(doc("x", format="number:9")))
+        self.assertProblem(doc("x", format="date", edit="text"), "format and edit do not go together")
+        self.assertProblem(doc("x", format="date", badges={"b": "success"}), "format and badges do not go together")
 
     def test_table_and_chart_additions(self):
         d = broken()

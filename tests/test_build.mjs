@@ -174,10 +174,10 @@ test('a copy has its own names, the rest is shared', () => {
 test('a new name renames everywhere, a known name is only pointed to', () => {
   let t = build('input', 'input', 'text', 'button');
   const at = (type, n = 0) => elements(doc(t)).filter((e) => e.el.type === type)[n].path;
-  t = change(t, [...at('text', 1), 'text'], '{input1} and {input1.x} not {input11}');
+  t = change(t, [...at('text', 1), 'text'], '{input1} and {input1.x|number:2} not {input11}');
   t = change(t, [...at('button'), 'visible'], { path: 'input1', eq: 'input1' });
   t = change(t, [...at('input'), 'value'], '{customer.name}', 'bind');
-  assert.equal(el(t, at('text', 1)).text, '{customer.name} and {customer.name.x} not {input11}');
+  assert.equal(el(t, at('text', 1)).text, '{customer.name} and {customer.name.x|number:2} not {input11}');
   assert.deepEqual(el(t, at('button')).visible, { path: 'customer.name', eq: 'input1' });
   assert.deepEqual(data(t), { input2: '', customer: { name: '' } });
   t = change(t, [...at('input'), 'value'], '{input2}', 'bind');

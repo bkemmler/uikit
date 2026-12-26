@@ -773,13 +773,11 @@ function Get-Credential { param($Message, $UserName) [pscredential]::new($UserNa
         self.until_state(c, state, lambda s: s["follow"]["ticked"] == "1 of 5 ticked")
         self.assertTrue(state["result"]["rows"][1]["tick"])
         self.assertEqual(refused(), "Fill in or choose a column: Pin.")
-        c.send({"type": "change", "path": "result.filter", "value": "  X/ tRue"})
-        send("tick.shown")
+        send("tick.shown", shown=[1])  # the filter shows only this one
         self.until_state(c, state, lambda s: s["follow"]["ticked"] == "2 of 5 ticked")  # a added, b stays
         send("tick.none")
         self.until_state(c, state, lambda s: s["follow"]["ticked"] == "0 of 5 ticked")
-        c.send({"type": "change", "path": "result.filter", "value": ""})
-        send("tick.shown")
+        send("tick.shown", shown=[1, 2, 3, 4, 5])
         self.until_state(c, state, lambda s: s["follow"]["ticked"] == "5 of 5 ticked")
 
         # the dry run starts unasked and unticks nothing
@@ -841,7 +839,7 @@ function Get-Credential { param($Message, $UserName) [pscredential]::new($UserNa
         self.until_state(c, state, lambda s: s["follow"]["ticked"] == "0 of 1 ticked")
         self.assertEqual([state["form"][source + key] for key in ("Url", "Size")], ["", "-"])
         self.assertFalse(state["follow"]["used"])
-        send("tick.shown")
+        send("tick.shown", shown=[1])
         self.assertIn("Choose a column", refused())
         remembered = json.loads((self.dir / "tool.last.json").read_text(encoding="utf-8"))
         self.assertEqual((remembered[own + "Reason"], remembered[source + "Size"]), ("wait", "-"))
@@ -941,6 +939,7 @@ function Get-Credential { param($Message, $UserName) [pscredential]::new($UserNa
         data = json.loads(kept.read_text(encoding="utf-8"))
         self.assertEqual((data["key"], data["columns"], data["rows"][0]),
                          ("Url", ["Kind", "Url", "Size", "Price"], {"Kind": "x", "Url": "a", "Size": 1, "Price": 1.5}))
+        self.assertEqual(data["formats"], {"c4": "number"})  # the values stay neutral
         self.assertEqual(list(self.dir.glob("*.tmp")), [])
         packed = [f["name"] for f in self.post("/api/package", name="my list.ui.json")[1]["files"]]
         self.assertNotIn(kept.name, packed)
@@ -959,14 +958,12 @@ function Get-Credential { param($Message, $UserName) [pscredential]::new($UserNa
         self.until_state(c, state, lambda s: s["follow"]["ticked"] == "0 of 3 ticked")
         send("result.edit", row_key=4, key="tick", value=True)
         self.assertEqual(told(), "This row is only in the kept result.")
-        send("tick.shown")
+        send("tick.shown", shown=[2, 3, 4])
         self.until_state(c, state, lambda s: s["follow"]["ticked"] == "2 of 3 ticked")
         send("tick.none")
         self.until_state(c, state, lambda s: s["follow"]["ticked"] == "0 of 3 ticked")
-        change("result.filter", "size:")
-        send("tick.shown")
+        send("tick.shown", shown=[3])
         self.until_state(c, state, lambda s: s["follow"]["ticked"] == "1 of 3 ticked")
-        change("result.filter", "")
         send("follow.start", secrets={})
         self.until_state(c, state, lambda s: s["ui"]["follow"])
         send("follow.yes")

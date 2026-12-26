@@ -89,6 +89,9 @@ func register(app *uikit.App, initialForm any) {
 	})
 	app.On("lang.de", func(uikit.Event) { app.SetLang("de") })
 	app.On("lang.en", func(uikit.Event) { app.SetLang("en") })
+	for event, region := range map[string]string{"device": "", "de": "de-DE", "ch": "de-CH", "us": "en-US", "iso": "iso"} {
+		app.On("region."+event, func(uikit.Event) { app.SetRegion(region) })
+	}
 	app.On("demo.notify", func(uikit.Event) { app.Notify("info", "@msg.hello") })
 	app.On("demo.desktop", func(uikit.Event) { app.NotifyDesktop("info", "@msg.hello", "") })
 	app.On("view.toggle_keys", func(uikit.Event) { app.Set("ui.single_keys", app.Get("ui.single_keys") != true) })

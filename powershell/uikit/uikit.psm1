@@ -9,7 +9,8 @@
 #     $app.On('count.up', { param($data, $app) $app.Set('count', $app.Get('count') + 1) })
 #     $app.Run()
 #
-# Version 0.9.0
+# Version 0.10.0
+# 0.10.0 - region for dates and numbers: -Region, SetRegion; long runs: formats of the columns
 # 0.9.0 - long runs: StartRun hands objects of the script over as table rows, if asked to
 # 0.8.0 - long runs: output and warnings of the script are in the log too
 # 0.7.1 - unchanged files of the page are not sent again (ETag, status 304)
@@ -249,6 +250,7 @@ class UikitApp {
     [System.Collections.IDictionary]$State = @{}
     [string]$Mode = 'system'
     [string]$Lang
+    [string]$Region = ''
     [string]$Address = '127.0.0.1'
     [int]$Port
     [string]$Token
@@ -334,8 +336,10 @@ class UikitApp {
         $code = $this.LangFor($conn.Lang)
         $texts = @{}
         if ($this.I18n.Contains($code)) { $texts = $this.I18n[$code] }
-        return [ordered]@{ type = 'init'; protocol = $script:Protocol; template = $this.Template; theme = $this.Theme
+        $message = [ordered]@{ type = 'init'; protocol = $script:Protocol; template = $this.Template; theme = $this.Theme
             mode = $this.Mode; lang = $code; i18n = $texts; state = $this.State }
+        if ($this.Region) { $message['region'] = $this.Region }
+        return $message
     }
 
     hidden [void] Reinit() {
@@ -348,6 +352,15 @@ class UikitApp {
     [void] SetLang([string]$lang) {
         if (-not $this.I18n.Contains($lang)) { throw "language '$lang' is not declared in the template" }
         $this.Lang = $lang
+        $this.Reinit()
+    }
+
+    # Dates and numbers with a format as this region writes them, 'de-CH' or 'iso'; '': as each
+    # browser or system says. A region without formats of its own (web/regions.js) is shown like 'iso'.
+    [void] SetRegion([string]$region) {
+        if ($region -and $region -cnotmatch '^(iso|[a-z]{2,3}(-[A-Z]{2})?)$') { throw "region must be a code such as 'de-DE' or 'iso', not '$region'" }
+        if ($region -ceq $this.Region) { return }
+        $this.Region = $region
         $this.Reinit()
     }
 
@@ -480,6 +493,7 @@ class UikitApp {
     # $maxRows > 0: objects with properties do not go to the log. The handler '<area>.ended' gets them
     # in $data, also those of a run that failed: rows (at most $maxRows; @{ nr; c1; c2 ... }, numbers stay
     # numbers, dates become sortable text), columns (key, title, align for a table element; at most 30),
+    # formats (c1 = 'date', 'datetime' or 'number': the "format" for that column, if it holds nothing else),
     # omitted (names of the properties beyond that) and total (number of objects; after a hard stop only
     # those that arrived).
     [bool] StartRun([string]$area, [string]$scriptPath, [System.Collections.IDictionary]$params, [string]$cancelFile, [int]$maxRows) {
@@ -678,6 +692,7 @@ class UikitApp {
         $columns = [System.Collections.Generic.List[object]]::new()
         $omitted = [System.Collections.Generic.List[string]]::new()
         $rows = [System.Collections.Generic.List[object]]::new()
+        $kinds = @{}   # 'c1 date': column c1 holds a date
         foreach ($entry in $entries) {
             if ($entry -isnot [System.Collections.IList]) { continue }   # the outcome
             $row = @{ nr = $rows.Count + 1 }
@@ -688,7 +703,7 @@ class UikitApp {
                 if (-not $known.TryGetValue($name, [ref]$column)) {
                     if ($columns.Count -lt $script:RunColumns) {
                         # the template must not read the name as a {placeholder} or an @translation
-                        $title = ($name -replace '\{(!?[A-Za-z_][A-Za-z0-9_.]*)\}', '{ $1 }') -replace '^@', ' @'
+                        $title = ($name -replace '\{(!?[A-Za-z_][A-Za-z0-9_.]*(\|[a-z0-9:]+)?)\}', '{ $1 }') -replace '^@', ' @'
                         $column = @{ key = "c$($columns.Count + 1)"; title = $title; align = '' }
                         $columns.Add($column)
                     } else { $omitted.Add($name) }
@@ -698,11 +713,21 @@ class UikitApp {
                 $row[$column.key] = $value
                 if ($null -eq $value) { continue }
                 if ($value -is [string]) { $column.align = 'start' } elseif (-not $column.align) { $column.align = 'end' }
+                $kind = if ($value -isnot [string]) { $value % 1 ? 'number' : 'whole' }
+                elseif ($value -match '^\d{4}-\d\d-\d\d( \d\d:\d\d:\d\d)?$') { $value.Length -eq 10 ? 'date' : 'datetime' }
+                else { 'text' }
+                $kinds["$($column.key) $kind"] = $true
             }
             $rows.Add($row)
         }
-        foreach ($column in $columns) { if (-not $column.align) { $column.align = 'start' } }
-        return @{ rows = $rows.ToArray(); columns = $columns.ToArray(); omitted = $omitted.ToArray(); total = $rows.Count }
+        $formats = @{}
+        foreach ($column in $columns) {
+            if (-not $column.align) { $column.align = 'start' }
+            # Whole numbers alone have no format: they may be a port or a year.
+            $found = @('text', 'date', 'datetime', 'number', 'whole' | Where-Object { $kinds.ContainsKey("$($column.key) $_") })
+            if (($found -join ' ') -in 'date', 'datetime', 'number', 'number whole') { $formats[$column.key] = $found[0] }
+        }
+        return @{ rows = $rows.ToArray(); columns = $columns.ToArray(); formats = $formats; omitted = $omitted.ToArray(); total = $rows.Count }
     }
 
     # ---- handlers ---------------------------------------------------------------------
@@ -1204,6 +1229,8 @@ function New-UikitApp {
       CancelRun(area)                 create the cancel file, stop hard after 10 s (without a
                                       cancel file at once)
       SetLang(lang), SetMode(mode)    switch language or light/dark/system for all renderers
+      SetRegion(region)               how dates and numbers with a format are written: 'de-DE',
+                                      'iso', '' = as each browser or system says
       Load([document])                read template, theme and language files again
       Run([openBrowser])              start, open browser or native window, block until Close() or Ctrl+C
       Start(), Step(timeoutMs), Close()  the same in pieces, for an own loop
@@ -1223,6 +1250,9 @@ function New-UikitApp {
     light, dark or system (default).
     .PARAMETER Lang
     Fixed language code. Default: what the renderer asks for, else default_lang of the template.
+    .PARAMETER Region
+    Fixed region for dates and numbers with a format, e.g. de-DE or iso. Default: the one of the
+    browser or the system.
     .PARAMETER Address
     Where to listen. Default 127.0.0.1 (this computer only). '*' listens on all addresses, for use
     behind a reverse proxy that does TLS and login.
@@ -1258,6 +1288,7 @@ function New-UikitApp {
         [string]$Theme,
         [ValidateSet('light', 'dark', 'system')][string]$Mode = 'system',
         [string]$Lang,
+        [string]$Region,
         [string]$Address = '127.0.0.1',
         [ValidateRange(0, 65535)][int]$Port = 0,
         [switch]$NoToken,
@@ -1275,6 +1306,7 @@ function New-UikitApp {
     $app.State = $State
     $app.Mode = $Mode
     $app.Lang = $Lang
+    $app.SetRegion($Region)
     $app.Address = $Address
     $app.Port = $Port
     $app.Renderer = $Renderer

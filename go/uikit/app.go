@@ -18,6 +18,7 @@ import (
 	"maps"
 	"net/http"
 	"path"
+	"regexp"
 	"runtime/debug"
 	"slices"
 	"sync"
@@ -103,6 +104,7 @@ type App struct {
 	writable  []string
 	state     any
 	lang      string
+	region    string
 	mode      string
 	handlers  map[string]func(Event)
 	rows      map[string]RowsFunc
@@ -353,6 +355,24 @@ func (a *App) SetLang(lang string) error {
 	return nil
 }
 
+var regionCode = regexp.MustCompile(`^(iso|[a-z]{2,3}(-[A-Z]{2})?)$`)
+
+// SetRegion shows dates and numbers with a format as this region writes them, for everybody, e.g. "de-CH"
+// or "iso". An empty one goes back to the region of each browser or system. A region without formats of
+// its own (web/regions.js) is shown like "iso".
+func (a *App) SetRegion(region string) error {
+	if region != "" && !regionCode.MatchString(region) {
+		return fmt.Errorf("uikit: %q is no region code such as de-DE", region)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if region != a.region {
+		a.region = region
+		a.initAll()
+	}
+	return nil
+}
+
 // SetMode is light, dark or system.
 func (a *App) SetMode(mode string) error {
 	if mode != "light" && mode != "dark" && mode != "system" {
@@ -411,8 +431,12 @@ func (a *App) initFor(c *conn) []byte {
 	if table == nil {
 		table = object{}
 	}
-	return textFrame(object{"type": "init", "protocol": protocol, "template": a.doc, "theme": a.themeDoc,
-		"mode": a.mode, "lang": lang, "i18n": table, "state": a.state})
+	msg := object{"type": "init", "protocol": protocol, "template": a.doc, "theme": a.themeDoc,
+		"mode": a.mode, "lang": lang, "i18n": table, "state": a.state}
+	if a.region != "" {
+		msg["region"] = a.region
+	}
+	return textFrame(msg)
 }
 
 // ---- receiving ----

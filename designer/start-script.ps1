@@ -46,6 +46,7 @@ try {
         $state = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $statePath -Raw -Encoding utf8) -AsHashtable -DateKind String
     }
 
+    # Dates and numbers appear as the computer of the viewer writes them. For a fixed region add e.g. -Region de-DE
     $app = New-UikitApp -Template (Join-Path $PSScriptRoot '__TEMPLATE__') -State $state -Port $Port -LogPath $LogPath
 
     # One function per event. Useful in there: $app.Get('path'), $app.Set('path', $value),

@@ -64,7 +64,10 @@ RESULT = r"""
             $kept = Get-Kept $app
             $nr = 0
             if ($kept) { $data['columns'] = @(foreach ($title in $kept['columns']) { $nr++; @{ key = "c$nr"; title = $title; align = 'start' } }) }
+            if ($kept -and $kept['formats'] -is [System.Collections.IDictionary]) { $data['formats'] = $kept['formats'] }
         }
+        # dates and numbers with decimals appear as the region writes them, see -Region at the top
+        foreach ($column in $data['columns']) { if ($data['formats'][$column['key']]) { $column['format'] = $data['formats'][$column['key']] } }
         foreach ($row in $rows) {   # a file in JSON gives 1.50 back as 1.5
             foreach ($key in @($row.Keys)) { if ($row[$key] -is [decimal]) { $row[$key] = [double]$row[$key] } }
         }
@@ -76,7 +79,7 @@ RESULT = r"""
             if ($data['omitted'].Count) { "Columns left out: $($data['omitted'] -join ', ')." })
         $table = Find-Element $app.Template['root'] 'result'
         if ($data['columns'].Count -and $table) {
-            $describe = { "$($_['key']) $($_['align']) $($_['title'])" }
+            $describe = { "$($_['key']) $($_['align']) $($_['format']) $($_['title'])" }
             $own, $old = $table['columns'].Where({ $_['key'] -notmatch '^c\d+$' }, 'Split')   # own: columns of the window itself
             if (Compare-Object @($old | ForEach-Object $describe) @($data['columns'] | ForEach-Object $describe) -CaseSensitive) {
                 $table['columns'] = @($own) + @(foreach ($column in $data['columns']) { $column + @{ sortable = $true } })
@@ -255,8 +258,10 @@ COMPARE = r"""
                 foreach ($column in $script:found) { $cells[$column['title']] = $row[$column['key']] }
                 $cells
             })
-        $kept = [ordered]@{ kept = [datetimeoffset]::Now.ToString('yyyy-MM-ddTHH:mm:sszzz', [cultureinfo]::InvariantCulture)
-            key = $key['title']; columns = @($script:found | ForEach-Object { $_['title'] }); rows = $rows }
+        $formats = @{}
+        foreach ($column in $script:found) { if ($column['format']) { $formats[$column['key']] = $column['format'] } }
+        $kept = [ordered]@{ kept =[datetimeoffset]::Now.ToString('yyyy-MM-ddTHH:mm:sszzz', [cultureinfo]::InvariantCulture)
+            key = $key['title']; columns = @($script:found | ForEach-Object { $_['title'] }); formats = $formats; rows = $rows }
         try {   # not straight into the file: a full disk must not cost the result kept before
             ConvertTo-Json -InputObject $kept -Depth 4 | Set-Content -LiteralPath "$keptPath.tmp" -Encoding utf8
             Move-Item -LiteralPath "$keptPath.tmp" -Destination $keptPath -Force
@@ -352,18 +357,6 @@ FOLLOW = r"""
         param($app)
         $rows = @($script:all | Where-Object { -not $_['gone'] })
         $app.Set('follow.ticked', "$(@($rows | Where-Object { $_['tick'] }).Count) of $($rows.Count) ticked")
-    }
-
-    # The rows the filter of the table shows: every word in some visible column. Without those that are gone.
-    function Get-ShownRow {
-        param($app)
-        $words = @("$($app.Get('result.filter'))".ToLowerInvariant() -split '\s+' | Where-Object { $_ })
-        $keys = @($script:found | ForEach-Object { $_['key'] }) + @(if ($app.Get('follow.used')) { 'status' }) + @(if ($app.Get('compare.used')) { 'change' })
-        foreach ($row in $app.Get('result.rows')) {
-            if ($row['gone']) { continue }
-            $text = (@(foreach ($key in $keys) { "$($row[$key])" }) -join "`n").ToLowerInvariant()
-            if (-not @($words | Where-Object { -not $text.Contains($_) }).Count) { $row }
-        }
     }
 
     # Works out the calls. A dry run starts at once, everything else after a question.
@@ -590,7 +583,7 @@ def summary(info):
 
 def plain(text):
     """Text of a script that the template must not read as a {placeholder} or an @translation."""
-    text = re.sub(r"\{(!?[A-Za-z_][A-Za-z0-9_.]*)\}", r"{ \1 }", text)
+    text = re.sub(r"\{(!?[A-Za-z_][A-Za-z0-9_.]*(\|[a-z0-9:]+)?)\}", r"{ \1 }", text)
     return f" {text}" if text.startswith("@") else text
 
 
@@ -752,7 +745,7 @@ def build(info, chosen, title, script, quoted, follow=None):
     if second:
         ticked = {"type": "text", "text": "{follow.ticked}"}
         ticking = [{"type": "row", "gap": "m", "children": [
-            {"type": "button", "text": "Tick shown", "on_click": "tick.shown", "enabled": "{result.rows}"},
+            {"type": "button", "text": "Tick shown", "on_click": "tick.shown", "shown": "result", "enabled": "{result.rows}"},
             {"type": "button", "text": "Untick all", "on_click": "tick.none", "enabled": "{result.rows}"},
             ticked, {"type": "text", "text": "{follow.note}", "visible": "{follow.note}"}]}]
         status = [{"key": "tick", "title": "Tick", "edit": "checkbox", "width": 60},
@@ -835,7 +828,7 @@ def build(info, chosen, title, script, quoted, follow=None):
                             {"type": "table", "label": "Entries of the folder", "grow": 1, "rows": "{browse.rows}", "row_key": "name",
                              "selected": "{browse.selected}", "on_select": "browse.select", "on_activate": "browse.open", "columns": [
                                  {"key": "name", "title": "Name"}, {"key": "kind", "title": "Kind", "width": 90},
-                                 {"key": "changed", "title": "Changed", "width": 160}]},
+                                 {"key": "changed", "title": "Changed", "width": 160, "format": "datetime"}]},
                             {"type": "text", "style": "muted", "text": "{browse.note}", "visible": "{browse.note}"},
                             {"type": "input", "label": "Name", "value": "{browse.name}"},
                             {"type": "text", "style": "muted", "text": "{browse.hint} A double click opens a folder." + emptied},
@@ -956,7 +949,8 @@ def build(info, chosen, title, script, quoted, follow=None):
                "if ($at -lt 0) { return }",
                "if ($app.Get(\"result.rows.$at.gone\")) { $app.Notify('This row is only in the kept result.', 'warning'); return }",
                "$app.Set(\"result.rows.$at.tick\", [bool]$data['value'])", "Update-Ticked $app"),
-            on("tick.shown", "foreach ($row in Get-ShownRow $app) { $row['tick'] = $true }",
+            on("tick.shown", "$shown = [System.Collections.Generic.HashSet[string]]::new([string[]]@($data['shown']))",
+               "foreach ($row in $app.Get('result.rows')) { if (-not $row['gone'] -and $shown.Contains(\"$($row['nr'])\")) { $row['tick'] = $true } }",
                "$app.Set('result.rows', @($app.Get('result.rows')))", "Update-Ticked $app"),
             on("tick.none", "foreach ($row in $script:all) { $row['tick'] = $false }",
                "$app.Set('result.rows', @($app.Get('result.rows')))", "Update-Ticked $app"),

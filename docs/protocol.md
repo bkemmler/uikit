@@ -222,6 +222,7 @@ Everything the renderer needs. The template is sent inline, so the renderer need
 | `theme` | theme document (`schema/theme.schema.json`) |
 | `mode` | `"light"`, `"dark"` or `"system"` |
 | `lang`, `i18n` | chosen language and its flat key -> text table |
+| `region` | optional: region for formats, e.g. `"de-CH"` or `"iso"`; without it the renderer takes the one of its browser or system |
 | `state` | complete application state |
 
 `init` may be sent again at any time (template, theme or language changed, e.g. by the
@@ -398,3 +399,9 @@ The application ends the session; the renderer closes the window (native) or sho
 3. Conditions (`visible`, `enabled`): `true`/`false`; `{path}` is true if the value is not
    `false`, `null`, `0`, `""`, `[]` or missing; `{!path}` is the opposite;
    `{ "path": p, "eq": v }` / `{ "path": p, "ne": v }` compare with JSON equality.
+4. `{path|format}` in a text and `format` of a table column (`date`, `time`, `datetime`, `number`,
+   `number:0` to `number:6`) write the value as the region does, by the table in `web/regions.js`. State,
+   events and changes keep the neutral value (`2026-12-26`, `14:05`, `1234.5`). A value that does not
+   fit the format is shown as it is. `tests/regions.json` holds examples every renderer has to meet.
+5. A region that is not in the table takes the entry of the same country, a language alone its own
+   country (`de` is `de-DE`, `en` has none), everything else `iso`.

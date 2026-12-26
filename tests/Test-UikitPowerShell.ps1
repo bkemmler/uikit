@@ -233,7 +233,16 @@ try {
     $script:app.NotifyDesktop('done', 'info', '')
     Assert-Equal (Receive-Message $c).Contains('event') $false 'without an event a click does nothing'
     $script:app.SetLang('de')
-    Assert-Equal (Receive-Message $c)['lang'] 'de' 'SetLang sends init again'
+    $msg = Receive-Message $c
+    Assert-Equal @($msg['lang'], $msg.Contains('region')) @('de', $false) 'SetLang sends init again, without a region as long as none is chosen'
+    $script:app.SetRegion('de-CH')
+    Assert-Equal (Receive-Message $c)['region'] 'de-CH' 'SetRegion sends init again'
+    $script:app.SetRegion('de-CH')   # nothing new, nothing sent
+    $script:app.SetRegion('')
+    Assert-Equal (Receive-Message $c).Contains('region') $false 'an empty region: the one of the renderer'
+    $refused = $false
+    try { $script:app.SetRegion('de_DE') } catch { $refused = $true }
+    Assert-Equal $refused $true 'what is no region code is refused'
     $script:app.SetMode('dark')
     Assert-Equal (Receive-Message $c)['mode'] 'dark' 'SetMode sends init again'
     $script:app.RefreshRows('log')
@@ -436,7 +445,8 @@ try {
     $table = $script:tables['objects']
     Assert-Equal @($table['columns'] | ForEach-Object { "$($_['key']) $($_['title']) $($_['align'])" }) @('c1 Name start', 'c2 Size end',
         'c3 When start', 'c4 { x } start', 'c5 Extra start', 'c6 Big start', 'c7 LastWriteTime start', 'c8 Length end') 'columns: all properties in order, of a file those the console shows'
-    Assert-Equal @($table['rows'][0]['c1'], $table['rows'][0]['c2'], $table['rows'][0]['c3'], $table['rows'][0]['c4']) @('a', 10, '2026-12-25 14:30:00', '1, 2') 'values of the first row'
+    Assert-Equal @($table['formats'].Keys | Sort-Object | ForEach-Object { "$_ $($table['formats'][$_])" }) @('c2 number', 'c3 datetime', 'c7 datetime') 'formats: dates and numbers with decimals, whole numbers none'
+    Assert-Equal @($table['rows'][0]['c1'], $table['rows'][0]['c2'], $table['rows'][0]['c3'],$table['rows'][0]['c4']) @('a', 10, '2026-12-25 14:30:00', '1, 2') 'values of the first row'
     Assert-Equal @($table['rows'][1]['c1'], $table['rows'][1]['c2'], $table['rows'][1]['c5'], $table['rows'][1]['c6']) @('b', 9.5, '@{k=v}', '9223372036854775807') 'values of the second row'
     Assert-Equal @($table['rows'].Count, $table['rows'][2]['nr'], $table['rows'][2]['c1'], $table['total'], $table['omitted'].Count) @(3, 3, 'objects.ps1', 4, 0) 'no more rows than asked for, and the number of all'
     $lines = @($script:app.Get('jobs.objects.log') | ForEach-Object { "$($_['line'])".Trim() } | Where-Object { $_ })

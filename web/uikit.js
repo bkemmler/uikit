@@ -209,7 +209,7 @@ async function notify(msg) {
   await customElements.whenDefined('wa-toast');
   const variant = { info: 'brand', success: 'success', warning: 'warning', error: 'danger' }[msg.level] ?? 'neutral';
   const seconds = msg.timeout ?? (msg.level === 'error' ? 0 : 4);
-  toasts.create(core.text(String(msg.text), ctx?.i18n ?? {}, ctx?.state ?? {}), { variant, duration: seconds * 1000 });
+  toasts.create(core.text(String(msg.text), ctx?.i18n ?? {}, ctx?.state ?? {}, ctx?.region), { variant, duration: seconds * 1000 });
 }
 
 // --- building ------------------------------------------------------------
@@ -222,7 +222,7 @@ function build(init) {
   const start = performance.now();
   diagnostics.number(init.template.root);
   ctx?.cleanup.forEach((f) => f());
-  ctx = { init, state: init.state, i18n: init.i18n ?? {}, watchers: [], tables: {}, navs: {}, cleanup: [], after: [], dialogs: [], charts: new Set(), prints: new Set() };
+  ctx = { init, state: init.state, i18n: init.i18n ?? {}, region: core.region(init.region ?? navigator.language), watchers: [], tables: {}, navs: {}, cleanup: [], after: [], dialogs: [], charts: new Set(), prints: new Set() };
   applyTheme(init.theme, init.mode);
   document.documentElement.lang = init.lang || 'en';
   app.replaceChildren(render(init.template.root, null));
@@ -306,7 +306,7 @@ function refresh(changed) {
   });
 }
 
-const T = (str) => core.text(String(str), ctx.i18n, ctx.state);
+const T = (str) => core.text(String(str), ctx.i18n, ctx.state, ctx.region);
 const bindText = (str, apply) => watch(core.textDeps(String(str), ctx.i18n), () => apply(T(str)));
 const read = (binding) => core.get(ctx.state, core.bindingPath(binding));
 
@@ -333,9 +333,11 @@ function event(el, name, data, it = el) {
   if (name) send({ type: 'event', name, source: el.id, data });
 }
 
-// A click on a button or menu entry `it`: save the table named by csv, send on_click, start or save the diagnostics.
+// A click on a button or menu entry `it`: save the table named by csv, send on_click (with the keys of the
+// rows that the table named by shown shows), start or save the diagnostics.
 function click(el, it, data) {
   if (it.csv) saveCsv(it.csv);
+  if (it.shown) data = { ...data, shown: shownKeys(it.shown) };
   event(el, it.on_click, data, it);
   if (it.diagnostics) diagnostics.toggle(tableSizes);
 }
@@ -350,15 +352,23 @@ function tableSizes() {
 
 const shownColumns = (table) => table.columns.filter((c) => core.cond(c.visible, ctx.state));
 // The rows of a table that pass its filter, straight from the state.
-const shownRows = (table) => core.filterRows((table.rows && read(table.rows)) ?? [], shownColumns(table), table.filter && read(table.filter), table.tree);
+const shownRows = (table) => core.filterRows((table.rows && read(table.rows)) ?? [], shownColumns(table), table.filter && read(table.filter), table.tree, ctx.region);
+
+const byId = (id, el = ctx.init.template.root) => (el.id === id ? el : (el.children ?? []).reduce((hit, child) => hit ?? byId(id, child), undefined));
+
+function shownKeys(id) {
+  const table = byId(id);
+  if (table?.type !== 'table') return [];
+  const keys = (rows) => rows.flatMap((r) => [r[table.row_key ?? 'id'], ...(table.tree ? keys(r.children ?? []) : [])]);
+  return keys(shownRows(table));
+}
 
 // From the state, so it also works for a table in a hidden tab.
 function saveCsv(id) {
-  const find = (el) => (el.id === id ? el : (el.children ?? []).reduce((hit, child) => hit ?? find(child), undefined));
-  const table = find(ctx.init.template.root);
+  const table = byId(id);
   if (table?.type !== 'table') return console.error('uikit: csv: no table', id);
   const cols = shownColumns(table);
-  const text = core.csv(shownRows(table), cols, cols.map((c) => T(c.title)), table.tree);
+  const text = core.csv(shownRows(table), cols, cols.map((c) => T(c.title)), table.tree, ctx.region);
   const href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
   const day = new Date().toLocaleDateString('sv'); // 2026-12-22, local time
   h('a', '', { href, download: `${id}_${day}.csv` }).click();
@@ -1061,7 +1071,8 @@ const ELEMENTS = {
     const rowHeight = ctx.init.theme.row_height + (lines - 1) * Math.round(ctx.init.theme.font.size * 1.4);
     if (lines > 1) node.style.setProperty('--uk-lines', lines);
     // spans, as they also go into a cell button
-    const lineCell = (cell) => h('span', 'uk-lines', { textContent: String(cell.getValue() ?? '') });
+    const shownAs = (c, v) => core.format(v, c.format, ctx.region);
+    const lineCell = (c) => (cell) => h('span', 'uk-lines', { textContent: shownAs(c, cell.getValue()) });
     const cellFormat = (c) => {
       if (c.edit === 'checkbox') {
         return (cell) => {
@@ -1075,12 +1086,12 @@ const ELEMENTS = {
           return box;
         };
       }
-      const show = c.badges ? badgeCell(c) : lines > 1 && lineCell;
-      if (!c.on_click) return show;
+      const show = c.badges ? badgeCell(c) : lines > 1 && lineCell(c);
+      if (!c.on_click) return show || ((cell) => document.createTextNode(shownAs(c, cell.getValue())));
       return (cell) => {
         if ((cell.getValue() ?? '') === '') return ''; // an empty cell is no button
         const btn = h('button', 'uk-cell-button', { type: 'button' });
-        btn.append(show ? show(cell) : String(cell.getValue() ?? ''));
+        btn.append(show ? show(cell) : shownAs(c, cell.getValue()));
         btn.setAttribute('aria-label', `${T(c.title)}: ${btn.textContent}`);
         btn.addEventListener('click', () => event(el, c.on_click, { row_key: keyOf(cell.getRow()), key: c.key }));
         return btn;
@@ -1217,7 +1228,7 @@ const ELEMENTS = {
         const tr = line('td', (c) => {
           const v = data[c.key];
           if (c.edit === 'checkbox') return v ? '☑' : '☐';
-          return c.badges ? badgeCell(c)({ getValue: () => v }) : String(v ?? '');
+          return c.badges ? badgeCell(c)({ getValue: () => v }) : shownAs(c, v);
         });
         if (el.tree && tr.firstChild) tr.firstChild.style.paddingInlineStart = `${depth(row) * 1.5 + 0.25}rem`;
         return tr;
@@ -1228,7 +1239,7 @@ const ELEMENTS = {
       box.style.flex = node.style.flex;
       box.append(table);
       if (el.paged && all.length < total) {
-        const n = (v) => v.toLocaleString(document.documentElement.lang);
+        const n = (v) => core.format(v, 'number', ctx.region);
         box.append(h('p', '', { textContent: `${n(all.length)} / ${n(total)}` }));
       }
       node.after(box);
@@ -1261,7 +1272,7 @@ const ELEMENTS = {
           headerSort: !!c.sortable,
           sorter: () => 0, // the application sorts; this only keeps the arrow in the header
           ...(lines > 1 ? { vertAlign: 'middle' } : {}),
-          ...(lines > 1 || c.badges || c.on_click || c.edit === 'checkbox' ? { formatter: cellFormat(c) } : {}),
+          ...(lines > 1 || c.badges || c.format || c.on_click || c.edit === 'checkbox' ? { formatter: cellFormat(c) } : {}),
           ...(c.on_click || c.edit ? { cssClass: c.edit === 'text' ? 'uk-live uk-edit' : 'uk-live' } : {}),
           ...(c.edit === 'text' ? { cellClick: (_e, cell) => { select(keyOf(cell.getRow())); openCell(cell.getRow(), c); } } : {}),
         })),
@@ -1322,7 +1333,7 @@ const ELEMENTS = {
     const spoken = (row) => el.columns.filter((c) => c.visible === undefined || core.cond(c.visible, ctx.state)).map((c) => {
       const v = row.getData()[c.key];
       if (c.edit === 'checkbox') return v ? T(c.title) : '';
-      return c.badges ? core.badges(v, {}).map((b) => b.text).join(' ') : String(v ?? '');
+      return c.badges ? core.badges(v, {}).map((b) => b.text).join(' ') : shownAs(c, v);
     }).filter(Boolean).join(', ');
 
     // Arrow and page keys move the selection; also from an input with navigates (ctx.navs).

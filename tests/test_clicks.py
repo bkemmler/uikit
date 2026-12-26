@@ -767,6 +767,34 @@ class ClickTest(unittest.TestCase):
         self.ff.click("wa-dropdown-item")
         self.assertEqual(self.saved_csv("far"), far)
 
+    def test_region_in_texts_table_filter_csv_and_shown_rows(self):
+        """R14.52: the application keeps its neutral values, the window writes them as the region does."""
+        table = {**self.TABLE, "filter": "{find}", "columns": [
+            {"key": "name", "title": "Name"}, {"key": "due", "title": "Due", "format": "date"}, {"key": "price", "title": "Price", "format": "number:2"}]}
+        rows = [{"id": 1, "name": "a", "due": "2026-12-26", "price": 1234.5}, {"id": 2, "name": "b", "due": "2026-01-02", "price": None},
+                {"id": 3, "name": "c", "due": "soon", "price": "7"}]
+        self.show([{"type": "text", "id": "note", "text": "{due|date} {at|time}, {sum|number}, {due}"},
+                   {"type": "button", "id": "save", "text": "Save", "csv": "t", "shown": "t", "on_click": "saved"}, self.FIND, table],
+                  {"rows": rows, "sel": None, "find": "", "due": "2026-12-26", "at": "14:05", "sum": 1234567.5})
+        cells = [uk("t", f'.tabulator-cell[tabulator-field="{key}"]') for key in ("due", "price")]
+
+        def shows(note, *columns):
+            until(lambda: self.ff.text(uk("note")) == note, f"{note}, got {self.ff.text(uk('note'))}")
+            until(lambda: [self.ff.texts(css) for css in cells] == list(columns), f"{columns}, got {[self.ff.texts(css) for css in cells]}")
+        self.app.set_region("de-DE")
+        shows("26.12.2026 14:05, 1.234.567,5, 2026-12-26", ["26.12.2026", "02.01.2026", "soon"], ["1.234,50", "", "7,00"])
+        self.app.set("find", "26.12. 1.234")  # the filter goes by what is seen
+        self.names("a")
+        self.ff.click(uk("save"))
+        self.assertEqual(self.saved_csv(), "\ufeffName;Due;Price\r\na;26.12.2026;1234,50\r\n")
+        self.expect(("saved", {"shown": [1]}))
+        self.app.set("find", "")
+        self.app.set_region("en-US")
+        shows("12/26/2026 2:05 PM, 1,234,567.5, 2026-12-26", ["12/26/2026", "01/02/2026", "soon"], ["1,234.50", "", "7.00"])
+        self.app.set_region("iso")
+        shows("2026-12-26 14:05, 1234567.5, 2026-12-26", ["2026-12-26", "2026-01-02", "soon"], ["1234.50", "", "7.00"])
+        self.assertEqual(self.app.get("rows"), rows)
+
     # ---- table cells with a function ----
 
     CELLS = {"type": "table", "id": "t", "grow": 1, "rows": "{rows}", "selected": "{sel}", "on_select": "select",
@@ -1066,6 +1094,8 @@ class ClickTest(unittest.TestCase):
         self.show([{"type": "split", "grow": 1, "children": [tree, paged]}],
                   {"tree": [{"id": 1, "name": "root", "children": [{"id": 2, "name": "kid"}]}]}, setup)
         self.ff.find(uk("p", ".tabulator-row"))
+        self.app.set_region("en-US")
+        until(lambda: self.ff.js("return document.readyState") == "complete" and self.ff.visible(uk("p", ".tabulator-row")), "rebuilt")
         text = "\n".join(self.ff.print_pages())
         self.assertRegex(text, r"(?s)root.*Paged.*paged 99\n.*\d00 / 100,000")  # one below the other
         self.assertNotIn("kid", text)
@@ -1320,7 +1350,7 @@ class ClickTest(unittest.TestCase):
     # every word that may be in the file, apart from "<browser> <number>"
     DIAG_WORDS = set("""uikit renderer browser os window build tables inputs entries script connected init built shown elements
         table rows columns input type longest_ms t kind element no drawn_ms answer_ms kb ms code error file line
-        web Linux 0.31.0 action message rows_request connection_lost text button entry submit select patch notify
+        web Linux 0.32.0 action message rows_request connection_lost text button entry submit select patch notify
         TypeError other uikit bad_message""".split())
 
     def diagnostics(self):

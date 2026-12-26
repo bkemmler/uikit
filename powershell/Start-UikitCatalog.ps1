@@ -20,7 +20,8 @@ pwsh -NoProfile -File powershell/Start-UikitCatalog.ps1
 .EXAMPLE
 pwsh -NoProfile -File powershell/Start-UikitCatalog.ps1 -Native
 .NOTES
-Version 0.4.0
+Version 0.5.0
+0.5.0 - menu for the region of dates and numbers (region.*)
 0.4.0 - button that resets column widths, sorting and splitter position (view.reset)
 0.3.0 - check run with Start and Cancel (job.start, job.cancel) instead of job.step
 0.2.0 - editable cells in the devices table (device.edit)
@@ -89,6 +90,11 @@ try {
     $app.On('view.toggle_dark', { param($data, $app) $app.SetMode($(if ($app.Mode -eq 'dark') { 'light' } else { 'dark' })) })
     $app.On('lang.de', { param($data, $app) $app.SetLang('de') })
     $app.On('lang.en', { param($data, $app) $app.SetLang('en') })
+    $app.On('region.device', { param($data, $app) $app.SetRegion('') })
+    $app.On('region.de', { param($data, $app) $app.SetRegion('de-DE') })
+    $app.On('region.ch', { param($data, $app) $app.SetRegion('de-CH') })
+    $app.On('region.us', { param($data, $app) $app.SetRegion('en-US') })
+    $app.On('region.iso', { param($data, $app) $app.SetRegion('iso') })
     $app.On('demo.notify', { param($data, $app) $app.Notify('@msg.hello', 'info') })
     $app.On('form.save', { param($data, $app) $app.Notify('@msg.saved', 'success') })   # only arrives if all inputs are valid
     $app.On('form.delete', { param($data, $app) $app.Notify('@msg.deleted', 'warning') })

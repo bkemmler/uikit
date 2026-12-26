@@ -21,7 +21,7 @@
     "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
     "event": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$", "description": "Event name sent to the application. The template contains no logic." },
     "binding": { "type": "string", "pattern": "^\\{(\\.|\\.?[A-Za-z_][A-Za-z0-9_.]*)\\}$", "description": "Path into the application state, e.g. {filter.text}. Inside repeat, {.name} and {.} refer to the entry." },
-    "text": { "type": "string", "description": "Literal text, @key for a translation, {path} placeholders allowed in both." },
+    "text": { "type": "string", "description": "Literal text, @key for a translation, {path} placeholders allowed in both. {path|date}, |time, |datetime, |number and |number:2 show the value as the region writes it." },
     "tooltip": { "$ref": "#/$defs/text", "description": "Hint shown on hover." },
     "shortcut": {
       "type": "string",
@@ -359,6 +359,7 @@
         "tooltip": { "$ref": "#/$defs/tooltip" },
         "csv": { "$ref": "#/$defs/id", "description": "Id of a table: a click saves what the table shows (filtered rows, visible columns) as a CSV file. Not for paged tables." },
         "diagnostics": { "const": true, "description": "A click starts recording how fast the window reacts and which errors uikit has, the next one stops and saves the file. It holds no values, texts or names of the application." },
+        "shown": { "$ref": "#/$defs/id", "description": "Id of a table: on_click brings the row_key values of the rows its filter shows as shown. Not for paged tables." },
         "on_click": { "$ref": "#/$defs/event" }
       }
     },
@@ -431,6 +432,10 @@
               "width": { "type": "integer", "minimum": 20, "description": "Pixels. Without it the column shares the free space; in the web it is then at least 100 wide and the table scrolls sideways." },
               "align": { "enum": ["start", "center", "end"] },
               "sortable": { "type": "boolean" },
+              "format": {
+                "enum": ["date", "time", "datetime", "number", "number:0", "number:1", "number:2", "number:3", "number:4", "number:5", "number:6"],
+                "description": "Shows the values as the region writes them; number:2 always has two decimal places. The rows keep neutral values such as 2026-12-26 and 1234.5. Not with badges or edit."
+              },
               "visible": { "$ref": "#/$defs/condition", "description": "Shows or hides the column." },
               "badges": {
                 "description": "Cell value -> colour, or a binding to such an object in the state. Colours: neutral, primary, success, warning, danger or #rrggbb. The cell is shown as a badge; a list cell gives one badge per entry, values without an entry and invalid colours from the state are neutral.",

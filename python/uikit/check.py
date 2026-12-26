@@ -33,7 +33,9 @@ SCHEMA_DIR = ROOT / "schema"
 IGNORED = {"$schema", "$id", "title", "description", "$defs", "x-target"}
 CHECKED = {"$ref", "type", "const", "enum", "pattern", "minimum", "maximum", "required",
            "properties", "additionalProperties", "items", "minItems", "maxItems", "anyOf", "oneOf"}
-PLACEHOLDER = re.compile(r"\{!?([A-Za-z_][A-Za-z0-9_.]*)\}")
+FORMAT = r"(?:date|time|datetime|number(?::[0-6])?)"
+PLACEHOLDER = re.compile(r"\{!?([A-Za-z_][A-Za-z0-9_.]*)(?:\|" + FORMAT + r")?\}")
+UNKNOWN_FORMAT = re.compile(r"\{!?\.?[A-Za-z0-9_.]*\|(?!" + FORMAT + r"\})[^{}]*\}")
 WINDOW_ONLY = {"menu", "toolbar", "statusbar", "dialog", "tray"}
 BROWSER_KEYS = {"Ctrl+N", "Ctrl+T", "Ctrl+W", "Ctrl+Tab"}  # the browser never hands them to the page
 # shortcut: nothing that needs a unique id or keeps own state (table, tabs, dialog); widen when an app needs it
@@ -255,6 +257,9 @@ def check_template(doc: dict[str, Any], base_dir: Path, schema: dict[str, Any], 
                 for key in ("badges", "on_click"):
                     if "edit" in col and key in col:
                         errs.append(f"{path}.columns[{i}]: edit and {key} do not go together")
+                for key in ("badges", "edit"):
+                    if "format" in col and key in col:
+                        errs.append(f"{path}.columns[{i}]: format and {key} do not go together")
         if kind == "input" and el.get("secret"):
             if "id" not in el:
                 errs.append(f"{path}: a secret input needs an id")
@@ -288,15 +293,15 @@ def check_template(doc: dict[str, Any], base_dir: Path, schema: dict[str, Any], 
         if "navigates" in el:
             navigates.append((path, el["navigates"]))
         entries = [n for _k, n in walk([el.get("items"), el.get("context_menu")]) if isinstance(n, dict)]
-        exports += [(path, n["csv"]) for n in [el, *entries] if "csv" in n]
+        exports += [(path, key, n[key]) for n in [el, *entries] for key in ("csv", "shown") if key in n]
         if target == "native" and kind in web_only:
             errs.append(f"{path}: {kind} is web only" + (f" (id '{el['id']}')" if "id" in el else ""))
     for path, target in navigates:
         if target not in tables:
             errs.append(f"{path}: navigates '{target}' is not the id of a table")
-    for path, target in exports:
+    for path, key, target in exports:
         if target not in exportable:
-            errs.append(f"{path}: csv '{target}' is not the id of a table with rows outside repeat")
+            errs.append(f"{path}: {key} '{target}' is not the id of a table with rows outside repeat")
 
     # texts: everything except regular expressions of inputs and view, whose path is empty until the user changes something
     texts = [v for k, v in walk(doc["root"]) if isinstance(v, str) and k not in ("pattern", "view")]
@@ -326,6 +331,10 @@ def check_template(doc: dict[str, Any], base_dir: Path, schema: dict[str, Any], 
                 errs.append(f"i18n.{lang}: key '{key}' is missing in {rel}")
             else:
                 texts.append(table[key])
+
+    # shown as it is written, so a text may hold it on purpose
+    for bad in sorted({m for t in texts for m in UNKNOWN_FORMAT.findall(t)}):
+        errs.append(f"warning: {bad} is no known format (date, time, datetime, number, number:0 to number:6) and stays as it is")
 
     if state is not None:
         for t in texts:

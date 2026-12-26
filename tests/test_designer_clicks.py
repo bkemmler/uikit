@@ -347,6 +347,10 @@ class DesignerClickTest(unittest.TestCase):
         for value in ("de", ""):
             self.ff.js("const s = document.getElementById('lang'); s.value = arguments[0]; s.dispatchEvent(new Event('change'))", value)
             until(lambda: (self.d.preview.lang or "") == value, f"language {value!r}")
+        self.assertIn("de-CH", self.ff.js("return [...document.getElementById('region').options].map((o) => o.value)"))
+        for value in ("de-CH", ""):
+            self.ff.js("const s = document.getElementById('region'); s.value = arguments[0]; s.dispatchEvent(new Event('change'))", value)
+            until(lambda: (self.d.preview.region or "") == value, f"region {value!r}")
 
     # ---- start page, start script ----
 
@@ -532,7 +536,8 @@ class DesignerClickTest(unittest.TestCase):
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder, True)
         folder.joinpath("list.ps1").write_text(
-            "foreach ($n in 'a1', 'a2', 'b1') { [pscustomobject]@{ Url = $n } }", encoding="utf-8")
+            "foreach ($n in 'a1', 'a2', 'b1') { [pscustomobject]@{ Url = $n; Seen = [datetime]($n[0] -eq 'a' ? '2026-12-26 14:05:09' : '2026-01-02') } }",
+            encoding="utf-8")
         folder.joinpath("set.ps1").write_text(
             "param([Parameter(Mandatory)][string]$Url, [switch]$DebugMode)\nif ($Url -eq 'a2') { throw 'no' }", encoding="utf-8")
         self.d = designer_app.Designer(folder)
@@ -553,7 +558,9 @@ class DesignerClickTest(unittest.TestCase):
         self.ready()
 
         self.ff.call("WebDriver:SwitchToFrame", {"id": None})
-        proc = subprocess.Popen([shutil.which("pwsh"), "-NoProfile", "-File", str(folder / "Start-List.ps1"), "-NoBrowser",
+        start = folder / "Start-List.ps1"
+        start.write_text(start.read_text(encoding="utf-8").replace("= New-UikitApp ", "= New-UikitApp -Region de-DE "), encoding="utf-8")
+        proc = subprocess.Popen([shutil.which("pwsh"), "-NoProfile", "-File", str(start), "-NoBrowser",
                                  "-LogPath", str(folder / "x.log")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")
         self.addCleanup(proc.stdout.close)
         self.addCleanup(proc.wait)
@@ -582,7 +589,8 @@ class DesignerClickTest(unittest.TestCase):
         self.ff.click(".tabulator-row:nth-child(3) .tabulator-cell[tabulator-field=tick] input")
         shows("1 of 3 ticked")
         self.ff.click("wa-tab-group wa-input")
-        self.ff.type("a")
+        self.assertEqual(cells("c2"), ["26.12.2026 14:05"] * 2 + ["02.01.2026 00:00"])
+        self.ff.type("26.12")  # what is seen, not the neutral value the script has
         until(lambda: cells("c1") == ["a1", "a2"], "the filter")
         click("wa-button", "Tick shown")
         shows("3 of 3 ticked")

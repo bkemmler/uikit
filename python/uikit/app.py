@@ -83,6 +83,13 @@ def _read_icon(path):
     return data, width
 
 
+def _region(code):
+    """The region code, None for none; ValueError if it is no code such as "de-DE"."""
+    if code and not re.fullmatch(r"iso|[a-z]{2,3}(-[A-Z]{2})?", code):
+        raise ValueError(f"region must be a code such as 'de-DE' or 'iso', not {code!r}")
+    return code or None
+
+
 def _is_me(path):
     """me.* is the state of one user (login option or user_header), the rest is shared."""
     return path == "me" or path.startswith("me.")
@@ -340,6 +347,8 @@ class App:
     theme     path of a theme file; default: themes/default.theme.json
     mode      "light", "dark" or "system"
     lang      fixed language code; default: what the renderer asks for, else default_lang
+    region    fixed region for dates and numbers with a format, e.g. "de-DE" or "iso"; default: the one
+              of the user's browser or system
     renderer  "web" (browser) or "native" (run() opens the native display program instead);
               fixed per project. "native" refuses templates with web-only elements.
     doc       use this template (dict) instead of reading the file; language files are
@@ -369,7 +378,8 @@ class App:
                  token: bool = True, renderer: str = "web", doc: dict[str, Any] | None = None,
                  users: StrPath | Callable[[str, str], bool] | None = None,
                  tls: tuple[StrPath, StrPath] | None = None, session_idle: float = 8 * 3600,
-                 user_header: str | None = None, trust_proxy: bool = False, icon: StrPath | None = None) -> None:
+                 user_header: str | None = None, trust_proxy: bool = False, icon: StrPath | None = None,
+                 region: str | None = None) -> None:
         if renderer not in ("web", "native"):
             raise ValueError(f"renderer must be 'web' or 'native', not {renderer!r}")
         if renderer == "native" and (users or tls or user_header):
@@ -386,7 +396,7 @@ class App:
         self.template_path = Path(template)
         self.theme_path = Path(theme) if theme else DEFAULT_THEME
         self.state = state if state is not None else {}
-        self.mode, self.lang = mode, lang
+        self.mode, self.lang, self.region = mode, lang, _region(region)
         self.host, self.port = host, port
         self.tls = tls
         self.frame_ancestors = "'self'"  # who may show the page in a frame, as in Content-Security-Policy
@@ -401,7 +411,7 @@ class App:
         if not token and not self.login and not user_header and host in LOCAL_HOSTS:
             log.warning("running without access token on %s", host)
         self._multi = bool(self.login or user_header)
-        self._mine, self._langs = {}, {}  # per user: {"me": state}, language
+        self._mine, self._langs, self._regions = {}, {}, {}  # per user: {"me": state}, language, region
         self._links: dict[str | None, dict[str, str]] = {}  # per user (None without login): what the address shows
         self._handlers, self._rows, self._routes, self._downloads = {}, {}, {}, {}
         self._conns = set()
@@ -452,8 +462,10 @@ class App:
         state = self.state
         if conn.user:
             state = {**self.state, "me": self._store(conn.user)["me"], "uikit": {"user": conn.user}}
+        region = self._regions.get(conn.user, self.region)
         return {"type": "init", "protocol": PROTOCOL, "template": self.template, "theme": self.theme,
-                "mode": self.mode, "lang": lang, "i18n": self.i18n.get(lang, {}), "state": state}
+                "mode": self.mode, "lang": lang, **({"region": region} if region else {}),
+                "i18n": self.i18n.get(lang, {}), "state": state}
 
     def _reinit(self, conns=None):
         with self._lock:
@@ -471,6 +483,21 @@ class App:
         else:
             self._langs[user] = lang
         with self._lock:
+            self._reinit(self._user_conns())
+
+    def set_region(self, region: str | None) -> None:
+        """Show dates and numbers with a format as this region writes them, e.g. "de-CH" or "iso";
+        None: as the user's browser or system says. For whom: as set_lang. A region without
+        formats of its own (web/regions.js) is shown like "iso"."""
+        region = _region(region)
+        user = getattr(self._local, "user", None)
+        with self._lock:
+            if region == (self.region if user is None else self._regions.get(user, self.region)):
+                return  # so it may be called with the stored choice on every uikit.connect
+            if user is None:
+                self.region = region
+            else:
+                self._regions[user] = region
             self._reinit(self._user_conns())
 
     def set_mode(self, mode: str) -> None:

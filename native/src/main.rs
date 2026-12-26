@@ -366,16 +366,16 @@ fn image_box(natural: egui::Vec2, width: Option<f32>, height: Option<f32>, cover
 /// Menu entries with their texts, `enabled` and `checked` worked out, for a table's `context_menu`
 /// (the rows are drawn while the table holds `self`) and the tray. Hidden entries are left out, as
 /// in the main menu.
-fn context_items(items: &[J], i18n: &J, state: &J) -> Vec<J> {
+fn context_items(items: &[J], i18n: &J, state: &J, region: &J) -> Vec<J> {
     items
         .iter()
         .filter(|it| it["separator"] == true || rules::cond(it.get("visible"), state))
         .map(|it| match it["items"].as_array() {
             _ if it["separator"] == true => json!({"separator": true}),
-            Some(sub) => json!({"text": rules::text(it["text"].as_str().unwrap_or(""), i18n, state), "items": context_items(sub, i18n, state)}),
+            Some(sub) => json!({"text": rules::text(it["text"].as_str().unwrap_or(""), i18n, state, region), "items": context_items(sub, i18n, state, region)}),
             None => {
                 let mut entry = json!({
-                    "text": rules::text(it["text"].as_str().unwrap_or(""), i18n, state),
+                    "text": rules::text(it["text"].as_str().unwrap_or(""), i18n, state, region),
                     "enabled": rules::cond(it.get("enabled"), state),
                     "on_click": it["on_click"],
                 });
@@ -823,6 +823,8 @@ struct Rt {
     state: J,
     i18n: J,
     lang: String,
+    /// How dates and numbers are written (R14.52).
+    region: &'static J,
     title: String,
     /// Text of each input as typed, and what was last taken from or written to the state.
     text: HashMap<usize, String>,
@@ -906,6 +908,7 @@ impl Rt {
             state: J::Null,
             i18n: J::Null,
             lang: String::new(),
+            region: rules::region(""),
             title: String::new(),
             text: HashMap::new(),
             shown: HashMap::new(),
@@ -955,7 +958,7 @@ impl Rt {
     }
 
     fn txt(&self, v: &J) -> String {
-        v.as_str().map(|s| rules::text(s, &self.i18n, &self.state)).unwrap_or_default()
+        v.as_str().map(|s| rules::text(s, &self.i18n, &self.state, self.region)).unwrap_or_default()
     }
 
     /// Adds the element's `tooltip`, if it has one.
@@ -1101,9 +1104,12 @@ impl Rt {
         }
     }
 
-    /// A click on a button or menu entry `item`: saves the table named by `csv`, sends `on_click`,
-    /// starts or saves the diagnostics.
-    fn act(&mut self, item: &J, source: &J, data: Option<J>, nodes: &[Node]) {
+    /// A click on a button or menu entry `item`: saves the table named by `csv`, sends `on_click` (with
+    /// the keys of the rows that the table named by `shown` shows), starts or saves the diagnostics.
+    fn act(&mut self, item: &J, source: &J, mut data: Option<J>, nodes: &[Node]) {
+        if let Some(id) = item["shown"].as_str() {
+            data.get_or_insert_with(|| json!({}))["shown"] = self.shown_keys(id, nodes).into();
+        }
         self.diag.used(item["type"].as_str().unwrap_or("entry"), &item["_no"], false);
         if let Some(id) = item["csv"].as_str() {
             self.save_csv(id, nodes);
@@ -1144,13 +1150,19 @@ impl Rt {
         self.diag.file(&tables)
     }
 
+    fn shown_keys(&self, id: &str, nodes: &[Node]) -> Vec<J> {
+        let Some(n) = nodes.iter().position(|b| b.el["type"] == "table" && b.el["id"] == id) else { return Vec::new() };
+        let el = &nodes[n].el;
+        self.listed(n, el, true).iter().map(|row| row[row_key(el)].clone()).collect()
+    }
+
     /// The CSV file of a table (R14.13), from the state, so it also works for a table in a hidden tab.
     fn csv(&self, id: &str, nodes: &[Node]) -> Option<String> {
         let n = nodes.iter().position(|b| b.el["type"] == "table" && b.el["id"] == id)?;
         let el = &nodes[n].el;
         let columns = self.columns(el);
         let titles: Vec<String> = columns.iter().map(|c| self.txt(&c["title"])).collect();
-        Some(rules::csv(&self.listed(n, el, true), &columns, &titles))
+        Some(rules::csv(&self.listed(n, el, true), &columns, &titles, self.region))
     }
 
     fn save_csv(&mut self, id: &str, nodes: &[Node]) {
@@ -1202,7 +1214,7 @@ impl Rt {
             .and_then(|p| rules::get(&self.state, &p).and_then(J::as_array).cloned())
             .unwrap_or_default();
         let tree = el["tree"] == true;
-        let rows = rules::filter_rows(rows, &self.columns(el), &self.words(el), tree);
+        let rows = rules::filter_rows(rows, &self.columns(el), &self.words(el), tree, self.region);
         let mut out = Vec::new();
         let none = HashSet::new();
         let open = match (tree, all) {
@@ -1250,7 +1262,7 @@ impl Rt {
         let ok = off("visible") || off("enabled") || rules::valid(el, &rules::typed(el, &text));
         let message = match (ok, el["message"].as_str()) {
             (true, _) => String::new(),
-            (false, Some(m)) => rules::text(m, &self.i18n, &self.state),
+            (false, Some(m)) => rules::text(m, &self.i18n, &self.state, self.region),
             (false, None) if self.lang == "de" => "Ungültiger Wert".to_string(),
             (false, None) => "Invalid value".to_string(),
         };
@@ -1325,7 +1337,7 @@ impl Rt {
             match c.get("badges") {
                 _ if c["edit"] == "checkbox" => if rules::truthy(value) { self.txt(&c["title"]) } else { String::new() },
                 Some(map) => badges(value, map).into_iter().map(|(text, _)| text).collect::<Vec<_>>().join(" "),
-                None => rules::show(value),
+                None => rules::format(value, c["format"].as_str(), self.region, true),
             }
         });
         cells.filter(|text| !text.is_empty()).collect::<Vec<_>>().join(", ")
@@ -1486,7 +1498,7 @@ impl Rt {
                 "on_click": n.el["on_click"],
                 "icon": self.txt(&n.el["icon"]),
                 "tooltip": self.txt(&n.el["tooltip"]),
-                "items": context_items(n.el["items"].as_array().map(Vec::as_slice).unwrap_or(&[]), &self.i18n, &self.state),
+                "items": context_items(n.el["items"].as_array().map(Vec::as_slice).unwrap_or(&[]), &self.i18n, &self.state, self.region),
             })
         });
         if model == self.tray {
@@ -1554,6 +1566,7 @@ impl Rt {
         self.state = init["state"].clone();
         self.i18n = init["i18n"].clone();
         self.lang = init["lang"].as_str().unwrap_or("en").to_string();
+        self.region = init["region"].as_str().map_or_else(|| rules::region(&device_region()), rules::region);
         // shortcut: a new init (language, light/dark) forgets typed text and table settings
         // without a `view`, upgrade if users lose input on a language switch.
         for map in [&mut self.text, &mut self.shown, &mut self.errors] {
@@ -2340,7 +2353,7 @@ impl Rt {
         list.iter()
             .map(|o| {
                 let label = if o["label"].is_null() { rules::show(o.get("value")) } else { rules::show(o.get("label")) };
-                (o["value"].clone(), rules::text(&label, &self.i18n, &self.state))
+                (o["value"].clone(), rules::text(&label, &self.i18n, &self.state, self.region))
             })
             .collect()
     }
@@ -2584,7 +2597,8 @@ impl Rt {
         };
         // a page key moves one row less than fit, as in the web
         self.pages.insert(n, ((body / row_height) as i64 - 1).max(1));
-        let context = context_items(el["context_menu"].as_array().map(Vec::as_slice).unwrap_or(&[]), &self.i18n, &self.state);
+        let region = self.region;
+        let context = context_items(el["context_menu"].as_array().map(Vec::as_slice).unwrap_or(&[]), &self.i18n, &self.state, region);
         let filtering = !self.words(el).is_empty();
         // the table as a whole is one Tab stop and has the keys; its rows are none
         let size = egui::vec2(ui.available_width(), header + ui.spacing().item_spacing.y + body);
@@ -2666,7 +2680,7 @@ impl Rt {
                             }
                             let edit = editing.as_deref_mut().filter(|e| c["key"] == e.column.as_str() && rules::same(&data[key], &e.row));
                             if !(tree && ci == 0) {
-                                if let Some(value) = cell(ui, c, &titles[ci], &data, &palette, lines, edit) {
+                                if let Some(value) = cell(ui, c, &titles[ci], &data, &palette, lines, region, edit) {
                                     used = Some((i, ci, value));
                                 }
                                 return;
@@ -2683,7 +2697,7 @@ impl Rt {
                                 } else {
                                     ui.add_space(16.0);
                                 }
-                                if let Some(value) = cell(ui, c, &titles[ci], &data, &palette, lines, edit) {
+                                if let Some(value) = cell(ui, c, &titles[ci], &data, &palette, lines, region, edit) {
                                     used = Some((i, ci, value));
                                 }
                             });
@@ -2920,6 +2934,39 @@ fn inline(ui: &mut egui::Ui, parts: &[rules::Part], heading: Option<f32>) {
     }
 }
 
+/// The region set in the system, as "de-DE"; empty if there is none (R14.52).
+#[cfg(windows)]
+fn device_region() -> String {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetUserDefaultLocaleName(name: *mut u16, size: i32) -> i32;
+    }
+    let mut name = [0u16; 85]; // LOCALE_NAME_MAX_LENGTH
+    // SAFETY: the function writes at most `size` characters into the buffer
+    let size = unsafe { GetUserDefaultLocaleName(name.as_mut_ptr(), name.len() as i32) }; // with the closing 0
+    String::from_utf16_lossy(&name[..(size.max(1) - 1) as usize])
+}
+
+#[cfg(not(windows))]
+fn device_region() -> String {
+    // a program started from the Finder has none of the variables
+    #[cfg(target_os = "macos")]
+    {
+        let read = std::process::Command::new("defaults").args(["read", "-g", "AppleLocale"]).output();
+        if let Some(out) = read.ok().filter(|out| out.status.success()) {
+            return region_code(&String::from_utf8_lossy(&out.stdout));
+        }
+    }
+    let set = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    region_code(&set("LC_ALL").or_else(|| set("LC_TIME")).or_else(|| set("LANG")).unwrap_or_default())
+}
+
+/// "de_DE.UTF-8", "de_DE@euro" -> "de-DE"
+#[cfg(not(windows))]
+fn region_code(locale: &str) -> String {
+    locale.trim().split(['.', '@']).next().unwrap_or("").replace('_', "-")
+}
+
 /// The day the date picker opens on: the field's ISO date, or today if it is empty or invalid (R3.55).
 fn picker_date(text: &str) -> jiff::civil::Date {
     text.trim().parse().unwrap_or_else(|_| jiff::ZonedDateTime::now().date())
@@ -2978,7 +3025,8 @@ fn color_button(ui: &mut egui::Ui, label: Option<&str>, text: &mut String) -> eg
 
 /// One table cell: plain text, marks (badges), a checkbox, a button or the open field, aligned as
 /// the column says. Some when its checkbox (the new value) or button (null) was used.
-fn cell(ui: &mut egui::Ui, column: &J, title: &str, data: &J, palette: &J, lines: usize, edit: Option<&mut Edit>) -> Option<J> {
+#[allow(clippy::too_many_arguments)] // drawn while the table holds parts of `Rt`
+fn cell(ui: &mut egui::Ui, column: &J, title: &str, data: &J, palette: &J, lines: usize, region: &J, edit: Option<&mut Edit>) -> Option<J> {
     let key = column["key"].as_str().unwrap_or("");
     if let Some(e) = edit {
         edit_cell(ui, title, e);
@@ -3033,7 +3081,7 @@ fn cell(ui: &mut egui::Ui, column: &J, title: &str, data: &J, palette: &J, lines
             }
         }
         None => {
-            let text = rules::show(data.get(key));
+            let text = rules::format(data.get(key), column["format"].as_str(), region, true);
             if lines > 1 {
                 let mut format = egui::TextFormat::simple(egui::TextStyle::Body.resolve(ui.style()), egui::Color32::PLACEHOLDER);
                 if button {
@@ -3512,7 +3560,7 @@ mod tests {
             {"text": "More", "items": [{"text": "Sub", "on_click": "sub"}]},
             {"text": "Dark", "on_click": "dark", "checked": "{!on}", "csv": "devices"}
         ]);
-        let got = context_items(items.as_array().unwrap(), &J::Null, &state);
+        let got = context_items(items.as_array().unwrap(), &J::Null, &state, rules::region(""));
         assert_eq!(got.len(), 5); // "Gone" is hidden
         assert_eq!(got[0], json!({"text": "Open", "enabled": true, "on_click": "open"}));
         assert_eq!(got[1], json!({"separator": true}));
@@ -3750,6 +3798,14 @@ mod tests {
         assert_eq!(picker_date(""), today);
         assert_eq!(picker_date("2024-02-30"), today);
         assert_eq!(picker_date("morgen"), today);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn region_code_of_a_locale() {
+        for (locale, code) in [("de_DE.UTF-8", "de-DE"), ("de_AT@euro", "de-AT"), ("en_DE\n", "en-DE"), ("C", "C"), ("", "")] {
+            assert_eq!(region_code(locale), code);
+        }
     }
 
     #[test]
@@ -4185,6 +4241,9 @@ mod tests {
         assert_eq!(h.state().state["sel"], 2);
         assert_eq!(h.state().csv("devices", &nodes).unwrap(), "\u{feff}Name;No\r\nattic;13\r\noffice;10\r\nprinter;12\r\nzebra;11\r\n");
         assert!(h.state().csv("nothing", &nodes).is_none());
+        patch(&mut h, "find", json!("zeb"));
+        assert_eq!(h.state().shown_keys("devices", &nodes), [1, 2]);
+        assert!(h.state().shown_keys("nothing", &nodes).is_empty());
     }
 
     /// R14.39: the rows are kept from frame to frame and worked out again after everything that changes them.
@@ -4576,7 +4635,7 @@ mod tests {
                     for (key, align, on_click) in [("name", "start", J::Null), ("long", "end", J::Null), ("go", "center", json!("go")), ("short", "center", J::Null)] {
                         ui.allocate_ui(egui::vec2(120.0, 90.0), |ui| {
                             ui.set_max_width(120.0);
-                            cell(ui, &json!({"key": key, "align": align, "on_click": on_click}), "T", &data, &J::Null, lines, None);
+                            cell(ui, &json!({"key": key, "align": align, "on_click": on_click}), "T", &data, &J::Null, lines, rules::region(""), None);
                         });
                     }
                 });

@@ -31,7 +31,7 @@ export function elements(doc) {
 // A binding inside a repeat belongs to its list: {.name} below items {people} has the full
 // name people[].name. Renaming and test data work on full names.
 
-const BINDING = /\{(!?)(\.|\.?[A-Za-z_][A-Za-z0-9_.]*)\}/g;
+const BINDING = /\{(!?)(\.|\.?[A-Za-z_][A-Za-z0-9_.]*)(\|[a-z0-9:]+)?\}/g;
 const PURE = /^\{(!?)(\.|\.?[A-Za-z_][A-Za-z0-9_.]*)\}$/;
 const LITERAL = ['type', 'pattern', 'kind', 'key', 'row_key', 'x', 'y_labels', 'eq', 'ne']; // no names in there
 const full = (name, scope) => (name === '.' ? scope : name.startsWith('.') ? scope + name : name);
@@ -52,7 +52,7 @@ function scan(value, path, scope, visit) {
     if (v && typeof v === 'object') {
       if (key !== 'data' && key !== 'badges') scan(v, at, key === 'children' ? inner(value, scope) : scope, visit);
     } else if (typeof v === 'string') {
-      const kind = key.startsWith('on_') ? 'event' : ['id', 'csv', 'navigates'].includes(key) ? 'id' : key === 'path' ? 'path' : 'bind';
+      const kind = key.startsWith('on_') ? 'event' : ['id', 'csv', 'shown', 'navigates'].includes(key) ? 'id' : key === 'path' ? 'path' : 'bind';
       visit(kind, v, at, scope);
     }
   }
@@ -63,7 +63,7 @@ function renamed(value, path, scope, rename) {
   const changes = [];
   scan(value, path, scope, (kind, text, at, here) => {
     const one = (name) => rename(kind === 'path' ? 'bind' : kind, kind === 'id' || kind === 'event' ? name : full(name, here), name, here, at);
-    const result = kind === 'bind' ? text.replace(BINDING, (_, not, name) => `{${not}${one(name)}}`) : one(text);
+    const result = kind === 'bind' ? text.replace(BINDING, (_, not, name, format = '') => `{${not}${one(name)}${format}}`) : one(text);
     if (result !== text) changes.push([at, result]);
   });
   return changes;
@@ -374,10 +374,10 @@ export function duplicate(texts, path) {
     }
     return map[kind].get(name);
   });
-  // csv and navigates may name a table outside the copy: that one is kept
+  // csv, shown and navigates may name a table outside the copy: that one is kept
   const inside = new Set(elements(root).map(({ el }) => el.id));
   for (const [at, text] of changes) {
-    if (['csv', 'navigates'].includes(at.at(-1)) && !inside.has(get(root, at))) continue;
+    if (['csv', 'shown', 'navigates'].includes(at.at(-1)) && !inside.has(get(root, at))) continue;
     get(root, at.slice(0, -1))[at.at(-1)] = text;
   }
   let { state } = texts;

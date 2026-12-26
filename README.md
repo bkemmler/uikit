@@ -86,7 +86,7 @@ after a visible change. The native display program is not pictured.
 ```
 
 - `{path}` binds to the application state (dot path). `@key` is a translated text; texts may
-  contain `{path}` placeholders.
+  contain `{path}` placeholders, also with a format: `{due|date}`, see "Dates and numbers by region".
 - `on_*` properties are event names sent to the application. Templates contain no logic.
 - `visible` / `enabled` accept `true`/`false`, `{path}`, `{!path}` or
   `{ "path": "form.kind", "eq": "server" }` (also `ne`).
@@ -201,12 +201,45 @@ selected row. Enter or leaving the field commits, Escape discards, Tab commits a
 text cell of the row. Unchanged text sends nothing, and text for a row that was deleted meanwhile
 is dropped (with `paged` the application has to check that). Checkboxes and buttons do not select the row.
 
+Dates and numbers by region (since 0.32.0):
+
+The application keeps sending neutral values, the window writes them as the chosen region does:
+
+```json
+{ "type": "text", "text": "Due {due|date}, total {sum|number:2}" },
+{ "type": "table", "rows": "{invoices}", "columns": [ { "key": "due", "title": "Due", "format": "date" } ] }
+```
+
+| Format | Value the application sends | `de-DE` | `en-US` | `iso` |
+|---|---|---|---|---|
+| `date` | `2026-12-26` or with a time | 26.12.2026 | 12/26/2026 | 2026-12-26 |
+| `time` | `14:05`, `14:05:09` or with a date | 14:05 | 2:05 PM | 14:05 |
+| `datetime` | `2026-12-26 14:05`, also with `T`, seconds and a time zone | 26.12.2026 14:05 | 12/26/2026 2:05 PM | 2026-12-26 14:05 |
+| `number` | `1234.5` | 1.234,5 | 1,234.5 | 1234.5 |
+| `number:2` (0 to 6 decimals, rounded) | `1234.5` | 1.234,50 | 1,234.50 | 1234.50 |
+
+- **Which region:** the one chosen with `set_region`, else the fixed one of the application
+  (`App(region="de-CH")`, `New-UikitApp -Region`; in Go call `SetRegion` before `Run`), else the one of the browser or
+  the system, else ISO. It is independent of the language. uikit does not remember the choice; store it
+  in the application if you want that.
+- Regions: `de-DE`, `de-AT`, `de-CH`, `fr-CH`, `it-CH`, `fr-FR`, `it-IT`, `es-ES`, `nl-NL`, `pl-PL`, `en-GB`,
+  `en-US` and `iso`, all in `web/regions.js`. A region that is not in there takes the one of the same
+  country, otherwise ISO; English without a country is ISO.
+- Without a format everything looks as before. A value that is no valid date or number appears unchanged.
+- A time with a time zone (`Z`, `+02:00`) is converted to the local time of the viewer, a plain date
+  never. Seconds are not shown.
+- Sorting goes by the value, filter and print by what is seen. The CSV file is written by region too, but
+  without thousands separators, so Excel in that region reads the numbers.
+- `format` does not go together with `badges` or `edit` in the same column. Charts are not affected.
+- An older native program does not know the formats; build it again.
+
 Filter and CSV file (2026-12-22):
 
 | Property | Where | Meaning | Native |
 |---|---|---|---|
 | `filter` | table | `{path}` to a search text, usually the `value` of an input (give it `live`, then the table follows while typing). Shows only rows in which every word occurs in some visible column, upper and lower case are the same. Searched is the text as shown; checkbox columns do not count. In a `tree` the rows above a hit stay and are open while filtering. Not with `paged`. | yes |
 | `csv` | button, menu entry, `context_menu` entry | `"<table id>"`: a click saves what the table shows as a CSV file named `<table id>_<date>.csv`. `on_click` may then be left out. Not for `paged` tables and tables in a `repeat` (the check reports it). | yes, asks where to save |
+| `shown` | button | `"<table id>"`: `on_click` brings the `row_key` values of the rows the filter shows as `shown`, e.g. to tick or delete them. Do not repeat the filter in the application: it does not know how the window writes dates and numbers. Same tables as `csv`. (since 0.32.0) | yes |
 
 ```json
 { "type": "input", "label": "Search", "value": "{ui.find}", "live": true },
@@ -527,6 +560,7 @@ app.run()                            # blocks; opens the browser
 | `route(path, methods=("GET",), public=False)` | Decorator for an own HTTP path, e.g. a health check or an API for scripts. `/api/devices/{id}` takes any text in place of `{id}` (one segment, never empty) and hands it over as `request.params["id"]`, always a string: check it yourself. The first segment must be fixed. A fixed path wins over one with placeholders, then the first registered. Each method of a path can have its own handler; the same method twice is a `ValueError`. `handler(request)` gets `method`, `path`, `params` (dict), `query` (dict of lists), `headers`, `body` (bytes), `user` (login name or `None`) and returns `(status, body)` or `(status, body, headers)`; a dict or list body becomes JSON, `str` text. Framework paths are refused (`ValueError`). `public=True`: no access check at all. Otherwise the login cookie (login option) or the access token as `Authorization: Bearer <token>` is required. |
 | `window(visible=None, focus=None, position=None, size=None, on_top=None, maximized=None)` | Native only: controls the window, only the given arguments change. `position` is `(x, y)` or `"pointer"` (at the mouse, X11 only); `size` is `(width, height)`; `maximized=True` maximizes, `False` restores (call it from a `uikit.connect` handler to start maximized); the window is kept on the screen. On Wayland `position`, `"pointer"` and `focus` have no effect (logged once). Inside a handler only the caller's window, otherwise all. Web renderers get nothing. `uikit.connect` may carry `geometry` `{x, y, width, height}` (the native program does not send it yet). |
 | `set_lang(lang)`, `set_mode(mode)`, `load(doc=None)` | Switch language or light/dark, or re-read template, theme and texts; renderers rebuild. `doc` shows a template given as dict instead of the file (used by the designer). With users, `set_lang` inside a handler switches only the caller's language. |
+| `set_region(region)` | How dates and numbers with a format are written, e.g. `"de-CH"` or `"iso"`; `None`: as each browser or system says. What is no region code is a `ValueError`. With users, a handler switches only the caller's region. |
 | `start_run(area, func)`, `cancel_run(area)` | Run `func(run)` in the background with progress, log and result in the window, or ask it to stop. See "Long runs". |
 | `start()`, `url`, `run(open_browser=True)`, `close()` | `start` serves in the background, `run` blocks until `close()` or Ctrl+C. The end of the application cancels long runs and waits up to 10 s for them. |
 
@@ -950,6 +984,7 @@ pwsh -NoProfile -File powershell/Start-UikitCatalog.ps1
 | `RefreshRows(id)`, `Notify(text[, level[, timeout]])` | As in the Python library. |
 | `NotifyDesktop(text, level, event)` | See "Messages of the desktop"; `''` as event: a click does nothing. |
 | `SetLang(lang)`, `SetMode(mode)`, `Load()`, `Load(doc)` | Switch language or light/dark, or re-read template, theme and texts. |
+| `SetRegion(region)` | How dates and numbers with a format are written, e.g. `'de-CH'` or `'iso'`; `''`: as each browser or system says. Fixed from the start: `New-UikitApp -Region`. |
 | `StartRun(area, script, params[, cancelFile[, maxRows]])`, `CancelRun(area)` | Run a script in its own process with progress, log and result in the window, or stop it. See "Long runs". |
 | `Start()`, `Url`, `Step(timeoutMs)`, `Run()`, `Run($false)`, `Close()` | `Run` blocks until `Close()` or until the native window ends; `Run($false)` prints the address instead of opening the browser. `Close` cancels long runs first. |
 
@@ -1068,7 +1103,7 @@ it (`go run ./go/catalog` in this repository). Worth knowing:
 - All methods may be called from any goroutine. Handlers of one window run one after the other;
   start a goroutine for long work.
 - `Get` returns what JSON gives: numbers are `float64`, lists `[]any`, objects `map[string]any`.
-- `Set`, `Update`, `Load`, `SetLang` and `SetMode` return an error and then change nothing, except
+- `Set`, `Update`, `Load`, `SetLang`, `SetRegion` and `SetMode` return an error and then change nothing, except
   that `Update` keeps the values it had set before a path that does not exist.
 - `Notify(level, text)` and `NotifyDesktop(level, text, event)` take the level first, unlike Python.
 - `Options.Icon` is a path inside `Template`, so embed the file too. See "Icon and installation".
@@ -1330,6 +1365,10 @@ hand or create the form again; existing files are replaced only after a question
     script changes the limit, `0` sends the objects to the log as before.
   - After an error or a cancel the rows so far stay there, marked as incomplete. The next start
     empties the table.
+  - Dates and numbers with decimals appear as the region of the viewer writes them (since 0.32.0), whole
+    numbers as they are. For a fixed region add `-Region de-DE` to `New-UikitApp` in the start script. The
+    follow-up script, `Show command` and the comparison keep the neutral values. Forms made before
+    0.32.0 stay as they are.
   - Everything the script returns is visible to everybody who has the window open, secrets too.
 - **`Show command`** (since 0.28.0) shows the call with the current values for the PowerShell console,
   to select and copy.

@@ -103,6 +103,7 @@ class CheckFunctionTest(Base):
             self.app.set("me.count", self.app.get("me.count", 0) + 1)
             self.app.notify("done")
             self.app.set_lang("de")
+            self.app.set_region("de-AT")
         self.app.on("go")(go)
         a, _ = self.connected("anna")
         b, _ = self.connected("ben")
@@ -110,10 +111,12 @@ class CheckFunctionTest(Base):
         self.assertEqual(a.recv()["ops"], [{"path": "me.count", "value": 1}])
         self.assertEqual(a.recv()["type"], "notify")
         self.assertEqual(a.recv()["lang"], "de")
+        self.assertEqual(a.recv()["region"], "de-AT")
         self.app.set("shared", 2)
         self.assertEqual(b.recv()["ops"], [{"path": "shared", "value": 2}])
         _, init = self.connected("ben")
         self.assertEqual(init["lang"], "en")  # ben's language did not change
+        self.assertNotIn("region", init)
 
     def test_refresh_rows_reaches_only_the_named_user(self):
         a1, _ = self.connected("anna")
