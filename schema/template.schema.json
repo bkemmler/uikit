@@ -249,7 +249,7 @@
         "grow": { "$ref": "#/$defs/grow" },
         "label": { "$ref": "#/$defs/text" },
         "value": { "$ref": "#/$defs/binding" },
-        "kind": { "enum": ["text", "number", "password", "date", "time", "datetime", "multiline", "color"], "description": "date: YYYY-MM-DD, time: HH:MM, datetime: YYYY-MM-DDTHH:MM (local time), color: #rrggbb as string in the state. An empty color shows black; set a start value." },
+        "kind": { "enum": ["text", "number", "password", "date", "time", "datetime", "multiline", "color"], "description": "date: YYYY-MM-DD, time: HH:MM, datetime: YYYY-MM-DDTHH:MM (local time), color: #rrggbb as string in the state. The user sees and types date, time, datetime and number as the region writes them; ISO dates always work. An empty color shows black; set a start value." },
         "align": { "enum": ["start", "center", "end"], "description": "Alignment of the text in the field, e.g. end for amounts." },
         "rows": { "type": "integer", "minimum": 1, "maximum": 30, "description": "Visible lines of a multiline input; only with kind multiline." },
         "placeholder": { "$ref": "#/$defs/text" },

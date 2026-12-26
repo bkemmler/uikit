@@ -1254,18 +1254,37 @@ impl Rt {
         (!secrets.is_empty()).then(|| json!({"secrets": secrets}))
     }
 
+    /// The value of an input in the state.
+    fn stored(&self, el: &J) -> Option<&J> {
+        rules::binding(el, "value").and_then(|p| rules::get(&self.state, &p))
+    }
+
+    /// The text an input shows for it.
+    fn entry(&self, el: &J) -> String {
+        rules::entry(el, self.stored(el), self.region)
+    }
+
+    /// The neutral value of this text; None: it is no date, time or number (R14.53).
+    fn typed(&self, el: &J, text: &str) -> Option<J> {
+        rules::typed(el, text, self.region, self.stored(el))
+    }
+
     /// Checks one input and shows or clears its message.
     fn check(&mut self, n: usize, el: &J) -> bool {
         // a field never drawn is checked with the value it would show
-        let text = self.text.get(&n).cloned().unwrap_or_else(|| rules::binding(el, "value").map(|p| rules::show(rules::get(&self.state, &p))).unwrap_or_default());
+        let text = self.text.get(&n).cloned().unwrap_or_else(|| self.entry(el));
         let off = |key: &str| el.get(key).is_some_and(|c| !rules::cond(Some(c), &self.state));
-        let ok = off("visible") || off("enabled") || rules::valid(el, &rules::typed(el, &text));
-        let message = match (ok, el["message"].as_str()) {
+        let value = self.typed(el, &text);
+        let ok = off("visible") || off("enabled") || value.as_ref().is_some_and(|v| rules::valid(el, v));
+        let mut message = match (ok, el["message"].as_str()) {
             (true, _) => String::new(),
             (false, Some(m)) => rules::text(m, &self.i18n, &self.state, self.region),
             (false, None) if self.lang == "de" => "Ungültiger Wert".to_string(),
             (false, None) => "Invalid value".to_string(),
         };
+        if let (false, None, Some(kind)) = (ok, value, rules::regional(el)) {
+            message.push_str(&format!(" ({})", rules::hint(kind, self.region, self.lang == "de")));
+        }
         self.errors.insert(n, message);
         ok
     }
@@ -1290,12 +1309,19 @@ impl Rt {
         if self.shown.get(&n) == Some(&text) {
             return;
         }
-        let (value, shown) = match rules::typed(el, &text) {
-            // not a number: the application gets null as from the web, the field keeps the text and its message
-            J::String(_) if el["kind"] == "number" => (J::Null, String::new()),
-            value => (value, text),
+        let value = match self.typed(el, &text) {
+            Some(value) => {
+                let shown = rules::entry(el, Some(&value), self.region); // 1.2.26 becomes 01.02.2026
+                self.text.insert(n, shown.clone());
+                self.shown.insert(n, shown);
+                value
+            }
+            // not understood: the application gets nothing, as from the web, the field keeps the text and its message
+            None => {
+                self.shown.insert(n, String::new());
+                if el["kind"] == "number" { J::Null } else { json!("") }
+            }
         };
-        self.shown.insert(n, shown);
         let changed = self.change(&path, value.clone());
         self.check(n, el);
         if changed {
@@ -2233,7 +2259,7 @@ impl Rt {
     fn input(&mut self, ui: &mut egui::Ui, n: usize, nodes: &[Node]) {
         let el = &nodes[n].el;
         // the state moved on (init, patch): the field follows unless keys are waiting to be sent
-        let from_state = rules::binding(el, "value").map(|p| rules::show(rules::get(&self.state, &p))).unwrap_or_default();
+        let from_state = self.entry(el);
         if self.shown.get(&n) != Some(&from_state) && !self.edited.contains_key(&n) {
             self.text.insert(n, from_state.clone());
             self.shown.insert(n, from_state);
@@ -2241,16 +2267,9 @@ impl Rt {
         let multiline = el["kind"] == "multiline";
         let label = el.get("label").map(|l| self.txt(l));
         let mut hint = self.txt(&el["placeholder"]);
-        // shortcut: time and datetime are typed as text in the format the web renderer stores; add a
-        // picker if typing them gets in the way (date has one, R3.55)
-        if hint.is_empty() {
-            let format = match el["kind"].as_str() {
-                Some("date") => "YYYY-MM-DD",
-                Some("time") => "HH:MM",
-                Some("datetime") => "YYYY-MM-DDTHH:MM",
-                _ => "",
-            };
-            hint = format.to_string();
+        // shortcut: time and datetime are only typed; add a picker if that gets in the way (date has one, R3.55)
+        if let (true, Some(kind)) = (hint.is_empty(), rules::regional(el).filter(|k| *k != "number")) {
+            hint = rules::hint(kind, self.region, self.lang == "de");
         }
         let app_error = self.txt(&el["error"]);
         let id = ui.make_persistent_id(("input", n));
@@ -2262,7 +2281,10 @@ impl Rt {
             })
             .flatten();
         let mut text = self.text.remove(&n).unwrap_or_default();
-        let mut date = (el["kind"] == "date").then(|| picker_date(&text));
+        let mut date = (el["kind"] == "date").then(|| {
+            let day = self.typed(el, &text);
+            picker_date(&rules::format(day.as_ref(), Some("date"), rules::region("iso"), false))
+        });
         let mut picked = false;
         let is_color = el["kind"] == "color";
         let response = ui
@@ -2307,7 +2329,7 @@ impl Rt {
             .inner;
         let response = self.tip(el, response);
         if let (true, Some(date)) = (picked, date) {
-            text = date.to_string(); // ISO, as the web date field stores it
+            text = rules::entry(el, Some(&json!(date.to_string())), self.region);
         }
         self.text.insert(n, text);
         if multiline && el["on_submit"].is_string() && response.has_focus() {
@@ -3149,7 +3171,16 @@ impl eframe::App for Rt {
         // live inputs: the typed text is sent 150 ms after the last key
         let due: Vec<usize> = self.edited.iter().filter(|(_, at)| at.elapsed() >= LIVE).map(|(n, _)| *n).collect();
         for n in due {
-            self.commit(n, &nodes[n].el);
+            let el = &nodes[n].el;
+            // 26.12.20 on the way to 2026 is a date too: such a field waits until the text is written out
+            let done = self.text.get(&n).is_none_or(|text| {
+                rules::regional(el).is_none() || self.typed(el, text).is_some_and(|v| rules::entry(el, Some(&v), self.region) == *text)
+            });
+            if done {
+                self.commit(n, el);
+            } else {
+                self.edited.remove(&n);
+            }
         }
         if !self.edited.is_empty() {
             ctx.request_repaint_after(LIVE);
@@ -4144,6 +4175,7 @@ mod tests {
                 {"type": "button", "text": "Save", "on_click": "save", "validate": true}]),
             json!({"a": null}),
         );
+        h.state_mut().region = rules::region("de-DE");
         h.get_by_role(egui::Role::TextInput).click();
         h.run();
         type_in(&mut h, "12,5");
@@ -4154,8 +4186,37 @@ mod tests {
         type_in(&mut h, "x");
         click_on(&mut h, "Save");
         assert_eq!(told(&sent), [json!(["change", "a", null])], "null, and no save");
-        seen(&h, "no number");
+        seen(&h, "no number (1234,5)");
         assert!(h.state().text[&1].contains('x'), "the text stays for correcting");
+    }
+
+    /// R14.53: the field speaks the region, the application gets the neutral value.
+    #[test]
+    fn date_field_takes_the_form_of_the_region() {
+        let (mut h, sent) = shown(
+            json!([{"type": "input", "id": "a", "label": "Due", "value": "{a}", "kind": "date"},
+                {"type": "button", "text": "Save", "on_click": "save", "validate": true}]),
+            json!({"a": ""}),
+        );
+        h.state_mut().region = rules::region("de-DE");
+        h.get_by_role(egui::Role::TextInput).click();
+        h.run();
+        type_in(&mut h, "1.2.26");
+        click_on(&mut h, "Save");
+        assert_eq!(told(&sent), [json!(["change", "a", "2026-02-01"]), json!(["save", null])]);
+        assert_eq!(h.state().text[&1], "01.02.2026");
+        patch(&mut h, "a", json!("2026-12-26"));
+        h.run();
+        assert_eq!(h.state().text[&1], "26.12.2026");
+        h.state_mut().region = rules::region("en-US");
+        h.run();
+        assert_eq!(h.state().text[&1], "12/26/2026", "another region while the window is open");
+        h.get_by_role(egui::Role::TextInput).click();
+        h.run();
+        type_in(&mut h, "x");
+        click_on(&mut h, "Save");
+        assert_eq!(told(&sent), [json!(["change", "a", ""])], "nothing instead of the text, and no save");
+        seen(&h, "Invalid value (MM/DD/YYYY)");
     }
 
     /// R14.20: saved files carry the local date; without a time zone jiff counts the days in UTC.

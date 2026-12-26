@@ -180,6 +180,22 @@ test('format: dates, times and numbers as the region writes them, the same in th
   assert.equal(core.format(1234.5, undefined, core.region('de-DE')), '1234.5');
 });
 
+test('fields take what the region writes and ISO, the value stays neutral', () => { // also read by native/src/rules.rs
+  for (const [text, kind, code, expected] of JSON.parse(readFileSync(new URL('./fields.json', import.meta.url)))) {
+    assert.equal(core.typed(kind, text, core.region(code)), expected === false ? undefined : expected, `${text} ${kind} ${code}`);
+  }
+  const de = core.region('de-DE');
+  // untouched, the value keeps what the field does not show; what is no date is not valid
+  for (const [kind, old] of [['time', '08:05:30'], ['datetime', '2026-12-26 08:05:30.5'], ['date', '2026-12-26T00:00'], ['number', 1.25]]) {
+    assert.equal(core.typed(kind, core.format(old, kind, de, ''), de, old), old);
+  }
+  assert.equal(core.typed('date', 'soon', de, 'soon'), undefined);
+  assert.equal(core.typed('datetime', '26.12.2026', de, '2026-12-26'), undefined);
+  assert.equal(core.hint('date', de, true), 'TT.MM.JJJJ');
+  assert.equal(core.hint('datetime', core.region('en-US'), false), 'MM/DD/YYYY HH:MM AM');
+  assert.equal(core.hint('number', de, true), '1234,5');
+});
+
 test('formats in texts, repeat entries, filter and csv', () => {
   const de = core.region('de-DE');
   const s = { due: '2026-12-26', price: 1234.5, list: [{ due: '2026-01-02' }] };

@@ -141,7 +141,7 @@ Additions of package E1 (2026-12-20):
 | Property | Where | Meaning | Native |
 |---|---|---|---|
 | `visible` | menu item | Hides the entry (condition, e.g. `{"path": "me.role", "eq": "admin"}`); a hidden entry's shortcut does nothing. Table `context_menu` entries too. | yes |
-| `kind: "time"`, `kind: "datetime"` | input | Value `HH:MM` or `YYYY-MM-DDTHH:MM` (local time, no zone). | text field with format hint, no picker |
+| `kind: "time"`, `kind: "datetime"` | input | Value `HH:MM` or `YYYY-MM-DDTHH:MM` (local time, no zone). The field itself speaks the region, see "Dates and numbers by region". | yes, `datetime` without a picker |
 | `variant` | stat | `neutral` (default), `primary`, `success`, `warning`, `danger` or `{path}`, so the application decides (e.g. red only while a count is above 0). Border and number take the colour; an `active` tile gets a light background of it. Unknown values show as neutral. | yes |
 | `columns` | grid | Now a maximum: on a narrow window the grid uses fewer columns (at least 10rem each). | fixed columns |
 
@@ -181,7 +181,7 @@ Additions of package E4 (2026-12-20):
 | dialog for an entry | outside the `repeat` | A `dialog` stays refused inside an entry. Put one dialog outside the list; a button in the entry sends `data.index`, the application copies the entry to e.g. `edit`, opens the dialog, and on save writes it back with `app.set("list.<i>", …)`. The catalog's Contacts card shows it (`contacts.edit`). | yes |
 | `tree` | table | `true`: rows may have `children` (a list of rows, any depth); the first column is indented and gets an open/close toggle. Rows start closed; the renderer remembers which are open across new rows as long as their `row_key` stays. `row_key` must be unique over all levels. `selected`, `on_select`, `on_activate`, `context_menu` work as before; sorting stays with the application (`on_sort`, sort the children too). Not with `paged` (the check refuses it). | yes; the toggle is a small button (▸/▾) before the first cell |
 | `richtext` | element | Native too since E4, the same markdown subset as in the web (`#`–`###`, paragraphs, `-` lists, bold, italic, code, http(s) links open in the default browser). | yes |
-| date picker | input `kind: "date"` | Native only (the web has the browser's own): a calendar button beside the text field; typing still works. It opens on the field's date, or today if the field is empty or invalid; pick a day, then **Save** (egui's picker, English labels, week starts Monday). The field gets the ISO date and sends the same `change` as typing. `time` and `datetime` have no picker. | yes |
+| date picker | input `kind: "date"` | A calendar button beside the text field; typing still works. Web: the browser's own calendar, in the browser's language, also for `datetime`. Native: egui's picker (English labels, week starts Monday); it opens on the field's date, or today if the field is empty or invalid; pick a day, then **Save**. Both send the same `change` as typing. `time` has no picker. | yes, not for `datetime` |
 
 Editable table cells (2026-12-22):
 
@@ -232,6 +232,23 @@ The application keeps sending neutral values, the window writes them as the chos
   without thousands separators, so Excel in that region reads the numbers.
 - `format` does not go together with `badges` or `edit` in the same column. Charts are not affected.
 - An older native program does not know the formats; build it again.
+
+Input fields of the kinds `date`, `time`, `datetime` and `number` follow the same region by themselves, also in
+existing applications (since 0.33.0). The application still gets `2026-12-26`, `14:05`, `2026-12-26T14:05` and `1234.5`.
+
+- **Accepted** is what the region writes and always ISO: with `de-DE` `26.12.2026`, `1.2.26` and `2026-12-26`. On
+  leaving, the field shows the full form (`01.02.2026`). Two-digit years up to 49 are 20xx, from 50 on 19xx; a region
+  whose date begins with the year wants four digits. `en-US` takes `2:05 PM` and `14:05`.
+- **Numbers** take the decimal sign of the region and its thousands separators where they belong. With `de-DE`
+  `1.234,5` is right and `1234.5` is refused, because it could mean something else. The field shows no
+  thousands separators.
+- **Anything else** is refused: the message of the field (`message` or "Invalid value") names the expected form, e.g.
+  `(DD.MM.YYYY)`. The application then gets `""`, for a number `null`, and the text stays for correcting.
+- A `live` field sends when the text is written out in full, otherwise on leaving.
+- Seconds or a time zone in the value are not shown; they stay as long as nobody changes the field.
+- In the browser these are text fields now: number fields have no up and down arrows any more. Where a browser cannot
+  open its calendar from a button (e.g. in a frame of another site), typing remains.
+- Editable table cells do not follow the region.
 
 Filter and CSV file (2026-12-22):
 
@@ -1366,7 +1383,8 @@ hand or create the form again; existing files are replaced only after a question
   - After an error or a cancel the rows so far stay there, marked as incomplete. The next start
     empties the table.
   - Dates and numbers with decimals appear as the region of the viewer writes them (since 0.32.0), whole
-    numbers as they are. For a fixed region add `-Region de-DE` to `New-UikitApp` in the start script. The
+    numbers as they are. The input fields follow the region too (since 0.33.0), also in older forms; the script
+    gets the same values as before. For a fixed region add `-Region de-DE` to `New-UikitApp` in the start script. The
     follow-up script, `Show command` and the comparison keep the neutral values. Forms made before
     0.32.0 stay as they are.
   - Everything the script returns is visible to everybody who has the window open, secrets too.

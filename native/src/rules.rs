@@ -273,22 +273,117 @@ pub fn cond(c: Option<&J>, state: &J) -> bool {
     }
 }
 
-/// Text of an input field -> its value; numbers with a decimal point or comma. A number field that
-/// does not hold a number gives the text itself, which `valid` refuses and which is never sent.
-pub fn typed(el: &J, s: &str) -> J {
-    if el["kind"] != "number" {
-        return J::String(s.to_string());
+/// The kind of an input whose text follows the region (R14.53): date, time, datetime or number.
+pub fn regional(el: &J) -> Option<&str> {
+    el["kind"].as_str().filter(|k| matches!(*k, "date" | "time" | "datetime" | "number"))
+}
+
+/// Value -> text of an input field, for those kinds as the region writes it, without separators for thousands.
+pub fn entry(el: &J, value: Option<&J>, region: &J) -> String {
+    format(value, regional(el), region, false)
+}
+
+/// As `typedDate` in web/core.js: day and month also with one digit, the year with two (50 to 99: 19xx), or ISO.
+fn typed_date(s: &str, region: &J) -> Option<String> {
+    let iso = s.len() > 4 && s.as_bytes()[..4].iter().all(u8::is_ascii_digit) && s.as_bytes()[4] == b'-';
+    let form = if iso { "YYYY-MM-DD" } else { region["date"].as_str()? };
+    let sep = form.chars().find(|c| !c.is_ascii_alphabetic())?;
+    let parts: Vec<&str> = s.split(sep).collect();
+    if parts.len() != 3 || !parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit())) {
+        return None;
     }
-    let t = s.trim();
-    if t.is_empty() {
-        J::Null
-    } else if let Ok(i) = t.parse::<i64>() {
-        J::from(i)
-    } else {
-        match t.replace(',', ".").parse::<f64>() {
-            Ok(f) if f.is_finite() => J::from(f),
-            _ => J::String(s.to_string()),
+    let at = |letter: char| form.split(sep).position(|p| p.starts_with(letter)).map(|i| parts[i]);
+    let (y, m, d) = (at('Y')?, at('M')?, at('D')?);
+    if !(1..=2).contains(&m.len()) || !(1..=2).contains(&d.len()) {
+        return None;
+    }
+    let year = match y.len() {
+        4 => y.to_string(),
+        // 26-12-26: which one is the year?
+        2 if !form.starts_with('Y') => format!("{}{y}", if y < "50" { "20" } else { "19" }),
+        _ => return None,
+    };
+    let date = format!("{year}-{m:0>2}-{d:0>2}");
+    moment(&date, jiff::tz::TimeZone::system).map(|_| date)
+}
+
+fn typed_time(s: &str, region: &J) -> Option<String> {
+    static FORM: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"^([0-9]{1,2}):([0-5][0-9])(:[0-5][0-9])?(?: ?([aApP])[mM])?$").expect("fixed pattern"));
+    let c = FORM.captures(s)?;
+    let mut hour: u8 = c[1].parse().ok()?;
+    if let Some(half) = c.get(4) {
+        if !region["time"].as_str()?.contains('A') || !(1..=12).contains(&hour) {
+            return None;
         }
+        hour = hour % 12 + if half.as_str().eq_ignore_ascii_case("p") { 12 } else { 0 };
+    }
+    (hour < 24).then(|| format!("{hour:02}:{}{}", &c[2], c.get(3).map_or("", |m| m.as_str())))
+}
+
+fn typed_number(s: &str, region: &J) -> Option<J> {
+    let same: &[char] = match region["group"].as_str().unwrap_or("") {
+        "" => &[],
+        "." => &['.'],
+        "," => &[','],
+        "\u{2019}" => &['\'', '\u{2019}'],
+        _ => &[' ', '\u{a0}', '\u{202f}'],
+    };
+    let (sign, rest) = s.strip_prefix('-').map_or(("", s), |rest| ("-", rest));
+    let decimal = region["decimal"].as_str().unwrap_or(".");
+    let (whole, part) = rest.split_once(decimal).map_or((rest, None), |(w, p)| (w, Some(p)));
+    let groups: Vec<&str> = whole.split(|c: char| same.contains(&c)).collect();
+    let digits = |t: &str| t.bytes().all(|b| b.is_ascii_digit());
+    let fits = groups.len() == 1 || ((1..=3).contains(&groups[0].len()) && groups[1..].iter().all(|g| g.len() == 3));
+    if !fits || !groups.iter().all(|g| digits(g)) || !digits(part.unwrap_or("")) || (whole.is_empty() && part.unwrap_or("").is_empty()) {
+        return None;
+    }
+    let whole = groups.concat();
+    match (part.unwrap_or(""), format!("{sign}{whole}").parse::<i64>()) {
+        ("", Ok(i)) => Some(J::from(i)),
+        (part, _) => format!("{sign}{whole}.{part}0").parse::<f64>().ok().filter(|f| f.is_finite()).map(J::from),
+    }
+}
+
+/// Text of an input field -> its neutral value, as `typed` in web/core.js; None: that is no date, time or number.
+/// `old`: the value in the state. As long as its text stands there it stays as it is, with its seconds and time zone.
+pub fn typed(el: &J, s: &str, region: &J, old: Option<&J>) -> Option<J> {
+    let Some(kind) = regional(el) else { return Some(J::String(s.to_string())) };
+    let s = s.trim();
+    if s.is_empty() {
+        return Some(if kind == "number" { J::Null } else { J::String(String::new()) });
+    }
+    if let Some(old) = old.filter(|old| entry(el, Some(old), region) == s) {
+        let fits = match (kind, moment(&show(Some(old)), jiff::tz::TimeZone::system)) {
+            ("number", _) => old.is_number(),
+            ("date", Some((Some(_), _))) | ("time", Some((_, Some(_)))) | ("datetime", Some((Some(_), Some(_)))) => true,
+            _ => false,
+        };
+        if fits {
+            return Some(old.clone());
+        }
+    }
+    match kind {
+        "number" => typed_number(s, region),
+        "date" => typed_date(s, region).map(J::String),
+        "time" => typed_time(s, region).map(J::String),
+        _ => {
+            let (date, time) = s.split_once(|c: char| c == 'T' || c.is_whitespace())?;
+            Some(J::String(format!("{}T{}", typed_date(date, region)?, typed_time(time.trim_start(), region)?)))
+        }
+    }
+}
+
+/// What the user should type, e.g. DD.MM.YYYY, as `hint` in web/core.js; `german`: TT.MM.JJJJ.
+pub fn hint(kind: &str, region: &J, german: bool) -> String {
+    let date = region["date"].as_str().unwrap_or("");
+    let date = if german { date.replace('D', "T").replace('Y', "J") } else { date.to_string() };
+    let time = if region["time"].as_str().is_some_and(|t| t.contains('A')) { "HH:MM AM" } else { "HH:MM" };
+    match kind {
+        "date" => date,
+        "time" => time.to_string(),
+        "datetime" => format!("{date} {time}"),
+        _ => number(Some(&J::from(1234.5)), None, region, false),
     }
 }
 
@@ -580,19 +675,30 @@ mod tests {
     #[test]
     fn input_values_and_validation() {
         let number = json!({"kind": "number", "min": 1, "max": 10, "required": true});
-        assert_eq!(typed(&number, "7"), json!(7));
-        assert_eq!(typed(&number, "2.5"), json!(2.5));
-        assert_eq!(typed(&number, "2,5"), json!(2.5));
-        assert_eq!(typed(&number, "1.240,50"), json!("1.240,50"));
-        assert_eq!(typed(&number, ""), J::Null);
-        assert_eq!(typed(&number, "abc"), json!("abc"));
+        let all: Vec<(String, String, String, J)> = serde_json::from_str(include_str!("../../tests/fields.json")).unwrap();
+        for (text, kind, code, expected) in all {
+            let value = typed(&json!({"kind": kind}), &text, region(&code), None);
+            let same = value.as_ref().map_or(expected == false, |v| same(v, &expected));
+            assert!(same, "{text} {kind} {code}: {value:?}");
+        }
+        // untouched, the value keeps what the field does not show; what is no date is not valid
+        let de = region("de-DE");
+        for (kind, old) in [("time", json!("08:05:30")), ("datetime", json!("2026-12-26 08:05:30.5")), ("date", json!("2026-12-26T00:00")), ("number", json!(1.25))] {
+            let el = json!({"kind": kind});
+            assert_eq!(typed(&el, &entry(&el, Some(&old), de), de, Some(&old)), Some(old.clone()));
+        }
+        assert_eq!(typed(&json!({"kind": "date"}), "soon", de, Some(&json!("soon"))), None);
+        assert_eq!(typed(&json!({"kind": "datetime"}), "26.12.2026", de, Some(&json!("2026-12-26"))), None);
+        assert_eq!(hint("date", de, true), "TT.MM.JJJJ");
+        assert_eq!(hint("datetime", region("en-US"), false), "MM/DD/YYYY HH:MM AM");
+        assert_eq!(hint("number", de, true), "1234,5");
         assert!(valid(&number, &json!(7)));
         assert!(!valid(&number, &json!(11)));
         assert!(!valid(&number, &J::Null));
         assert!(!valid(&number, &json!("abc")));
 
         let name = json!({"min_length": 2, "max_length": 4, "pattern": "^[a-z]+$"});
-        assert_eq!(typed(&name, "7"), json!("7"));
+        assert_eq!(typed(&name, "7", de, None), Some(json!("7")));
         assert!(valid(&name, &json!("")));
         assert!(valid(&name, &json!("abc")));
         assert!(!valid(&name, &json!("a")));

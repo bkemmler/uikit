@@ -110,6 +110,102 @@ class ClickTest(unittest.TestCase):
         self.expect(("go", {}))  # only this click, not the blocked one
         self.assertFalse(self.ff.visible(uk("name", ".uk-error")))
 
+    # ---- fields by region (R14.53) ----
+
+    def field(self, id):
+        return self.ff.js("return document.querySelector(arguments[0]).value ?? ''", uk(id, "wa-input"))
+
+    def enter(self, id, text):
+        """Replaces the text of a field and leaves it."""
+        self.ff.click(uk(id, "wa-input"))
+        self.ff.press("Ctrl+A")
+        self.ff.press("Delete")
+        self.ff.type(text)
+        self.ff.press("Tab")
+
+    def fields(self, state, region="de-DE", **more):
+        self.show([
+            *({"type": "input", "id": k, "label": k, "kind": k, "value": f"{{{k}}}", "on_change": k, **more} for k in ("date", "time", "datetime", "number")),
+            {"type": "button", "id": "go", "text": "Go", "on_click": "go", "validate": True}],
+            {"date": "", "time": "", "datetime": "", "number": None, **state}, setup=lambda app: app.set_region(region))
+
+    def test_fields_show_the_region_and_store_the_neutral_value(self):
+        self.fields({"date": "2026-12-26", "time": "14:05:30", "datetime": "2026-12-26T14:05", "number": 65535.5})
+        until(lambda: [self.field(k) for k in ("date", "time", "datetime", "number")]
+              == ["26.12.2026", "14:05", "26.12.2026 14:05", "65535,5"], "the region")
+        self.ff.click(uk("time", "wa-input"))
+        self.ff.press("Tab")
+        self.ff.click(uk("go"))
+        self.expect(("go", {}))  # nothing was typed: the seconds are still there
+        self.assertEqual(self.app.get("time"), "14:05:30")
+        for id, text, value, shown in (("date", "1.2.26", "2026-02-01", "01.02.2026"), ("date", "2026-03-04", "2026-03-04", "04.03.2026"),
+                                       ("time", "8:15", "08:15", "08:15"), ("datetime", "1.2.2026 8:15", "2026-02-01T08:15", "01.02.2026 08:15"),
+                                       ("number", "1.234,50", 1234.5, "1234,5"), ("number", "-3", -3, "-3")):
+            self.enter(id, text)
+            self.expect((id, {"value": value}))
+            self.assertEqual((self.app.get(id), self.field(id)), (value, shown))
+        self.app.set("date", "2027-01-02")
+        until(lambda: self.field("date") == "02.01.2027", "the application changes it")
+        self.app.set_region("en-US")
+        until(lambda: self.field("datetime") == "02/01/2026 8:15 AM" and self.field("date") == "01/02/2027", "another region")
+
+    def test_fields_refuse_what_they_do_not_understand(self):
+        self.fields({"number": 7})
+        self.assertEqual(self.ff.js("return document.querySelector(arguments[0]).placeholder", uk("datetime", "wa-input")), "DD.MM.YYYY HH:MM")
+        for id, text, hint in (("date", "12/26/2026", "DD.MM.YYYY"), ("time", "25:00", "HH:MM"), ("number", "1234.5", "1234,5")):
+            self.enter(id, text)
+            until(lambda: self.ff.text(uk(id, ".uk-error")) == f"Invalid value ({hint})", f"the hint at {id}")
+            self.assertEqual(self.field(id), text)  # stays for correcting
+        self.expect(("number", {"value": None}))  # the other two were empty and are
+        self.ff.click(uk("go"))
+        self.enter("date", "26.12.2026")
+        self.enter("time", "")
+        self.enter("number", "1")
+        self.expect(("date", {"value": "2026-12-26"}), ("number", {"value": 1}))
+        until(lambda: not self.ff.visible(uk("time", ".uk-error")), "an empty field is fine")
+        self.ff.click(uk("go"))
+        self.expect(("go", {}))
+
+    def test_live_fields_wait_for_the_whole_text(self):
+        self.fields({}, live=True)
+        self.ff.click(uk("date", "wa-input"))
+        for part in ("26.12.20", "26"):
+            self.ff.type(part)
+            time.sleep(0.4)
+        self.expect(("date", {"value": "2026-12-26"}))  # and not 2020 before
+        self.assertFalse(self.ff.visible(uk("date", ".uk-error")))
+
+    def test_calendar_of_the_browser(self):
+        self.fields({"date": "2026-12-26", "datetime": "2026-12-26T14:05"})
+        choose = ("const c = [...d.querySelectorAll('.days-view td, .days-view div')].find((e) => e.textContent.trim() === '15');"
+                  "for (const t of ['mousedown', 'mouseup', 'click']) c.dispatchEvent(new d.defaultView.MouseEvent(t, { bubbles: true, view: d.defaultView }));")
+        self.ff.click(uk("date", ".uk-calendar button"))
+        until(self.ff.calendar, "the calendar is open")
+        self.assertEqual(self.ff.calendar("return d.querySelector('.days-view .selection').textContent"), "26")
+        self.ff.press("Escape")
+        until(lambda: not self.ff.calendar(), "Escape closes it")
+        self.assertTrue(self.ff.js("return document.activeElement.matches('.uk-calendar button')"))
+        self.ff.press("Enter")  # by keyboard, and it does not submit the form
+        until(self.ff.calendar, "open again")
+        self.ff.calendar(choose)
+        self.expect(("date", {"value": "2026-12-15"}))
+        self.assertEqual(self.field("date"), "15.12.2026")
+        self.assertTrue(self.ff.js("return document.activeElement === document.querySelector(arguments[0])", uk("date", "wa-input")))
+        self.ff.click(uk("datetime", ".uk-calendar button"))
+        until(self.ff.calendar, "the calendar is open")
+        self.ff.calendar("const w = d.defaultView; for (const key of ['ArrowLeft', 'Enter']) "
+                         "d.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));")
+        self.expect(("datetime", {"value": "2026-12-25T14:05"}))  # the time stays
+        self.app.set("datetime", "")
+        until(lambda: self.field("datetime") == "", "empty")
+        self.ff.click(uk("datetime", ".uk-calendar button"))
+        until(self.ff.calendar, "the calendar is open")
+        self.ff.calendar(choose)
+        until(lambda: self.field("datetime").startswith("15."), "the day is there")
+        self.ff.type("9:30")  # without a time before, it is typed
+        self.ff.press("Tab")
+        until(lambda: self.app.get("datetime").endswith("-15T09:30"), "day and time")
+
     def test_secret_travels_only_with_the_click(self):
         self.show([
             {"type": "input", "id": "pin", "label": "PIN", "secret": True},
@@ -1350,7 +1446,7 @@ class ClickTest(unittest.TestCase):
     # every word that may be in the file, apart from "<browser> <number>"
     DIAG_WORDS = set("""uikit renderer browser os window build tables inputs entries script connected init built shown elements
         table rows columns input type longest_ms t kind element no drawn_ms answer_ms kb ms code error file line
-        web Linux 0.32.0 action message rows_request connection_lost text button entry submit select patch notify
+        web Linux 0.33.0 action message rows_request connection_lost text button entry submit select patch notify
         TypeError other uikit bad_message""".split())
 
     def diagnostics(self):

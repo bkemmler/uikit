@@ -62,7 +62,6 @@ function moment(raw) {
   if (Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== `${Y}-${M}-${D}`) return undefined; // 30 February
   if (!zone) return { Y, M, D, h, m };
   const t = new Date(`${Y}-${M}-${D}T${h}:${m}:00${zone.replace(/(\d\d)(\d\d)/, '$1:$2')}`);
-  const two = (n) => String(n).padStart(2, '0');
   return { Y: String(t.getFullYear()).padStart(4, '0'), M: two(t.getMonth() + 1), D: two(t.getDate()), h: two(t.getHours()), m: two(t.getMinutes()) };
 }
 
@@ -95,6 +94,62 @@ export function format(v, as, reg = REGIONS.iso, group = reg.group) {
     .replace('A', p.h < 12 ? 'AM' : 'PM');
   if (kind === 'datetime' && !date) return raw; // only a time
   return [date, time].filter(Boolean).join(' ') || raw;
+}
+
+// ---- input fields of kind date, time, datetime and number (R14.53) ----
+// The field shows format(value, kind, region, ''), the state keeps the neutral value.
+
+const two = (n) => String(n).padStart(2, '0');
+
+// As the region writes it, day and month also with one digit and the year with two (50 to 99: 19xx), or ISO.
+function typedDate(s, reg) {
+  const form = /^\d{4}-/.test(s) ? 'YYYY-MM-DD' : reg.date;
+  const sep = form.replace(/\w/g, '')[0];
+  const parts = s.split(sep);
+  const at = {};
+  form.split(sep).forEach((p, i) => { at[p[0]] = parts[i] ?? ''; });
+  if (parts.length !== 3 || !/^(\d\d)?\d\d$/.test(at.Y) || !/^\d\d?$/.test(at.M) || !/^\d\d?$/.test(at.D)) return undefined;
+  if (at.Y.length === 2 && form[0] === 'Y') return undefined; // 26-12-26: which one is the year?
+  const date = `${at.Y.length === 2 ? (at.Y < '50' ? '20' : '19') : ''}${at.Y}-${two(at.M)}-${two(at.D)}`;
+  return moment(date) && date;
+}
+
+function typedTime(s, reg) {
+  const [, h, m, sec = '', half] = /^(\d\d?):([0-5]\d)(:[0-5]\d)?(?: ?([ap])m)?$/i.exec(s) ?? [];
+  if (h === undefined || h > 23 || (half && (!reg.time.includes('A') || h < 1 || h > 12))) return undefined;
+  return `${two(half ? (h % 12) + (half.toLowerCase() === 'p' ? 12 : 0) : h)}:${m}${sec}`;
+}
+
+function typedNumber(s, reg) {
+  const group = { '': '', '.': '\\.', ',': ',', '\u2019': "['\u2019]" }[reg.group] ?? '[ \u00a0\u202f]';
+  const whole = group ? `\\d{1,3}(?:${group}\\d{3})+|\\d*` : '\\d*';
+  if (!/\d/.test(s) || !new RegExp(`^-?(?:${whole})(?:\\${reg.decimal}\\d*)?$`).test(s)) return undefined;
+  return Number((group ? s.replace(new RegExp(group, 'g'), '') : s).replace(reg.decimal, '.'));
+}
+
+// Text of the field -> neutral value; undefined: not understood. `old`: the value in the state. As long as its text
+// stands there it stays as it is, with its seconds and time zone.
+export function typed(kind, text, reg, old) {
+  const s = text.trim();
+  if (!s) return kind === 'number' ? null : '';
+  if (s === format(old, kind, reg, '')) {
+    const p = kind !== 'number' && moment(String(old));
+    if (kind === 'number' ? typeof old === 'number' : p && (kind === 'time' || p.Y) && (kind === 'date' || p.h)) return old;
+  }
+  if (kind === 'number') return typedNumber(s, reg);
+  if (kind === 'date') return typedDate(s, reg);
+  if (kind === 'time') return typedTime(s, reg);
+  const [, d, t] = /^(\S+?)(?:\s+|T)(\S.*)$/.exec(s) ?? [];
+  const [date, time] = d ? [typedDate(d, reg), typedTime(t, reg)] : [];
+  return date && time && `${date}T${time}`;
+}
+
+// What the user should type, e.g. DD.MM.YYYY; german: TT.MM.JJJJ.
+export function hint(kind, reg, german) {
+  if (kind === 'number') return format(1234.5, kind, reg, '');
+  const date = german ? reg.date.replaceAll('D', 'T').replaceAll('Y', 'J') : reg.date;
+  const time = reg.time.includes('A') ? 'HH:MM AM' : 'HH:MM';
+  return { date, time, datetime: `${date} ${time}` }[kind];
 }
 
 // Text property -> shown string.

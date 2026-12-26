@@ -8,9 +8,10 @@ import * as diagnostics from './diagnostics.js';
 const PROTOCOL = 1;
 const FORMAT = 1; // highest template format version this renderer knows
 const FATAL = ['protocol_mismatch', 'bad_token', 'template_invalid', 'web_only'];
-const MSG = navigator.language.startsWith('de')
-  ? { lost: 'Verbindung verloren, neuer Versuch …', ended: 'Sitzung beendet. Dieses Fenster kann geschlossen werden.', error: 'Fehler', invalid: 'Ungültiger Wert', embed: 'Eingebettete Seite', expanded: 'aufgeklappt', collapsed: 'zugeklappt' }
-  : { lost: 'Connection lost, retrying …', ended: 'Session ended. You can close this window.', error: 'Error', invalid: 'Invalid value', embed: 'Embedded page', expanded: 'expanded', collapsed: 'collapsed' };
+const GERMAN = navigator.language.startsWith('de');
+const MSG = GERMAN
+  ? { calendar: 'Kalender öffnen', lost: 'Verbindung verloren, neuer Versuch …', ended: 'Sitzung beendet. Dieses Fenster kann geschlossen werden.', error: 'Fehler', invalid: 'Ungültiger Wert', embed: 'Eingebettete Seite', expanded: 'aufgeklappt', collapsed: 'zugeklappt' }
+  : { calendar: 'Open calendar', lost: 'Connection lost, retrying …', ended: 'Session ended. You can close this window.', error: 'Error', invalid: 'Invalid value', embed: 'Embedded page', expanded: 'expanded', collapsed: 'collapsed' };
 
 const app = document.getElementById('app');
 const overlay = document.getElementById('overlay');
@@ -460,6 +461,31 @@ function render(el, scope) {
   return node;
 }
 
+// The browser's own calendar behind a button in the field (R14.53). It belongs to a date field that lies unseen
+// under the button; that one needs the focus, or Escape and the arrows would not reach the calendar.
+function calendar(el, current, picked) {
+  const box = h('span', 'uk-calendar', { slot: 'end' });
+  const btn = h('button', '', { type: 'button', title: MSG.calendar });
+  const day = h('input', '', { type: 'date', tabIndex: -1 });
+  for (const node of [btn, day]) node.setAttribute('aria-label', MSG.calendar);
+  if (el.enabled !== undefined) watch(core.condDeps(el.enabled), () => { btn.disabled = !core.cond(el.enabled, ctx.state); });
+  btn.addEventListener('click', () => {
+    day.value = current(); // stays empty if that is no date
+    day.focus();
+    try { day.showPicker(); } catch { box.hidden = true; } // not allowed in a frame of another site
+  });
+  // nothing of this is meant for the field around it
+  btn.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.stopPropagation(); });
+  day.addEventListener('keydown', (e) => {
+    if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+    if (e.key === 'Escape') btn.focus();
+  });
+  day.addEventListener('change', (e) => e.stopPropagation());
+  day.addEventListener('input', (e) => { e.stopPropagation(); if (day.value) picked(day.value); });
+  box.append(btn, day);
+  return box;
+}
+
 const kids = (el, parent, scope) => parent.append(...el.children.map((c) => render(c, scope)));
 
 function box(el, scope, cls) {
@@ -732,8 +758,13 @@ const ELEMENTS = {
   input(el, scope) {
     const multi = el.kind === 'multiline';
     const ctl = h(multi ? 'wa-textarea' : 'wa-input');
-    if (!multi) ctl.type = el.kind === 'datetime' ? 'datetime-local' : el.kind ?? (el.secret ? 'password' : 'text');
+    // R14.53: these are text fields in the chosen region; the browser's own ones would follow the browser
+    const kind = !el.secret && ['date', 'time', 'datetime', 'number'].includes(el.kind) ? el.kind : undefined;
+    if (!multi) ctl.type = kind ? 'text' : el.kind ?? (el.secret ? 'password' : 'text');
     else if (el.rows) ctl.rows = el.rows;
+    if (kind === 'number' && el.min >= 0) ctl.inputMode = 'decimal'; // the iPhone has no minus on that keyboard
+    const show = (v) => (kind ? core.format(v, kind, ctx.region, '') : String(v ?? ''));
+    const none = kind === 'number' ? null : '';
     if (el.align) ctl.style.setProperty('--uk-align', el.align); // uikit.css hands it to the inner field
     const error = h('div', 'uk-error', { hidden: true });
     error.setAttribute('role', 'alert');
@@ -742,19 +773,20 @@ const ELEMENTS = {
     controls.set(wrap, ctl);
     if (el.label) bindText(el.label, (v) => { ctl.label = v; });
     if (el.placeholder) bindText(el.placeholder, (v) => { ctl.placeholder = v; });
+    else if (kind && kind !== 'number') ctl.placeholder = core.hint(kind, ctx.region, GERMAN);
+    // undefined: what stands there is no date, time or number
+    const value = () => (kind ? core.typed(kind, ctl.value ?? '', ctx.region, read(el.value))
+      : el.kind === 'number' ? (ctl.value ? Number(ctl.value) : null) : ctl.value ?? ''); // number: a secret one
     if (el.secret) (scope.secrets ??= []).push({ id: el.id, ctl });
     else {
       watch([core.bindingPath(el.value)], () => {
         const v = read(el.value);
-        const s = v === undefined || v === null ? '' : String(v);
-        if (ctl.value !== s) ctl.value = s; // do not disturb the cursor
+        // typed another way (1.2.26) or not understood: the text stays while the user is at it
+        if (kind && ctl.value && (value() ?? none) === (v ?? none)) return;
+        if (ctl.value !== show(v)) ctl.value = show(v); // do not disturb the cursor
       });
     }
     if (el.on_focus) ctl.addEventListener('focus', () => event(el, el.on_focus));
-    const value = () => {
-      const s = ctl.value ?? '';
-      return el.kind === 'number' ? (s === '' ? null : Number(s)) : s;
-    };
     let own = ''; // message of the field's own validation; wins over the application's error
     const paint = () => onRelease(() => {
       const msg = own || (el.error ? T(el.error) : '');
@@ -764,8 +796,9 @@ const ELEMENTS = {
       linkError(ctl, error);
     });
     const check = () => {
-      const ok = wrap.hidden || ctl.disabled || core.valid(el, value());
-      own = ok ? '' : T(el.message ?? MSG.invalid);
+      const v = value();
+      const ok = wrap.hidden || ctl.disabled || (v !== undefined && core.valid(el, v));
+      own = ok ? '' : T(el.message ?? MSG.invalid) + (v === undefined ? ` (${core.hint(kind, ctx.region, GERMAN)})` : '');
       paint();
       return ok;
     };
@@ -773,11 +806,22 @@ const ELEMENTS = {
     scope.push(check);
     const commit = () => {
       if (el.secret) return check();
-      const v = value();
-      if (!change(el.value, v)) return;
-      check();
-      event(el, el.on_change, { value: v });
+      const known = value();
+      const v = known ?? none; // the application gets nothing instead of a text that is no date
+      const untouched = kind && (ctl.value ?? '') === show(read(el.value));
+      const changed = !untouched && change(el.value, v);
+      if (kind && known !== undefined && ctl.value !== show(v)) ctl.value = show(v); // 1.2.26 becomes 01.02.2026
+      if (changed || (kind && (ctl.value || own))) check();
+      if (changed) event(el, el.on_change, { value: v });
     };
+    if ((kind === 'date' || kind === 'datetime') && HTMLInputElement.prototype.showPicker) {
+      ctl.append(calendar(el, () => core.format(value(), 'date'), (day) => {
+        const time = kind === 'datetime' && value() ? core.format(value(), 'time', ctx.region) : '';
+        ctl.value = `${core.format(day, 'date', ctx.region)}${kind === 'datetime' ? ` ${time}` : ''}`;
+        if (kind === 'date' || time) commit(); // otherwise the time is still to be typed
+        ctl.focus();
+      }));
+    }
     if (el.suggestions && !multi) {
       // The component keeps its field in a shadow root, where a <datalist> cannot reach it: own list.
       // shortcut: the list opens inside the field's box, so a scrolling parent can clip it;
@@ -835,7 +879,9 @@ const ELEMENTS = {
     ctl.addEventListener('change', commit);
     if (el.live) {
       let timer;
-      ctl.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(commit, 150); });
+      // 26.12.20 on the way to 2026 is a date too: such a field waits until the text is written out
+      const done = () => !kind || (value() !== undefined && show(value()) === (ctl.value ?? ''));
+      ctl.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => done() && commit(), 150); });
     }
     if (el.navigates && !multi) {
       // after the suggestion list's handler: a list that is open takes the arrows first

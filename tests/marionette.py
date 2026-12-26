@@ -59,6 +59,7 @@ class Marionette:
         self.sock = None
         with self.console.open("wb") as out:
             self.process = subprocess.Popen([FIREFOX, "--headless", "--no-remote", "--marionette",
+                                             "--remote-allow-system-access",  # for calendar()
                                              "--profile", str(profile)], stdout=out, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 60
@@ -112,6 +113,16 @@ class Marionette:
 
     def js(self, script, *args):
         return self.call("WebDriver:ExecuteScript", {"script": script, "args": list(args)})["value"]
+
+    def calendar(self, script="return true"):
+        """Runs script with d, the document of Firefox's own calendar; None while that is closed."""
+        self.call("Marionette:SetContext", {"value": "chrome"})
+        try:
+            return self.js("const p = document.getElementById('DateTimePickerPanel');"
+                           "const d = p?.state === 'open' && p.querySelector('iframe, browser')?.contentDocument;"
+                           "if (!d || !d.querySelector('.days-view .selection, .days-view .today')) return null;" + script)
+        finally:
+            self.call("Marionette:SetContext", {"value": "content"})
 
     def print_pages(self):
         """Prints the page like Ctrl+P and returns the text of each sheet (needs pdftotext)."""

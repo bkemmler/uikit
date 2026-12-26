@@ -403,5 +403,9 @@ The application ends the session; the renderer closes the window (native) or sho
    `number:0` to `number:6`) write the value as the region does, by the table in `web/regions.js`. State,
    events and changes keep the neutral value (`2026-12-26`, `14:05`, `1234.5`). A value that does not
    fit the format is shown as it is. `tests/regions.json` holds examples every renderer has to meet.
+   Inputs of the kinds `date`, `time`, `datetime` and `number` show their value the same way, without
+   thousands separators, and take the form of the region and ISO. `change` and `on_change` carry the neutral
+   value; for a text that is neither they carry `""`, for a number `null`. `tests/fields.json` holds
+   examples (text, kind, region, value or `false`) every renderer has to meet.
 5. A region that is not in the table takes the entry of the same country, a language alone its own
    country (`de` is `de-DE`, `en` has none), everything else `iso`.
