@@ -448,8 +448,93 @@ FOLLOW = r"""
     Update-Mapping $app"""
 
 
+# Generated for a form with a field for a file or folder.
+BROWSE = r"""
+
+    # The folder view behind "Browse" shows the folders of this computer, so it is off when other computers can open the window.
+    $browsable = $app.Address -in '127.0.0.1', 'localhost', '::1'
+    $app.Set('browse.allowed', $browsable)
+    $script:browse = $null   # the field it is open for: key, kind (file, folder, any) and the folder it shows
+
+    function Show-Browser {
+        param($app, $key, $kind)
+        if (-not $browsable) { return }
+        $name = ''
+        $folder = "$($app.Get("form.$key"))".Trim()
+        try { if ($folder) { $folder = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($folder) } } catch { $folder = '' }
+        if ($folder -and -not [System.IO.Directory]::Exists($folder)) {
+            $name = [System.IO.Path]::GetFileName($folder)
+            $folder = [System.IO.Path]::GetDirectoryName($folder)
+        }
+        while ($folder -and -not [System.IO.Directory]::Exists($folder)) { $folder = [System.IO.Path]::GetDirectoryName($folder); $name = '' }
+        if (-not $folder) { $folder = $HOME; $name = '' }
+        $script:browse = @{ key = $key; kind = $kind; folder = '' }
+        $hint = switch ($kind) {
+            'file' { 'Click a file, or type the name of a new one.' }
+            'folder' { 'Takes the folder that is open, or the one named below.' }
+            default { 'Click a file or type a name. Without a name it takes the folder that is open.' }
+        }
+        $app.Update(@{ 'browse.hint' = $hint; 'ui.browse' = $true })
+        Show-Folder $app $folder $name
+    }
+
+    # An empty $folder: the drives, above C:\ on Windows.
+    function Show-Folder {
+        param($app, $folder, $name)
+        $limit = 5000
+        $note = ''
+        $rows = @()
+        try {
+            if ($folder) {
+                $folder = [System.IO.Path]::TrimEndingDirectorySeparator([System.IO.Path]::GetFullPath($folder))
+                $onlyFolders = $script:browse.kind -eq 'folder'
+                $found = @([System.IO.DirectoryInfo]::new($folder).EnumerateFileSystemInfos() |
+                        Where-Object { -not $onlyFolders -or $_ -is [System.IO.DirectoryInfo] } | Select-Object -First ($limit + 1))
+                if ($found.Count -gt $limit) { $note = "Only $limit entries are shown. Type the name of another one." }
+                $rows = @($found | Select-Object -First $limit | Sort-Object { $_ -isnot [System.IO.DirectoryInfo] }, Name | ForEach-Object {
+                        @{ name = $_.Name; kind = $_ -is [System.IO.DirectoryInfo] ? 'Folder' : 'File'; changed = $_.LastWriteTime.ToString('yyyy-MM-dd HH:mm') } })
+            } else {
+                $rows = @([System.IO.DriveInfo]::GetDrives() | ForEach-Object { @{ name = $_.Name; kind = 'Drive'; changed = '' } })
+            }
+        } catch { $note = "This folder cannot be read: $($_.Exception.GetBaseException().Message)" }
+        if (-not $rows.Count -and -not $note) { $note = 'Nothing in here.' }
+        $script:browse.folder = $folder
+        $app.Update(@{ 'browse.folder' = $folder ? $folder : 'Drives'; 'browse.rows' = $rows; 'browse.selected' = $null
+                'browse.name' = $name; 'browse.note' = $note; 'browse.up' = [bool]$folder -and ($IsWindows -or $folder -ne '/') })
+    }
+
+    # A typed name stays when another folder opens, the name of a file from the old folder does not.
+    function Open-Folder {
+        param($app, $folder)
+        $name = "$($app.Get('browse.name'))".Trim()
+        if ($script:browse.kind -eq 'folder' -or [System.IO.File]::Exists([System.IO.Path]::Combine($script:browse.folder, $name))) { $name = '' }
+        Show-Folder $app $folder $name
+    }
+
+    function Save-Choice {
+        param($app)
+        $kind = $script:browse.kind
+        $name = "$($app.Get('browse.name'))".Trim()
+        $path = [System.IO.Path]::Combine($script:browse.folder, $name)
+        if (-not $path -or ($kind -eq 'file' -and -not $name)) { $app.Notify('Choose an entry or type a name.', 'warning'); return }
+        $path = [System.IO.Path]::GetFullPath($path)
+        if ($kind -eq 'file' -and [System.IO.Directory]::Exists($path)) { Show-Folder $app $path ''; return }
+        if ($kind -eq 'folder' -and [System.IO.File]::Exists($path)) { $app.Notify('This is a file, not a folder.', 'warning'); return }
+        $app.Update(@{ "form.$($script:browse.key)" = $path; 'ui.browse' = $false })
+        $script:browse = $null
+    }"""
+
 IDLE = {"enabled": "{!run.running}"}
 NO_RESULT = "There is no result yet."
+
+
+def path_kind(p):
+    """What "Browse" offers for a text field: "file", "folder", "any"; None: it is no path. $Profile is none either."""
+    if p["kind"] != "text":
+        return None
+    found = (re.search(r"(?:^|\.)(File|Directory)Info$", p.get("type", ""), re.IGNORECASE)
+             or re.search(r"(Path|File|Folder|Directory|(?:^|_)(?:path|file|folder|directory))$", p["name"]))
+    return found and {"path": "any", "file": "file"}.get(found[1].strip("_").lower(), "folder")
 
 
 class Refused(Exception):
@@ -522,7 +607,7 @@ def make_fields(info, chosen, prefix=None):
     children, form, fixed, passed, checks, remember, secret = [], {}, [], [], [], [], False
     asked = [f"'{p['name']}'" for p in fields if p["kind"] != "switch" and SECRET.search(p["name"])]
     booleans = [f"'{p['name']}'" for p in fields if p["kind"] == "switch" and "switch" not in p.get("type", "switch").lower()]
-    mapping, idle = {}, IDLE
+    mapping, paths, idle = {}, {}, IDLE
 
     for nr, p in enumerate(fields, 1):
         name, kind, default = p["name"], p["kind"], p["default"]
@@ -578,7 +663,14 @@ def make_fields(info, chosen, prefix=None):
         else:
             form[key] = default if default is not None else None if kind == "number" else ""
             limits = {k: p[k] for k in ("min", "max") if kind == "number" and p[k] is not None and not prefix}
-            children.append({"type": "input", "kind": kind, **label, "value": value, **limits, **required, **idle})
+            field = {"type": "input", "kind": kind, **label, "value": value, **limits, **required, **idle}
+            if path_kind(p):
+                paths[key] = path_kind(p)
+                field = {"type": "row", "gap": "s", "align": "end", "children": [
+                    {**field, "grow": 1},
+                    {"type": "button", "text": "Browse", "tooltip": plain(f"Choose {name}"), "on_click": f"browse.for.{key.lower()}",
+                     "visible": "{browse.allowed}", **idle}]}
+            children.append(field)
             passed.append(when % get)
 
         if prefix and name != dry and p["kind"] not in ("password", "credential"):
@@ -604,7 +696,7 @@ def make_fields(info, chosen, prefix=None):
     if info["should_process"]:
         fixed.append("$params['Confirm'] = $false   # a run in a window cannot ask; the window does it before")
     return SimpleNamespace(children=children, form=form, lines=fixed + passed, checks=checks, remember=remember, secret=secret,
-                           asked=asked, booleans=booleans, dry=dry, mapping=mapping,
+                           asked=asked, booleans=booleans, dry=dry, mapping=mapping, paths=paths,
                            required=[f"'{p['name']}'" for p in fields if p["mandatory"]],
                            flags=[f"'{p['name']}'" for p in fields if p["kind"] == "switch"])
 
@@ -637,6 +729,8 @@ def build(info, chosen, title, script, quoted, follow=None):
             raise Refused(f"{follow_name} has no parameter that could take a value of a row")
         form.update(second.form)
         remember += second.remember
+    paths = {**first.paths, **(second.paths if second else {})}
+    emptied = " The password fields of the window are empty again: fill them in before Start." if secret or second and second.secret else ""
     if not children:
         children.append({"type": "text", "style": "muted", "text": "This script has no parameters."})
     if form:
@@ -718,8 +812,7 @@ def build(info, chosen, title, script, quoted, follow=None):
                    {"type": "input", "kind": "multiline", "rows": 6, "label": "For the PowerShell console", "value": "{ui.command_text}"},
                    {"type": "text", "style": "muted", "text":
                     "It asks for passwords and for fields whose name sounds like a secret. A secret in any other field stands here in plain text."
-                    + (" The password fields of the window are empty again: fill them in before Start."
-                       if secret or second and second.secret else "")},
+                    + emptied},
                    {"type": "button", "text": "Close", "on_click": "command.close", "default": True}]},
                {"type": "dialog", "id": "compare", "title": "Keep for comparison", "open": "{ui.compare}", "on_close": "compare.close", "children": [
                    {"type": "text", "text": "Not possible now. {compare.locked}", "visible": "{compare.locked}"},
@@ -732,6 +825,23 @@ def build(info, chosen, title, script, quoted, follow=None):
                        {"type": "button", "text": "Keep", "variant": "primary", "on_click": "compare.keep", "enabled": "{!compare.locked}"},
                        {"type": "button", "text": "Delete kept result", "variant": "danger", "on_click": "compare.delete", "visible": "{compare.saved}"},
                        {"type": "button", "text": "Back", "on_click": "compare.close", "default": True}]}]}, *extra_dialogs]
+    if paths:
+        dialogs.append({"type": "dialog", "id": "browse", "title": "Browse", "open": "{ui.browse}", "on_close": "browse.close",
+                        "width": 720, "height": 600, "children": [
+                            {"type": "row", "gap": "s", "children": [
+                                {"type": "button", "text": "Up", "tooltip": "Folder above", "on_click": "browse.up", "enabled": "{browse.up}"},
+                                {"type": "button", "text": "Home", "tooltip": "Your home folder", "on_click": "browse.home"},
+                                {"type": "text", "text": "{browse.folder}", "grow": 1}]},
+                            {"type": "table", "label": "Entries of the folder", "grow": 1, "rows": "{browse.rows}", "row_key": "name",
+                             "selected": "{browse.selected}", "on_select": "browse.select", "on_activate": "browse.open", "columns": [
+                                 {"key": "name", "title": "Name"}, {"key": "kind", "title": "Kind", "width": 90},
+                                 {"key": "changed", "title": "Changed", "width": 160}]},
+                            {"type": "text", "style": "muted", "text": "{browse.note}", "visible": "{browse.note}"},
+                            {"type": "input", "label": "Name", "value": "{browse.name}"},
+                            {"type": "text", "style": "muted", "text": "{browse.hint} A double click opens a folder." + emptied},
+                            {"type": "row", "gap": "s", "children": [
+                                {"type": "button", "text": "Choose", "variant": "primary", "on_click": "browse.choose", "default": True},
+                                {"type": "button", "text": "Back", "on_click": "browse.close"}]}]})
     if dry:
         dialogs.insert(0, dialog("confirm", f"Run without {dry}?", f"{dry} is off: the script will make changes.", "Run"))
     # two panes: however many fields there are, the buttons and the log stay in sight
@@ -746,7 +856,9 @@ def build(info, chosen, title, script, quoted, follow=None):
              "compare": {"locked": NO_RESULT, "saved": "", "used": False, "changes": False, "note": "", "key": "", "keys": []},
              "ui": {"tab": 0, "stop": False, "command": False, "command_text": "", "compare": False,
                     **({"confirm": False} if dry else {}), **({"remembered": False} if form else {}),
-                    **({"follow": False} if second else {})},
+                    **({"follow": False} if second else {}), **({"browse": False} if paths else {})},
+             **({"browse": {"allowed": False, "folder": "", "rows": [], "selected": None, "name": "", "note": "", "hint": "",
+                            "up": False}} if paths else {}),
              **({"follow": {"columns": [{"value": "", "label": "(column of the same name)"}], "mapped": dict.fromkeys(second.mapping.values(), False), "used": False,
                             "ticked": "0 of 0 ticked", "note": "", "question": "", "plan": []}} if second else {})}
 
@@ -798,7 +910,7 @@ def build(info, chosen, title, script, quoted, follow=None):
         "        }",
         "    }",
         RESULT.replace("__ASKED__", ", ".join(first.asked)).replace("__BOOLEANS__", ", ".join(first.booleans)),
-        COMPARE.replace("__FILE__", quoted(f"{title}.compare.json")),
+        COMPARE.replace("__FILE__", quoted(f"{title}.compare.json")) + (BROWSE if paths else ""),
         *(["", parameter_function("Get-FollowParameter", second),
            FOLLOW.replace("__MAP__", "; ".join(f"'{name}' = '{field}'" for name, field in second.mapping.items()))
                  .replace("__REQUIRED__", ", ".join(second.required)).replace("__BOOLEANS__", ", ".join(second.flags))
@@ -823,6 +935,20 @@ def build(info, chosen, title, script, quoted, follow=None):
                   *(["if ($script:called) { Show-FollowUp $app $data; return }"] if second else []),
                   "Show-Result $app $data",
                   *(["Update-Mapping $app", "Update-Ticked $app"] if second else []))]
+    if paths:
+        closed = "if (-not $script:browse) { return }"
+        inside = "[System.IO.Path]::Combine($script:browse.folder, \"$($data['row_key'])\")"
+        events += [
+            *(on(f"browse.for.{key.lower()}", f"Show-Browser $app '{key}' '{kind}'") for key, kind in paths.items()),
+            on("browse.close", "$app.Set('ui.browse', $false)", "$script:browse = $null"),
+            on("browse.up", closed, "Open-Folder $app ([System.IO.Path]::GetDirectoryName($script:browse.folder))"),
+            on("browse.home", closed, "Open-Folder $app $HOME"),
+            on("browse.select", closed, f"$isFolder = [System.IO.Directory]::Exists({inside})",
+               "if ($isFolder -eq ($script:browse.kind -eq 'folder')) { $app.Set('browse.name', $data['row_key']) }"),
+            on("browse.open", closed, f"$path = {inside}",
+               "if ([System.IO.Directory]::Exists($path)) { Open-Folder $app $path }",
+               "else { $app.Set('browse.name', $data['row_key']); Save-Choice $app }"),
+            on("browse.choose", closed, "Save-Choice $app")]
     if second:
         events += [
             on("result.edit", "if ($data['key'] -ne 'tick') { return }",

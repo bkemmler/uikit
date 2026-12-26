@@ -669,6 +669,83 @@ class DesignerClickTest(unittest.TestCase):
         self.assertEqual(cells("change"), [])
         self.assertFalse((folder / "list.compare.json").exists())
 
+    @unittest.skipUnless(shutil.which("pwsh"), "needs PowerShell 7")
+    def test_a_form_from_a_script_browses_for_a_file(self):
+        folder = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, folder, True)
+        folder.joinpath("list.ps1").write_text("param([string]$CsvPath, [string]$Name)\n\"got $CsvPath\"", encoding="utf-8")
+        data = folder / "data"
+        (data / "sub").mkdir(parents=True)
+        (data / "a.csv").touch()
+        (data / "sub" / "b.csv").touch()
+        self.d = designer_app.Designer(folder)
+        self.d.start()
+        self.addCleanup(self.d.close)
+        self.d.from_script("list.ps1", "list")
+        self.ff.call("WebDriver:SwitchToFrame", {"id": None})
+        proc = subprocess.Popen([shutil.which("pwsh"), "-NoProfile", "-File", str(folder / "Start-List.ps1"), "-NoBrowser",
+                                 "-LogPath", str(folder / "x.log")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        url = next(line for line in proc.stdout if line.startswith("Open in the browser: ")).split(": ", 1)[1].strip()
+        self.ff.call("WebDriver:Navigate", {"url": url})
+
+        def buttons(text):
+            return self.ff.js("for (const b of document.querySelectorAll('.wanted')) b.classList.remove('wanted');"
+                              "const all = [...document.querySelectorAll('wa-button')].filter((b) => b.checkVisibility() && "
+                              "b.textContent.trim() === arguments[0]); all[0]?.classList.add('wanted'); return all.length", text)
+
+        def click(text):
+            until(lambda: buttons(text), text)
+            self.ff.click(".wanted")
+
+        def names():
+            return self.ff.js("return [...document.querySelectorAll('wa-dialog[open] .tabulator-cell[tabulator-field=name]')]"
+                              ".map((c) => c.textContent.trim())")
+
+        def entry(row):
+            return f"wa-dialog[open] .tabulator-row:nth-child({row}) .tabulator-cell[tabulator-field=name]"
+
+        def value(css):
+            return self.ff.js("return document.querySelector(arguments[0]).value", css)
+
+        def closed():
+            until(lambda: not self.ff.visible("wa-dialog[open]"), "the dialog is closed")
+
+        until(lambda: self.ff.visible("wa-input"), "the form")
+        until(lambda: buttons("Browse"), "the button")
+        self.assertEqual(buttons("Browse"), 1)
+        self.ff.click("wa-input")
+        self.ff.type(str(data))
+        click("Browse")
+        until(lambda: names() == ["sub", "a.csv"], "the folder that was typed")
+        self.ff.click(entry(2))
+        until(lambda: value("wa-dialog[open] wa-input") == "a.csv", "the name")
+        self.ff.click(entry(1), count=2)
+        until(lambda: names() == ["b.csv"], "the folder inside")
+        self.assertEqual(value("wa-dialog[open] wa-input") or "", "")
+        self.ff.click(entry(1), count=2)
+        closed()
+        until(lambda: value("wa-input") == str(data / "sub" / "b.csv"), "the path in the form")
+
+        click("Browse")
+        until(lambda: names() == ["b.csv"], "the same folder again")
+        click("Up")
+        until(lambda: names() == ["sub", "a.csv"], "the folder above")
+        self.ff.click("wa-dialog[open] wa-input")
+        self.ff.type("new.csv")
+        self.ff.press("Enter")
+        closed()
+        until(lambda: value("wa-input") == str(data / "new.csv"), "the new path in the form")
+        click("Browse")
+        until(lambda: names() == ["sub", "a.csv"], "the folder of the new file")
+        click("Back")
+        closed()
+        self.assertEqual(value("wa-input"), str(data / "new.csv"))
+        click("Start")
+        until(lambda: f"got {data / 'new.csv'}" in self.ff.text("body"), "the script got the path")
+
     def test_bindings_follow_into_a_list(self):
         self.show(json.dumps({"uikit": 1, "root": {"type": "window", "title": "T", "children": [
             {"type": "repeat", "items": "{people}", "children": [{"type": "column", "children": [{"type": "text", "text": "{.name}"}]}]},

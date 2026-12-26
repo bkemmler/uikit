@@ -1374,6 +1374,22 @@ hand or create the form again; existing files are replaced only after a question
     one shared folder share the file.
   - Not possible: several kept results, comparing two files of your choice.
   - Forms made before 0.30.0 stay as they are; create the form again to get this.
+- **`Browse` for files and folders** (since 0.31.0): stands beside text fields of the type `FileInfo` or
+  `DirectoryInfo` and beside those whose name ends in `Path`, `File`, `Folder` or `Directory` (not
+  `$Profile`), also for the follow-up script. Typing the path stays possible.
+  - It opens a folder view in the window, the same in the browser and in the native program. It shows the
+    folders of the computer the script runs on, with everything the user who started the form may
+    read, hidden entries too.
+  - It starts at the path in the field, or at the nearest folder that exists, otherwise in the home folder.
+    A double click opens a folder or takes a file. `Up` and `Home` lead on.
+  - For a new file open its folder and type the name. Nothing is created, renamed or deleted.
+  - A field for files takes only files, one for folders only folders. A field ending in `Path` takes both:
+    without a name it gets the folder that is open.
+  - At most 5,000 entries per folder are shown; type the name of any other.
+  - **If the form is opened for other computers** (`-Address` other than `127.0.0.1`, `localhost` or
+    `::1`), the button is not there, so nobody else can look through the folders.
+  - `Browse` empties password fields like every other button: fill them in last.
+  - Forms made before 0.31.0 stay as they are; create the form again to get this.
 - **Values of the last run** (since 0.27.0): when the script starts, the form saves text, number, date,
   selection and list fields as `<Name>.last.json` next to the start script and fills them in at the
   next start; a line above the fields says so. `Reset` brings back the defaults of all fields, empties

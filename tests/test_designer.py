@@ -1,6 +1,7 @@
 """Self-test of the designer server:  python3 -m unittest tests.test_designer"""
 import http.client
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -1011,6 +1012,140 @@ function Get-Credential { param($Message, $UserName) [pscredential]::new($UserNa
         self.assertEqual(told(), "The result cannot be kept, see the log file.")
         self.assertFalse(kept.exists())
         self.assertNotIn("ERROR", log.read_text(encoding="utf-8"))
+
+    def test_fields_that_get_browse(self):
+        kind = designer_app.from_script.path_kind
+        for name, wanted in (("Path", "any"), ("path", "any"), ("OutputPath", "any"), ("out_path", "any"), ("CsvFile", "file"),
+                             ("LogFolder", "folder"), ("directory", "folder"), ("Profile", None), ("Filed", None), ("Name", None)):
+            self.assertEqual(kind({"kind": "text", "type": "string", "name": name}), wanted, name)
+        for type_, wanted in (("System.IO.FileInfo", "file"), ("io.directoryinfo", "folder")):
+            self.assertEqual(kind({"kind": "text", "type": type_, "name": "Source"}), wanted, type_)
+        self.assertIsNone(kind({"kind": "select", "type": "string", "name": "Path"}))
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7 (pwsh) is not installed")
+    def test_a_path_is_chosen_in_the_folder_view(self):
+        script = self.target("param([string]$OutPath, [System.IO.FileInfo]$Source, [IO.DirectoryInfo]$Target, [string]$Name)", "list.ps1")
+        self.dir.joinpath("act.ps1").write_text("param([string]$Id, [string]$LogFile)", encoding="utf-8")
+        self.assertEqual(self.post("/api/from-script", script=script.name, name="list", set="", follow="act.ps1")[0], 200)
+        self.assertEqual(self.d.draft(self.d.doc()["template"], self.d.doc()["state"])["problems"], [])
+        start, log = self.dir / "Start-List.ps1", self.dir / "x.log"
+        tree = Path(os.path.realpath(self.dir)) / "it's [a] {b}"
+        (tree / "sub" / "deep").mkdir(parents=True)
+        for name in ("b.csv", "A.csv", ".hidden", "sub/c.csv"):
+            (tree / name).write_text("", encoding="utf-8")
+        command = [shutil.which("pwsh"), "-NoProfile", "-File", str(start), "-NoBrowser", "-LogPath", str(log)]
+        _proc, c, init = self.started(command)
+        c.sock.settimeout(30)
+        state, notes = init["state"], []
+
+        def recv(real=c.recv):
+            message = real()
+            if message["type"] == "notify":
+                notes.append(message["text"])
+            return message
+        c.recv = recv
+
+        def send(name, **data):
+            c.send({"type": "event", "name": name, "data": data})
+
+        def change(path, value):
+            c.send({"type": "change", "path": path, "value": value})
+            node, key = path.split(".")
+            state[node][key] = value
+
+        def browse(field, value):
+            change(f"form.{field}", str(value))
+            state["browse"]["folder"] = None
+            send(f"browse.for.{field.lower()}")
+            self.until_state(c, state, lambda s: s["ui"]["browse"] and s["browse"]["folder"] is not None)
+            return state["browse"]["folder"], state["browse"]["name"]
+
+        def go(name, **data):
+            state["browse"]["folder"] = None
+            send(name, **data)
+            self.until_state(c, state, lambda s: s["browse"]["folder"] is not None)
+            return state["browse"]["folder"], state["browse"]["name"]
+
+        def chosen(field, name="browse.choose", **data):
+            send(name, **data)
+            self.until_state(c, state, lambda s: not s["ui"]["browse"])
+            return state["form"][field]
+
+        def told():
+            before = len(notes)
+            while len(notes) == before:
+                c.recv()
+            return notes[-1]
+
+        def names():
+            return [row["name"] for row in state["browse"]["rows"]]
+
+        home = str(Path.home())
+        self.assertTrue(state["browse"]["allowed"])
+        # where it starts
+        self.assertEqual(browse("OutPath", ""), (home, ""))
+        self.assertEqual(browse("OutPath", "~"), (home, ""))
+        self.assertEqual(browse("OutPath", "nope:/x"), (home, ""))
+        self.assertEqual(browse("OutPath", tree / "gone" / "x.csv"), (str(tree), ""))
+        self.assertEqual(browse("OutPath", tree / "new.csv"), (str(tree), "new.csv"))
+        self.assertEqual(names(), ["sub", ".hidden", "A.csv", "b.csv"])
+        self.assertEqual([row["kind"] for row in state["browse"]["rows"]], ["Folder", "File", "File", "File"])
+        # a new name stays on the way to its folder; without a name it is the folder
+        self.assertEqual(go("browse.open", row_key="sub"), (str(tree / "sub"), "new.csv"))
+        self.assertEqual(chosen("OutPath"), str(tree / "sub" / "new.csv"))
+        self.assertEqual(browse("OutPath", tree / "sub"), (str(tree / "sub"), ""))
+        self.assertEqual(chosen("OutPath"), str(tree / "sub"))
+        # a file: a click names it, another folder forgets it, a double click takes it
+        browse("Source", tree / "b.csv")
+        self.assertEqual(go("browse.open", row_key="sub"), (str(tree / "sub"), ""))
+        send("browse.choose")
+        self.assertEqual(told(), "Choose an entry or type a name.")
+        send("browse.select", row_key="deep")  # no file: the name stays empty
+        send("browse.select", row_key="c.csv")
+        self.until_state(c, state, lambda s: s["browse"]["name"])
+        self.assertEqual(state["browse"]["name"], "c.csv")
+        self.assertEqual(go("browse.up"), (str(tree), ""))
+        change("browse.name", "sub")  # a folder is no file: it opens
+        self.assertEqual(go("browse.choose"), (str(tree / "sub"), ""))
+        self.assertEqual(chosen("Source", "browse.open", row_key="c.csv"), str(tree / "sub" / "c.csv"))
+        # a folder
+        browse("Target", tree)
+        self.assertEqual(names(), ["sub"])
+        change("browse.name", "b.csv")
+        send("browse.choose")
+        self.assertEqual(told(), "This is a file, not a folder.")
+        send("browse.select", row_key="sub")
+        self.until_state(c, state, lambda s: s["browse"]["name"] == "sub")
+        self.assertEqual(chosen("Target"), str(tree / "sub"))
+        # the field of the follow-up script; the top; a folder that cannot be read; events after closing do nothing
+        self.assertEqual(browse("next_own_LogFile", "/")[0], "/")
+        self.assertFalse(state["browse"]["up"])
+        if os.geteuid():
+            (tree / "sub" / "deep").chmod(0)
+            self.addCleanup((tree / "sub" / "deep").chmod, 0o700)
+            browse("Target", tree / "sub" / "deep")
+            self.assertEqual(names(), [])
+            self.assertIn("cannot be read", state["browse"]["note"])
+        send("browse.close")
+        self.until_state(c, state, lambda s: not s["ui"]["browse"])
+        for name in ("browse.up", "browse.home", "browse.choose"):
+            send(name)
+        browse("OutPath", tree)
+        self.assertNotIn("ERROR", log.read_text(encoding="utf-8"))
+
+        # open to other computers: no folders for them
+        text = start.read_text(encoding="utf-8")
+        text.encode("ascii")
+        start.write_text(text.replace("-Port $Port", "-Port $Port -Address '*'"), encoding="utf-8")
+        _proc, c, init = self.started(command)
+        c.sock.settimeout(30)
+        self.assertFalse(init["state"]["browse"]["allowed"])
+        c.send({"type": "change", "path": "browse.allowed", "value": True})
+        c.send({"type": "event", "name": "browse.for.outpath", "data": {}})
+        c.send({"type": "event", "name": "browse.home", "data": {}})
+        c.send({"type": "event", "name": "command.show", "data": {}})
+        seen = self.until_state(c, init["state"], lambda s: s["ui"]["command"])
+        self.assertEqual((seen["ui"]["browse"], seen["browse"]["rows"]), (False, []))
 
     # ---- package for a colleague ----
 
