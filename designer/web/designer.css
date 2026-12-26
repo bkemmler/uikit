@@ -87,7 +87,7 @@ main > * { flex: none; }
 #start fieldset { border: 1px solid var(--border); border-radius: 4px; margin: 10px 0; }
 #start fieldset label { display: block; padding: 3px 0; }
 #start .notes { list-style: disc; margin: 10px 0; padding-left: 20px; overflow-wrap: anywhere; }
-#start :is(#new-name, #script-name, #from-script) { display: block; width: 100%; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; }
+#start :is(#new-name, #script-name, #from-script, #follow-script) { display: block; width: 100%; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; }
 #start :is(input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 #start ul { list-style: none; margin: 0; padding: 0; }
 #start li button { width: 100%; margin-bottom: 4px; text-align: left; background: var(--panel); }

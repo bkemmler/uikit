@@ -461,7 +461,7 @@ $given | ConvertTo-Json -Compress
                 node = state
                 *way, last = op["path"].split(".")
                 for key in way:
-                    node = node[key]
+                    node = node[int(key) if isinstance(node, list) else key]
                 node[last] = op["value"]
         return state
 
@@ -701,6 +701,152 @@ function Get-Credential { param($Message, $UserName) [pscredential]::new($UserNa
         self.assertEqual(self.post("/api/from-script", script=script.name, name="plain", set="", force=True)[0], 200)
         self.assertEqual(json.loads(self.d.doc()["state"])["form"], {"WhatIf": True})
         self.assertIn("Run without WhatIf?", self.d.doc()["template"])
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7 (pwsh) is not installed")
+    def test_a_follow_up_script_runs_once_per_ticked_row(self):
+        script = self.target("""param([string]$Kind, [string]$next_x)
+            if ($Kind -eq 'other') { [pscustomobject]@{ Site = 'a' }; return }
+            foreach ($n in 'a', 'b', 'c', 'd', 'e') { [pscustomobject]@{ URL = "x/$n"; Size = 7; Locked = $n -eq 'a'; Note = '' } }""", "list.ps1")
+        (self.dir / "act.ps1").write_text("""param([Parameter(Mandatory)][string]$Url, [ValidateRange(1, 9)][int]$Size, [switch]$Locked,
+            [string]$Note = 'default', [string]$Reason, [Parameter(Mandatory)][securestring]$Pin, [switch]$DebugMode)
+            $given = "$Url $Size $Locked $Note $Reason $([Net.NetworkCredential]::new('', $Pin).Password) $DebugMode"
+            Add-Content -LiteralPath (Join-Path $PSScriptRoot 'did.txt') -Value $given
+            Set-Location ([IO.Path]::GetTempPath())
+            Write-Warning 'careful'
+            if ($Url -eq 'x/b') { Write-Error "no`nb" }
+            if ($Url -eq 'x/c') { exit 3 }
+            if ($Url -eq 'x/d' -and -not $DebugMode) { throw 'no d' }
+            if ($Url -eq 'x/e' -and $Reason -eq 'wait') { 'waiting'; Start-Sleep 60 }
+            [pscustomobject]@{ Did = $Url }""", encoding="utf-8")
+        (self.dir / "none.ps1").write_text("param([securestring]$Pin, [switch]$DebugMode)", encoding="utf-8")
+        body = {"script": script.name, "name": "tool", "set": ""}
+        code, answer = self.post("/api/from-script", **body, follow="none.ps1")
+        self.assertEqual((code, answer["error"]), (400, "none.ps1 has no parameter that could take a value of a row"))
+        self.assertEqual(self.post("/api/from-script", **body, follow="gone.ps1")[0], 400)
+        self.assertEqual(self.post("/api/from-script", **body, follow="act.ps1", follow_set="No")[0], 400)
+        self.assertEqual(self.post("/api/from-script", **body, follow="act.ps1")[0], 200)
+        self.assertEqual(self.d.draft(self.d.doc()["template"], self.d.doc()["state"])["problems"], [])
+        packed = [f["name"] for f in self.post("/api/package", name="tool.ui.json")[1]["files"]]
+        self.assertEqual(sorted(packed), ["Start-Tool.ps1", "act.ps1", "list.ps1", "tool.state.json", "tool.ui.json"])
+
+        log, did = self.dir / "x.log", self.dir / "did.txt"
+        _proc, c, init = self.started([shutil.which("pwsh"), "-NoProfile", "-File", str(self.dir / "Start-Tool.ps1"),
+                                       "-NoBrowser", "-LogPath", str(log)])
+        c.sock.settimeout(30)
+        state, notes = init["state"], []
+
+        def recv(real=c.recv):
+            message = real()
+            if message["type"] == "notify":
+                notes.append(message["text"])
+            return message
+        c.recv = recv
+        source, own = "next__map_", "next__own_"  # one more _ because the first script has a parameter next_x
+
+        def send(name, **data):
+            c.send({"type": "event", "name": name, "data": data})
+
+        def enter(key, value):
+            c.send({"type": "change", "path": f"form.{key}", "value": value})
+            state["form"][key] = value
+
+        def refused():
+            send("follow.start", secrets={})
+            before = len(notes)
+            while len(notes) == before:
+                c.recv()
+            return notes[-1]
+
+        def ended(tab):
+            self.until_state(c, state, lambda s: s["run"]["running"])
+            self.until_state(c, state, lambda s: not s["run"]["running"] and s["ui"]["tab"] == tab)
+
+        self.assertEqual(state["follow"]["columns"][0]["label"], "(column of the same name)")
+        self.assertIn("Tick rows", refused())
+        send("run.start")
+        self.until_state(c, state, lambda s: s["follow"]["ticked"] == "0 of 5 ticked")
+        self.assertEqual([state["form"][source + key] for key in ("Url", "Size", "Locked", "Note", "Reason")],
+                         ["URL", "Size", "Locked", "Note", ""])  # same names, in any case
+        self.assertEqual([o["value"] for o in state["follow"]["columns"]], ["", "-", "URL", "Size", "Locked", "Note"])
+        send("result.edit", row_key=2, key="tick", value=True)
+        self.until_state(c, state, lambda s: s["follow"]["ticked"] == "1 of 5 ticked")
+        self.assertTrue(state["result"]["rows"][1]["tick"])
+        self.assertEqual(refused(), "Fill in or choose a column: Pin.")
+        c.send({"type": "change", "path": "result.filter", "value": "  X/ tRue"})
+        send("tick.shown")
+        self.until_state(c, state, lambda s: s["follow"]["ticked"] == "2 of 5 ticked")  # a added, b stays
+        send("tick.none")
+        self.until_state(c, state, lambda s: s["follow"]["ticked"] == "0 of 5 ticked")
+        c.send({"type": "change", "path": "result.filter", "value": ""})
+        send("tick.shown")
+        self.until_state(c, state, lambda s: s["follow"]["ticked"] == "5 of 5 ticked")
+
+        # the dry run starts unasked and unticks nothing
+        enter(own + "Reason", "why")
+        enter(source + "Size", "-")  # an own value, left empty
+        send("follow.map")
+        self.until_state(c, state, lambda s: not s["follow"]["mapped"][source + "Size"])
+        send("follow.start", secrets={"secret_next__own_pin": "s3cret"})
+        ended(1)
+        self.assertFalse(state["ui"]["follow"])
+        self.until_state(c, state, lambda s: s["follow"]["note"])
+        self.assertEqual([row["status"] for row in state["result"]["rows"]],
+                         ["Dry run ok", "Failed: no b", "Failed: exit code 3", "Dry run ok", "Dry run ok"])
+        self.assertEqual((state["run"]["phase"], state["follow"]["note"]), ("failed", "Dry run: 3 ok, 2 failed."))
+        self.assertEqual(state["follow"]["ticked"], "5 of 5 ticked")
+        self.assertEqual(did.read_text(encoding="utf-8").splitlines(),
+                         [f"x/{n} 0 {n == 'a'} default why s3cret True" for n in "abcde"])
+        lines = [row["line"] for row in state["run"]["log"]]
+        self.assertIn("--- Row 5 of 5 ---", lines)
+        self.assertIn("WARNING: careful", lines)
+
+        # the real run asks; what is done loses its tick, "no" changes nothing
+        did.unlink()
+        enter(own + "DebugMode", False)
+        send("follow.start", secrets={"secret_next__own_pin": "s3cret"})
+        self.until_state(c, state, lambda s: s["ui"]["follow"])
+        self.assertEqual(state["follow"]["question"], "Calls of the script: 5, one per ticked row.")
+        self.assertEqual(state["follow"]["plan"][0], {"nr": 1, "name": "-Url", "column": "URL", "first": "x/a | x/b | x/c"})
+        send("follow.no")
+        send("follow.yes")
+        send("follow.start", secrets={"secret_next__own_pin": "s3cret"})
+        self.until_state(c, state, lambda s: not s["ui"]["follow"])
+        self.until_state(c, state, lambda s: s["ui"]["follow"])
+        self.assertFalse(did.exists())
+        send("follow.yes")
+        ended(1)
+        self.until_state(c, state, lambda s: s["follow"]["ticked"] == "3 of 5 ticked")
+        self.assertEqual([(row["status"], row["tick"]) for row in state["result"]["rows"]],
+                         [("Done", False), ("Failed: no b", True), ("Failed: exit code 3", True), ("Failed: no d", True), ("Done", False)])
+
+        # stopped in the middle: the row that was running has no result
+        send("tick.none")
+        for nr in (1, 5):
+            send("result.edit", row_key=nr, key="tick", value=True)
+        self.until_state(c, state, lambda s: s["follow"]["ticked"] == "2 of 5 ticked")
+        enter(own + "Reason", "wait")
+        send("follow.start", secrets={"secret_next__own_pin": "s3cret"})
+        self.until_state(c, state, lambda s: s["ui"]["follow"])
+        send("follow.yes")
+        self.until_state(c, state, lambda s: any(row["line"] == "waiting" for row in s["run"]["log"]))
+        send("stop.yes")
+        self.until_state(c, state, lambda s: s["follow"]["ticked"] == "1 of 5 ticked")
+        self.assertEqual([(state["result"]["rows"][i]["status"], state["result"]["rows"][i]["tick"]) for i in (0, 4)],
+                         [("Done", False), ("No result: the run was stopped", True)])
+
+        # other columns: the choice "own value" stays, the rest is looked up again
+        enter("Kind", "other")
+        send("run.start")
+        self.until_state(c, state, lambda s: s["follow"]["ticked"] == "0 of 1 ticked")
+        self.assertEqual([state["form"][source + key] for key in ("Url", "Size")], ["", "-"])
+        self.assertFalse(state["follow"]["used"])
+        send("tick.shown")
+        self.assertIn("Choose a column", refused())
+        remembered = json.loads((self.dir / "tool.last.json").read_text(encoding="utf-8"))
+        self.assertEqual((remembered[own + "Reason"], remembered[source + "Size"]), ("wait", "-"))
+        self.assertNotIn("s3cret", (self.dir / "tool.last.json").read_text(encoding="utf-8") + log.read_text(encoding="utf-8"))
+        self.assertNotIn("s3cret", json.dumps(state))
+        self.assertNotIn("ERROR", log.read_text(encoding="utf-8"))
 
     # ---- package for a colleague ----
 

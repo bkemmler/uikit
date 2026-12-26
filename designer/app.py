@@ -122,7 +122,7 @@ def quoted(text):
 # ---- package for a colleague ----------------------------------------------------------------
 
 LIBRARY_LINE = re.compile(rb"""(?mi)^([ \t]*\$library[ \t]*=[ \t]*)('(?:[^'\r\n]|'')*'|"[^"\r\n]*")""")
-TARGET_LINE = re.compile(rb"""(?mi)^[ \t]*\$targetScript[ \t]*=[ \t]*'((?:[^'\r\n]|'')*)'""")
+TARGET_LINE = re.compile(rb"""(?mi)^[ \t]*\$(targetScript|followScript)[ \t]*=[ \t]*'((?:[^'\r\n]|'')*)'""")
 INSTALL = "https://learn.microsoft.com/powershell/scripting/install"
 WINGET = "winget install --id Microsoft.PowerShell --source winget"
 
@@ -295,17 +295,23 @@ class Designer:
         info = from_script.summary(from_script.read(script))
         return {"name": re.sub(r"[^A-Za-z0-9 _-]+", "-", script.stem).strip(" _-")[:64], **info}
 
-    def from_script(self, script, name, chosen="", force=False):
-        """Write template, state and start script for a script of the project folder and open them."""
-        script, template = self._own_script(script), self.folder / self._new_name(name)
+    def from_script(self, script, name, chosen="", force=False, follow="", follow_set=""):
+        """Write template, state and start script for a script of the project folder and open them.
+        follow: a second script of the folder, which the form runs once per ticked row of the result."""
+        template = self.folder / self._new_name(name)
         start, title = start_script(template)
         state = template.with_name(stem(template) + ".state.json")
-        if start.exists() and start.samefile(script):
-            raise Refused(f"the start script would be called {start.name} like your script; choose another name")
-        info = from_script.read(script)
-        if chosen not in (info["sets"] or [""]):
-            raise Refused(f"{script.name} has no parameter set {chosen!r}")
-        doc, data, code = from_script.build(info, chosen, stem(template), relative(script, self.folder), quoted)
+        found = []
+        for file, wanted in ((script, chosen), *(((follow, follow_set),) if follow else ())):
+            path = self._own_script(file)
+            if start.exists() and start.samefile(path):
+                raise Refused(f"the start script would be called {start.name} like your script; choose another name")
+            info = from_script.read(path)
+            if wanted not in (info["sets"] or [""]):
+                raise Refused(f"{path.name} has no parameter set {wanted!r}")
+            found.append((info, wanted, relative(path, self.folder)))
+        script, (info, _set, seen) = self.folder / script, found[0]
+        doc, data, code = from_script.build(info, chosen, stem(template), seen, quoted, *found[1:])
         problems = check.check_template(doc, self.folder, self.schema, "web", data)
         if problems:
             raise Refused(f"no form can be made for {script.name}: {problems[0]}")
@@ -503,11 +509,11 @@ class Designer:
             own = [self.template_path, script, *(Path(os.path.normpath(folder / t)) for t in texts)]
             if self.state_path.exists():
                 own.append(self.state_path)
-            for line in TARGET_LINE.findall(script.read_bytes()):  # made "From script": the script it runs
+            for variable, line in TARGET_LINE.findall(script.read_bytes()):  # made "From script": the scripts it runs
                 runs = re.sub("(['\u2018\u2019\u201a\u201b])\\1", r"\1", line.decode("utf-8", "replace"))
                 path = Path(os.path.normpath(folder / runs))
                 if Path(runs).is_absolute() or not path.is_file():
-                    raise Refused(f"$targetScript in {script.name} has to name an existing script, relative to the start script; "
+                    raise Refused(f"${variable.decode()} in {script.name} has to name an existing script, relative to the start script; "
                                   f"it says {runs!r}")
                 own.append(path)
             try:
@@ -724,11 +730,12 @@ class Designer:
                         return self.reply(200, {})
                     if path in ("/api/read-script", "/api/from-script"):
                         texts = [body["script"], *((body["name"], body["set"]) if path == "/api/from-script" else ())]
-                        if not all(isinstance(text, str) for text in texts):
-                            raise ValueError("script, name and set must be strings")
+                        follow = [body.get("follow", ""), body.get("follow_set", "")]
+                        if not all(isinstance(text, str) for text in texts + follow):
+                            raise ValueError("script, name, set, follow and follow_set must be strings")
                         if path == "/api/read-script":
                             return self.reply(200, designer.read_script(*texts))
-                        designer.from_script(*texts, force=body.get("force") is True)
+                        designer.from_script(*texts, body.get("force") is True, *follow)
                         return self.reply(200, {})
                     if path in ("/api/run","/api/output", "/api/stop"):
                         if not isinstance(body["name"], str):

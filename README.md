@@ -1279,7 +1279,7 @@ How to use it:
   goes along as it is. The other computer needs PowerShell 7.5 or newer and a browser, but no Python
   and no installation of uikit. Your own script stays as it is, only the copy gets the path to the
   library in the package; for that the script must keep the line `$library = '...'`. The script behind
-  a form made with `From script` is packed too, unchanged. Other files that your scripts use are not
+  a form made with `From script` is packed too, unchanged, and so is its follow-up script. Other files that your scripts use are not
   found and have to be added by hand. The package is not signed: Windows and
   macOS may warn about files from the internet.
 
@@ -1338,6 +1338,25 @@ hand or create the form again; existing files are replaced only after a question
     plain text.**
   - Password fields of the window are empty afterwards; fill them in again before `Start`.
 - Forms made before 0.28.0 stay as they are; create the form again to get the table and the command.
+- **Follow-up script** (since 0.29.0): choose a second script when creating the form, and the window runs
+  it once for every row you tick in the result, e.g. a report first, then a change for the chosen
+  entries. This script is only read as well when the form is created.
+  - **Tick**: single rows, or `Tick shown` for everything the filter leaves over; `Untick all` takes all
+    ticks away. The total stands beside the buttons. Rows of an incomplete result can be ticked too.
+  - **`Follow-up`**: for every parameter you choose the column its value comes from. Columns of the same
+    name are chosen already. With `(own value)`, or without a matching column, a field appears whose
+    value counts for all rows. An empty cell is not passed on, so the default of the script counts; a
+    column for a list parameter gives a single value. Passwords cannot come from a column.
+  - **Dry run**: on at first, as for the first script, and starts without a question. The real run asks
+    first and names the number of calls, the columns and the first values; without a dry run it says so.
+  - The calls run one after the other in one PowerShell process, with one log for both scripts. An
+    error does not stop the remaining rows; `Cancel` does. Every row then shows `Dry run ok`, `Done`,
+    `Failed: ...` or that it was not finished. An error the script only writes (`Write-Error`) counts
+    as failed too. After a real run the successful rows lose their tick, so the rest can be repeated.
+  - Every button in the window empties the password fields: fill them in right before `Start follow-up`.
+  - `Save as CSV` includes the columns `Tick` (1 or 0) and, after a run, `Follow-up`.
+  - Not possible: more than one follow-up script, calls at the same time, `Show command` for it.
+  - Forms made before 0.29.0 stay as they are; create the form again to get this.
 - **Values of the last run** (since 0.27.0): when the script starts, the form saves text, number, date,
   selection and list fields as `<Name>.last.json` next to the start script and fills them in at the
   next start; a line above the fields says so. `Reset` brings back the defaults of all fields, empties

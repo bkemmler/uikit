@@ -527,6 +527,85 @@ class DesignerClickTest(unittest.TestCase):
         self.assertEqual((value(pin), self.ff.js(f"return {note}")), ("", False))
         until(lambda: not (folder / "tool.last.json").exists(), "the file is gone")
 
+    @unittest.skipUnless(shutil.which("pwsh"), "needs PowerShell 7")
+    def test_a_form_from_a_script_with_a_follow_up(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        folder.joinpath("list.ps1").write_text(
+            "foreach ($n in 'a1', 'a2', 'b1') { [pscustomobject]@{ Url = $n } }", encoding="utf-8")
+        folder.joinpath("set.ps1").write_text(
+            "param([Parameter(Mandatory)][string]$Url, [switch]$DebugMode)\nif ($Url -eq 'a2') { throw 'no' }", encoding="utf-8")
+        self.d = designer_app.Designer(folder)
+        self.d.start()
+        self.addCleanup(self.d.close)
+        self.ff.call("WebDriver:SwitchToFrame", {"id": None})
+        self.ff.open(self.d)
+        until(lambda: self.ff.visible("#from-script"), "the start page")
+        self.ff.js("document.getElementById('from-script').focus()")
+        self.ff.press("ArrowDown")
+        until(lambda: self.ff.visible("#script-name"), "the script was read")
+        self.ff.js("document.getElementById('follow-script').focus()")
+        self.ff.press("ArrowDown")
+        until(lambda: self.ff.js("return document.getElementById('status').textContent") == "set.ps1 was read. It was not run.",
+              "the follow-up script was read")
+        self.ff.click("#script-name ~ button")
+        until(lambda: self.ff.text("#name") == "list.ui.json", "the editor")
+        self.ready()
+
+        self.ff.call("WebDriver:SwitchToFrame", {"id": None})
+        proc = subprocess.Popen([shutil.which("pwsh"), "-NoProfile", "-File", str(folder / "Start-List.ps1"), "-NoBrowser",
+                                 "-LogPath", str(folder / "x.log")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        url = next(line for line in proc.stdout if line.startswith("Open in the browser: ")).split(": ", 1)[1].strip()
+        self.ff.call("WebDriver:Navigate", {"url": url})
+
+        def click(tag, text):
+            self.ff.js("for (const b of document.querySelectorAll('.wanted')) b.classList.remove('wanted');"
+                       "[...document.querySelectorAll(arguments[0])].find((b) => b.checkVisibility() && b.textContent.trim() === arguments[1])"
+                       ".classList.add('wanted')", tag, text)
+            self.ff.click(".wanted")
+
+        def shows(text):
+            until(lambda: text in self.ff.js("return [...document.querySelectorAll('.uk-text')].filter((n) => n.checkVisibility())"
+                                             ".map((n) => n.textContent)"), text)
+
+        def cells(column):
+            return self.ff.js("return [...document.querySelectorAll('.tabulator-cell')].filter((c) => c.checkVisibility() && "
+                              "c.getAttribute('tabulator-field') === arguments[0]).map((c) => c.querySelector('input')?.checked ?? c.textContent)",
+                              column)
+
+        until(lambda: self.ff.visible("wa-button"), "the form")
+        click("wa-button", "Start")
+        shows("0 of 3 ticked")
+        self.ff.click(".tabulator-row:nth-child(3) .tabulator-cell[tabulator-field=tick] input")
+        shows("1 of 3 ticked")
+        self.ff.click("wa-tab-group wa-input")
+        self.ff.type("a")
+        until(lambda: cells("c1") == ["a1", "a2"], "the filter")
+        click("wa-button", "Tick shown")
+        shows("3 of 3 ticked")
+        click("wa-tab", "Follow-up")
+        until(lambda: self.ff.visible("wa-tab-group wa-switch"), "the tab")
+        self.assertEqual(self.ff.js("const s = document.querySelector('wa-tab-group wa-select');"
+                                    "return [...s.querySelectorAll('wa-option')].find((o) => o.value === s.value).textContent.trim()"), "Url")
+        click("wa-button", "Start follow-up")
+        shows("Dry run: 2 ok, 1 failed.")
+        shows("3 of 3 ticked")
+
+        click("wa-tab", "Follow-up")
+        until(lambda: self.ff.visible("wa-tab-group wa-switch"), "the tab")
+        self.ff.click("wa-tab-group wa-switch")
+        click("wa-button", "Start follow-up")
+        until(lambda: self.ff.visible("wa-dialog[open] .tabulator-cell"), "the question")
+        shows("Calls of the script: 3, one per ticked row.")
+        self.assertEqual(cells("first"), ["a1 | a2 | b1"])
+        click("wa-dialog[open] wa-button", "Run")
+        shows("Follow-up: 2 ok, 1 failed.")
+        shows("1 of 3 ticked")
+        self.assertEqual((cells("tick"), cells("status")), ([False, True], ["Done", "Failed: no"]))
+
     def test_bindings_follow_into_a_list(self):
         self.show(json.dumps({"uikit": 1, "root": {"type": "window", "title": "T", "children": [
             {"type": "repeat", "items": "{people}", "children": [{"type": "column", "children": [{"type": "text", "text": "{.name}"}]}]},

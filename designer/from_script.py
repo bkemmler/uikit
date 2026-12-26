@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 READER = Path(__file__).resolve().parent / "read-script.ps1"
 # shortcut: goes by the name alone, better by the type once scripts declare their secrets as [securestring]
@@ -61,8 +62,9 @@ RESULT = r"""
         $table = Find-Element $app.Template['root'] 'result'
         if ($data['columns'].Count -and $table) {
             $describe = { "$($_['key']) $($_['align']) $($_['title'])" }
-            if (Compare-Object @($table['columns'] | ForEach-Object $describe) @($data['columns'] | ForEach-Object $describe) -CaseSensitive) {
-                $table['columns'] = @(foreach ($column in $data['columns']) { $column + @{ sortable = $true } })
+            $own, $old = $table['columns'].Where({ $_['key'] -notmatch '^c\d+$' }, 'Split')   # own: columns of the window itself
+            if (Compare-Object @($old | ForEach-Object $describe) @($data['columns'] | ForEach-Object $describe) -CaseSensitive) {
+                $table['columns'] = @($own) + @(foreach ($column in $data['columns']) { $column + @{ sortable = $true } })
                 $app.Set('result.view', @{})   # sorting and widths belong to the old columns
                 $app.Load($app.Template)
             }
@@ -106,6 +108,174 @@ RESULT = r"""
         }
         return $text
     }"""
+
+# Generated for a form with a follow-up script. Get-FollowParameter stands above it.
+FOLLOW = r"""
+    $followMap = [ordered]@{ __MAP__ }   # parameter = field with its column
+    $followRequired = @(__REQUIRED__)
+    $followBooleans = @(__BOOLEANS__)
+    $script:found = @()      # columns of the last result
+    $script:next = $null     # calls waiting for the answer in the dialog
+    $script:called = $null   # the follow-up run that is going on
+
+    # Runs in its own process, as a script file: the follow-up script once per ticked row, one after the other.
+    $followLoop = {
+        param([string]$Path, [System.Collections.IDictionary]$Common, [string]$Calls)
+        $folder = (Get-Location).Path
+        $list = @(ConvertFrom-Json -InputObject $Calls -AsHashtable -DateKind String)
+        $failed = $false
+        for ($i = 0; $i -lt $list.Count; $i++) {
+            Set-Location -LiteralPath $folder
+            $status = "Row $($i + 1) of $($list.Count)"
+            Write-Progress -Activity 'Follow-up' -Status $status -PercentComplete (100 * $i / $list.Count)
+            Write-Host "--- $status ---"
+            $params = @{}
+            foreach ($entry in $Common.GetEnumerator()) { $params[$entry.Key] = $entry.Value }
+            foreach ($entry in $list[$i]['values'].GetEnumerator()) { $params[$entry.Key] = $entry.Value }
+            $reason = ''
+            try {
+                & $Path @params 2>&1 3>&1 | ForEach-Object {
+                    if ($_ -is [System.Management.Automation.WarningRecord]) { Write-Host "WARNING: $_" }
+                    elseif ($_ -is [System.Management.Automation.ErrorRecord]) {
+                        Write-Host "ERROR: $_"
+                        # programs write all sorts of things to stderr, their exit code decides
+                        if (-not $reason -and $_.FullyQualifiedErrorId -notlike 'NativeCommandError*') { $reason = "$_" }
+                    } else { $_ }
+                } | Out-String -Stream | ForEach-Object { Write-Host $_ }
+                if (-not $? -and -not $reason) { $reason = "exit code $LASTEXITCODE" }
+            } catch {
+                Write-Host "ERROR: $_"
+                $reason = "$_"
+            }
+            if ($reason) { $failed = $true }
+            [pscustomobject]@{ Nr = $list[$i]['nr']; Reason = $reason -replace '\s+', ' ' }
+        }
+        Write-Progress -Activity 'Follow-up' -Status $status -PercentComplete 100
+        if ($failed) { exit 1 }
+    }
+
+    # Which column goes to which parameter: the one of the same name, until the user chooses.
+    function Update-Mapping {
+        param($app)
+        $titles = @($script:found | ForEach-Object { $_['title'] })
+        $form = $app.Get('form')
+        $news = @{}
+        $options = @(
+            @{ value = ''; label = $(if ($titles.Count) { '(no column of the same name)' } else { '(column of the same name)' }) }
+            @{ value = '-'; label = '(own value)' })
+        foreach ($entry in $followMap.GetEnumerator()) {
+            $now = $form[$entry.Value]
+            if ($titles.Count -and $now -ne '-' -and $now -cnotin $titles) {
+                $now = "$(@($titles -eq $entry.Key) | Select-Object -First 1)"
+                $news["form.$($entry.Value)"] = $now
+            }
+            $news["follow.mapped.$($entry.Value)"] = $now -notin '', '-'
+            if (-not $titles.Count -and $now -notin '', '-') { $options += @{ value = $now; label = $now } }   # remembered
+        }
+        $news['follow.columns'] = @($options) + @($titles | ForEach-Object { @{ value = $_; label = $_ } })
+        $app.Update($news)
+    }
+
+    function Update-Ticked {
+        param($app)
+        $rows = @($app.Get('result.rows'))
+        $app.Set('follow.ticked', "$(@($rows | Where-Object { $_['tick'] }).Count) of $($rows.Count) ticked")
+    }
+
+    # The rows the filter of the table shows: every word in some visible column.
+    function Get-ShownRow {
+        param($app)
+        $words = @("$($app.Get('result.filter'))".ToLowerInvariant() -split '\s+' | Where-Object { $_ })
+        $keys = @($script:found | ForEach-Object { $_['key'] }) + @(if ($app.Get('follow.used')) { 'status' })
+        foreach ($row in $app.Get('result.rows')) {
+            $text = (@(foreach ($key in $keys) { "$($row[$key])" }) -join "`n").ToLowerInvariant()
+            if (-not @($words | Where-Object { -not $text.Contains($_) }).Count) { $row }
+        }
+    }
+
+    # Works out the calls. A dry run starts at once, everything else after a question.
+    function Start-FollowUp {
+        param($app, $secrets)
+        $form = $app.Get('form')
+        $ticked = @($app.Get('result.rows') | Where-Object { $_['tick'] })
+        if (-not $ticked.Count) { $app.Notify('Tick rows under Result first.', 'warning'); return }
+        $mapped = @(foreach ($entry in $followMap.GetEnumerator()) {
+                foreach ($column in $script:found) {
+                    if ($column['title'] -ceq $form[$entry.Value]) { @{ name = $entry.Key; key = $column['key']; title = $column['title'] } }
+                }
+            })
+        if (-not $mapped.Count) { $app.Notify('Choose a column for at least one parameter: otherwise every call would be the same.', 'warning'); return }
+        $common = Get-FollowParameter $app $secrets
+        $names = @($mapped | ForEach-Object { $_['name'] })
+        $missing = @($followRequired | Where-Object { $_ -notin $names -and -not $common.Contains($_) })
+        if ($missing.Count) { $app.Notify("Fill in or choose a column: $($missing -join ', ').", 'warning'); return }
+        $calls = @(foreach ($row in $ticked) {
+                $values = @{}   # an empty cell is left out: then the default of the script counts
+                foreach ($target in $mapped) {
+                    $value = $row[$target['key']]
+                    if ("$value" -eq '') { continue }
+                    if ($target['name'] -in $followBooleans) { $value = "$value" -eq 'True' }
+                    $values[$target['name']] = $value
+                }
+                @{ nr = $row['nr']; values = $values }
+            })
+        $script:next = @{ calls = $calls; common = $common; dry = __DRY__ }
+        if ($script:next['dry']) { Invoke-FollowUp $app; return }
+        $nr = 0
+        $plan = @(foreach ($target in $mapped) {
+                $nr++
+                $first = @($ticked | Select-Object -First 3 | ForEach-Object { "$($_[$target['key']])" })
+                @{ nr = $nr; name = "-$($target['name'])"; column = $target['title']; first = $first -join ' | ' }
+            })
+        $app.Update(@{ 'follow.plan' = $plan; 'follow.question' = "Calls of the script: $($calls.Count), one per ticked row."; 'ui.follow' = $true })
+    }
+
+    function Invoke-FollowUp {
+        param($app)
+        $next = $script:next
+        $script:next = $null
+        if (-not $next) { return }
+        $path = Join-Path ([System.IO.Path]::GetTempPath()) "$([System.IO.Path]::GetRandomFileName()).ps1"
+        Set-Content -LiteralPath $path -Value $followLoop.ToString() -Encoding utf8
+        $params = @{ Path = $followScript; Common = $next['common']; Calls = ConvertTo-Json -InputObject $next['calls'] -Depth 5 -Compress }
+        if (-not $app.StartRun('run', $path, $params, '', $next['calls'].Count)) { Remove-Item -LiteralPath $path; return }
+        $script:called = @{ path = $path; dry = $next['dry']; rows = @{} }
+        foreach ($call in $next['calls']) { $script:called['rows'][$call['nr']] = $true }
+        $app.Set('ui.tab', 0)
+        Save-LastValue $app
+    }
+
+    # The outcome per row. Only what a real run has done loses its tick.
+    function Show-FollowUp {
+        param($app, $data)
+        $called = $script:called
+        $script:called = $null
+        Remove-Item -LiteralPath $called['path'] -ErrorAction SilentlyContinue
+        $reasons = @{}
+        foreach ($row in $data['rows']) { $reasons["$($row['c1'])"] = "$($row['c2'])" }
+        $count = @{ good = 0; bad = 0; none = 0 }
+        $rows = @($app.Get('result.rows'))
+        foreach ($row in $rows) {
+            if (-not $called['rows'].ContainsKey($row['nr'])) { continue }
+            $reason = $reasons["$($row['nr'])"]
+            if ($null -eq $reason) { $row['status'] = 'No result: the run was stopped'; $count['none']++ }
+            elseif ($reason) { $row['status'] = "Failed: $reason"; $count['bad']++ }
+            else {
+                $row['status'] = if ($called['dry']) { 'Dry run ok' } else { 'Done' }
+                if (-not $called['dry']) { $row['tick'] = $false }
+                $count['good']++
+            }
+        }
+        $note = "$(if ($called['dry']) { 'Dry run' } else { 'Follow-up' }): $($count['good']) ok, $($count['bad']) failed"
+        if ($count['none']) { $note += ", $($count['none']) without a result" }
+        $app.Update(@{ 'result.rows' = $rows; 'follow.used' = $true; 'follow.note' = "$note."; 'ui.tab' = 1 })
+        Update-Ticked $app
+    }
+
+    Update-Mapping $app"""
+
+
+IDLE = {"enabled": "{!run.running}"}
 
 
 class Refused(Exception):
@@ -165,8 +335,9 @@ def plain(text):
     return f" {text}" if text.startswith("@") else text
 
 
-def build(info, chosen, title, script, quoted):
-    """(template, state, functions) for the script; script: its path as seen from the start script."""
+def make_fields(info, chosen, prefix=None):
+    """The fields for the parameters and the lines that turn them into $params. prefix: those of a follow-up script,
+    where a parameter can also come from a column of the result (mapping: parameter to the field with the column)."""
     fields, _omitted = parameters(info, chosen)
     if info["should_process"] and not any(p["name"].lower() in ("debugmode", "whatif") for p in fields):
         fields.append({"name": "WhatIf", "kind": "switch", "mandatory": False, "options": [], "min": None, "max": None,
@@ -177,18 +348,22 @@ def build(info, chosen, title, script, quoted):
     children, form, fixed, passed, checks, remember, secret = [], {}, [], [], [], [], False
     asked = [f"'{p['name']}'" for p in fields if p["kind"] != "switch" and SECRET.search(p["name"])]
     booleans = [f"'{p['name']}'" for p in fields if p["kind"] == "switch" and "switch" not in p.get("type", "switch").lower()]
-    idle = {"enabled": "{!run.running}"}
+    mapping, idle = {}, IDLE
 
     for nr, p in enumerate(fields, 1):
         name, kind, default = p["name"], p["kind"], p["default"]
         key = name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) else f"p{nr}"
+        if prefix:
+            source, key = f"{prefix}map_{key}", f"{prefix}own_{key}"
         ps = f"$params['{name}']"
         get = f"$form['{key}']"
         if name.lower() == "modus" and {"manual", "automatic"} <= {o.lower() for o in p["options"]}:
             fixed.append(f"{ps} = 'Automatic'   # a run in a window cannot ask")
             continue
         label = {"label": plain(name)}
-        required = {"required": True} if p["mandatory"] else {}
+        # "validate" looks at the whole window: a field of the follow-up script must not hold up the first one
+        required = {"required": True} if p["mandatory"] and not prefix else {}
+        above, lines = len(children), len(passed)
         if kind == "switch" and p["computed"] and name != dry:  # on and off alone would hide what the script does on its own
             kind, p = "choice", {**p, "options": ["True", "False"]}
         if p["kind"] not in ("switch", "password", "credential") and not SECRET.search(name):
@@ -205,7 +380,7 @@ def build(info, chosen, title, script, quoted):
             options = [{"value": o, "label": plain(o)} for o in p["options"]]
             if not default:
                 options.insert(0, {"value": "", "label": "(choose)" if p["mandatory"] else "(not set)"})
-                if p["mandatory"]:
+                if p["mandatory"] and not prefix:
                     checks.append((get, name))
             children.append({"type": "select", **label, "value": value, "options": options, **idle})
             passed.append(when % (f"{get} -eq 'True'" if kind == "choice" else get))
@@ -228,11 +403,23 @@ def build(info, chosen, title, script, quoted):
             passed.append(when % f"[string[]]@({get} -split '\\r?\\n' | Where-Object {{ $_.Trim() }})")
         else:
             form[key] = default if default is not None else None if kind == "number" else ""
-            limits = {k: p[k] for k in ("min", "max") if kind == "number" and p[k] is not None}
+            limits = {k: p[k] for k in ("min", "max") if kind == "number" and p[k] is not None and not prefix}
             children.append({"type": "input", "kind": kind, **label, "value": value, **limits, **required, **idle})
             passed.append(when % get)
 
+        if prefix and name != dry and p["kind"] not in ("password", "credential"):
+            mapping[name] = source
+            form[source] = ""
+            remember.append(f"'{source}'")
+            mapped = f"follow.mapped.{source}"
+            children[above:] = [{"type": "select", "label": plain(f"{name}: column"), "value": f"{{form.{source}}}",
+                                 "options": "{follow.columns}", "on_change": "follow.map", **idle},
+                                *({**child, "visible": f"{{!{mapped}}}"} for child in children[above:])]
+            passed[lines:] = [f"if (-not $app.Get('{mapped}')) {{ {line} }}" for line in passed[lines:]]
+
         notes = [p["help"]]
+        if prefix and kind == "number" and (p["min"], p["max"]) != (None, None):
+            notes.append(" ".join(f"{word} {p[k]}." for word, k in (("At least", "min"), ("At most", "max")) if p[k] is not None))
         if kind == "list":
             notes.append("One value per line." + (f" Allowed: {', '.join(p['options'])}." if p["options"] else ""))
         if p["computed"]:
@@ -240,23 +427,82 @@ def build(info, chosen, title, script, quoted):
         if any(notes):
             children.append({"type": "text", "style": "muted", "text": plain(" ".join(n for n in notes if n))})
 
+    if info["should_process"]:
+        fixed.append("$params['Confirm'] = $false   # a run in a window cannot ask; the window does it before")
+    return SimpleNamespace(children=children, form=form, lines=fixed + passed, checks=checks, remember=remember, secret=secret,
+                           asked=asked, booleans=booleans, dry=dry, mapping=mapping,
+                           required=[f"'{p['name']}'" for p in fields if p["mandatory"]],
+                           flags=[f"'{p['name']}'" for p in fields if p["kind"] == "switch"])
+
+
+def parameter_function(name, made):
+    return "\n".join([
+        f"    function {name} {{",
+        f"        param($app{', $secrets' if made.secret else ''})",
+        "        $form = $app.Get('form')",
+        "        $params = [ordered]@{}   # an empty field is left out: then the default of the script counts",
+        *(f"        {line}" for line in made.lines),
+        "        return $params",
+        "    }"])
+
+
+def build(info, chosen, title, script, quoted, follow=None):
+    """(template, state, functions) for the script; script: its path as seen from the start script.
+    follow: (info, chosen, script) of a second script that runs once per ticked row of the result."""
+    first, idle = make_fields(info, chosen), IDLE
+    children, form, checks, remember, secret, dry = (first.children, first.form, first.checks, first.remember, first.secret,
+                                                     first.dry)
+    second = None
+    if follow:
+        prefix = "next_"
+        while any(key.lower().startswith(prefix) for key in form):
+            prefix += "_"
+        second = make_fields(follow[0], follow[1], prefix)
+        follow_name = Path(follow[2]).name
+        if not second.mapping:
+            raise Refused(f"{follow_name} has no parameter that could take a value of a row")
+        form.update(second.form)
+        remember += second.remember
     if not children:
         children.append({"type": "text", "style": "muted", "text": "This script has no parameters."})
     if form:
         children.insert(0, {"type": "text", "style": "muted", "visible": "{ui.remembered}",
                             "text": "Values of the last run. Reset brings back the defaults."})
-    if info["should_process"]:
-        fixed.append("$params['Confirm'] = $false   # a run in a window cannot ask; the window does it before")
 
-    def dialog(ident, heading, text, yes):
+    def dialog(ident, heading, text, yes, *more):
         return {"type": "dialog", "id": ident, "title": heading, "open": f"{{ui.{ident}}}", "on_close": f"{ident}.no", "children": [
             {"type": "text", "text": text},
+            *more,
             {"type": "row", "gap": "s", "children": [
                 {"type": "button", "text": yes, "variant": "danger", "on_click": f"{ident}.yes"},
                 {"type": "button", "text": "Back", "on_click": f"{ident}.no", "default": True}]}]}
 
     def when_phase(phase, text):
         return {"type": "text", "text": text, "visible": {"path": "run.phase", "eq": phase}}
+
+    ticking, status, extra_tabs, extra_dialogs = [], [], [], []
+    if second:
+        ticked = {"type": "text", "text": "{follow.ticked}"}
+        ticking = [{"type": "row", "gap": "m", "children": [
+            {"type": "button", "text": "Tick shown", "on_click": "tick.shown", "enabled": "{result.rows}"},
+            {"type": "button", "text": "Untick all", "on_click": "tick.none", "enabled": "{result.rows}"},
+            ticked, {"type": "text", "text": "{follow.note}", "visible": "{follow.note}"}]}]
+        status = [{"key": "tick", "title": "Tick", "edit": "checkbox", "width": 60},
+                  {"key": "status", "title": "Follow-up", "sortable": True, "width": 200, "visible": "{follow.used}"}]
+        hint = f"Runs {plain(follow_name)} once for every ticked row, one after the other."
+        if second.secret:
+            hint += " Every button empties the password fields: fill them in last."
+        extra_tabs = [{"type": "tab", "title": "Follow-up", "children": [
+            {"type": "row", "gap": "s", "children": [
+                {"type": "button", "text": "Start follow-up", "variant": "primary", "on_click": "follow.start", **idle}, ticked]},
+            {"type": "text", "style": "muted", "text": hint}, *second.children]}]
+        extra_dialogs = [{"width": 800, **dialog(
+            "follow", f"Run {plain(follow_name)}?", "{follow.question}", "Run",
+            {"type": "text", "text": f"{second.dry} is off: the script will make changes." if second.dry
+             else "This script has no dry run: whatever it does happens at once."},
+            {"type": "table", "label": "Values", "rows": "{follow.plan}", "row_key": "nr", "columns": [
+                {"key": "name", "title": "Parameter", "width": 150}, {"key": "column", "title": "Column", "width": 150},
+                {"key": "first", "title": "First values", "width": 430}]})}]
 
     run_area = [
         {"type": "row", "gap": "s", "children": [
@@ -281,17 +527,20 @@ def build(info, chosen, title, script, quoted):
                     {"type": "input", "label": "Filter", "value": "{result.filter}", "live": True, "grow": 1},
                     {"type": "button", "text": "Save as CSV", "csv": "result", "enabled": "{result.rows}"}]},
                 {"type": "text", "style": "muted", "text": "{result.note}", "visible": "{result.note}"},
+                *ticking,
                 {"type": "table", "id": "result", "label": "Result", "grow": 1, "rows": "{result.rows}", "row_key": "nr",
                  "filter": "{result.filter}", "view": "{result.view}", "on_sort": "result.sort",
-                 "columns": [{"key": "c1", "title": "Result"}]}]}]},
+                 **({"on_edit": "result.edit"} if second else {}),
+                 "columns": [*status, {"key": "c1", "title": "Result"}]}]}, *extra_tabs]},
     ]
     dialogs = [dialog("stop", "Stop the script?", "The script is stopped at once. Work may be left half done.", "Stop"),
                {"type": "dialog", "id": "command", "title": "Command", "open": "{ui.command}", "on_close": "command.close", "children": [
                    {"type": "input", "kind": "multiline", "rows": 6, "label": "For the PowerShell console", "value": "{ui.command_text}"},
                    {"type": "text", "style": "muted", "text":
                     "It asks for passwords and for fields whose name sounds like a secret. A secret in any other field stands here in plain text."
-                    + (" The password fields of the window are empty again: fill them in before Start." if secret else "")},
-                   {"type": "button", "text": "Close", "on_click": "command.close", "default": True}]}]
+                    + (" The password fields of the window are empty again: fill them in before Start."
+                       if secret or second and second.secret else "")},
+                   {"type": "button", "text": "Close", "on_click": "command.close", "default": True}]}, *extra_dialogs]
     if dry:
         dialogs.insert(0, dialog("confirm", f"Run without {dry}?", f"{dry} is off: the script will make changes.", "Run"))
     # two panes: however many fields there are, the buttons and the log stay in sight
@@ -304,7 +553,10 @@ def build(info, chosen, title, script, quoted):
                      "result": "", "exit_code": None},
              "result": {"rows": [], "note": "Objects the script returns appear here.", "filter": "", "view": {}},
              "ui": {"tab": 0, "stop": False, "command": False, "command_text": "",
-                    **({"confirm": False} if dry else {}), **({"remembered": False} if form else {})}}
+                    **({"confirm": False} if dry else {}), **({"remembered": False} if form else {}),
+                    **({"follow": False} if second else {})},
+             **({"follow": {"columns": [{"value": "", "label": "(column of the same name)"}], "mapped": dict.fromkeys(second.mapping.values(), False), "used": False,
+                            "ticked": "0 of 0 ticked", "note": "", "question": "", "plan": []}} if second else {})}
 
     run = [f"if (-not {get}) {{ $app.Notify('Choose a value for {name}.', 'warning'); return }}" for get, name in checks]
     if run:
@@ -322,45 +574,69 @@ def build(info, chosen, title, script, quoted):
         return "\n".join([f"    $app.On('{event}', {{", "        param($data, $app)", *(f"        {line}" for line in lines), "    })"])
 
     forget = ["$script:secrets = @{}"] if secret else []
+
+    def path_lines(variable, path):
+        return [f"    ${variable} = '{quoted(path)}'   # seen from the folder of this script; \"Hand over\" packs this file too",
+                f"    if (-not [System.IO.Path]::IsPathRooted(${variable})) {{ ${variable} = Join-Path $PSScriptRoot ${variable} }}",
+                f"    if (-not (Test-Path -LiteralPath ${variable})) {{ throw \"the script was not found: ${variable}\" }}"]
+
+    cleared = {"'result.rows'": "@()", "'result.note'": "''", "'ui.tab'": "0"}
+    if second:
+        cleared |= {"'follow.used'": "$false", "'follow.note'": "''", "'follow.ticked'": "'0 of 0 ticked'"}
     code = "\n".join([
-        f"    $targetScript = '{quoted(script)}'   # seen from the folder of this script; \"Hand over\" packs this file too",
-        "    if (-not [System.IO.Path]::IsPathRooted($targetScript)) { $targetScript = Join-Path $PSScriptRoot $targetScript }",
-        "    if (-not (Test-Path -LiteralPath $targetScript)) { throw \"the script was not found: $targetScript\" }",
+        *path_lines("targetScript", script),
+        *(path_lines("followScript", follow[2]) if second else []),
         "    # A file your script looks for in its loop, to end in good order. Without one, Cancel stops it at once.",
         "    $cancelFile = ''",
         "    $maxRows = 5000   # objects of the script shown under Result; more make the window slow. 0: they go to the log",
         *(["    $secrets = @{}"] if secret else []),
         *([REMEMBER.replace("__NAMES__", ", ".join(remember)).replace("__FILE__", quoted(f"{title}.last.json"))] if form else []),
         "",
-        "    function Get-TargetParameter {",
-        f"        param($app{', $secrets' if secret else ''})",
-        "        $form = $app.Get('form')",
-        "        $params = [ordered]@{}   # an empty field is left out: then the default of the script counts",
-        *(f"        {line}" for line in fixed + passed),
-        "        return $params",
-        "    }",
+        parameter_function("Get-TargetParameter", first),
         "",
         "    function Start-Target {",
         "        param($app)",
         f"        $params = Get-TargetParameter $app{' $secrets' if secret else ''}",
         *(f"        {line}" for line in forget),
         "        if ($app.StartRun('run', $targetScript, $params, $cancelFile, $maxRows)) {",
-        "            $app.Update(@{ 'result.rows' = @(); 'result.note' = ''; 'ui.tab' = 0 })",
+        f"            $app.Update(@{{ {'; '.join(f'{path} = {value}' for path, value in cleared.items())} }})",
         *(["            Save-LastValue $app"] if form else []),
         "        }",
         "    }",
-        RESULT.replace("__ASKED__", ", ".join(asked)).replace("__BOOLEANS__", ", ".join(booleans))])
+        RESULT.replace("__ASKED__", ", ".join(first.asked)).replace("__BOOLEANS__", ", ".join(first.booleans)),
+        *(["", parameter_function("Get-FollowParameter", second),
+           FOLLOW.replace("__MAP__", "; ".join(f"'{name}' = '{field}'" for name, field in second.mapping.items()))
+                 .replace("__REQUIRED__", ", ".join(second.required)).replace("__BOOLEANS__", ", ".join(second.flags))
+                 .replace("__DRY__", f"[bool]$form['{prefix}own_{second.dry}']" if second.dry else "$false")] if second else [])])
     events = [on("run.start", *run), on("command.show", *show), on("command.close", "$app.Set('ui.command', $false)"),
               on("result.sort", "$app.Set('result.rows', @(Get-SortedRow $app.Get('result.rows') $data))")]
     if form:
         events.append(on("form.reset", "$app.Update($defaults + @{ 'ui.remembered' = $false })",
                          "try { if (Test-Path -LiteralPath $lastPath) { Remove-Item -LiteralPath $lastPath } }",
-                         "catch { $app.Log('WARN', \"the values of the last run cannot be deleted: $($_.Exception.Message)\") }"))
+                         "catch { $app.Log('WARN', \"the values of the last run cannot be deleted: $($_.Exception.Message)\") }",
+                         *(["Update-Mapping $app"] if second else [])))
     if dry:
         events += [on("confirm.yes", "$app.Set('ui.confirm', $false)", "Start-Target $app"),
                    on("confirm.no", "$app.Set('ui.confirm', $false)", *forget)]
     events += [on("run.cancel", "$app.Set('ui.stop', $true)"),
                on("stop.yes", "$app.Set('ui.stop', $false)", "$null = $app.CancelRun('run')"),
                on("stop.no", "$app.Set('ui.stop', $false)"),
-               on("run.ended", "$app.Set('ui.stop', $false)   # nothing left to stop", "Show-Result $app $data")]
+               on("run.ended", "$app.Set('ui.stop', $false)   # nothing left to stop",
+                  *(["if ($script:called) { Show-FollowUp $app $data; return }"] if second else []),
+                  "Show-Result $app $data",
+                  *(["if ($data.Count -and $data['columns'].Count) { $script:found = @($data['columns']); Update-Mapping $app }",
+                     "Update-Ticked $app"] if second else []))]
+    if second:
+        events += [
+            on("result.edit", "if ($data['key'] -ne 'tick') { return }",
+               "$at = [array]::FindIndex([object[]]$app.Get('result.rows'), [Predicate[object]]{ $args[0]['nr'] -eq $data['row_key'] })",
+               "if ($at -ge 0) { $app.Set(\"result.rows.$at.tick\", [bool]$data['value']); Update-Ticked $app }"),
+            on("tick.shown", "foreach ($row in Get-ShownRow $app) { $row['tick'] = $true }",
+               "$app.Set('result.rows', @($app.Get('result.rows')))", "Update-Ticked $app"),
+            on("tick.none", "foreach ($row in $app.Get('result.rows')) { $row['tick'] = $false }",
+               "$app.Set('result.rows', @($app.Get('result.rows')))", "Update-Ticked $app"),
+            on("follow.map", "Update-Mapping $app"),
+            on("follow.start", f"Start-FollowUp $app{' $data[' + repr('secrets') + ']' if second.secret else ''}"),
+            on("follow.yes", "$app.Set('ui.follow', $false)", "Invoke-FollowUp $app"),
+            on("follow.no", "$app.Set('ui.follow', $false)", "$script:next = $null")]
     return template, state, "\n\n".join([code, *events])

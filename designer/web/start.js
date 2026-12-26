@@ -30,27 +30,53 @@ export async function startPage(section, api, status) {
     open({ name: name.value, kind: form.elements.kind.value });
   });
   const details = h('form', {});
+  // A select that has the chosen script read; show(found) gets the result, null while there is none.
+  const chooser = (id, none, files, show) => {
+    const choose = h('select', { id, onchange: async () => {
+      const script = choose.value;
+      show(null);
+      if (!script) return;
+      status(`Reading ${script} …`);
+      try {
+        const found = await api('/api/read-script', { script });
+        if (choose.value !== script || !choose.isConnected) return; // another one was chosen meanwhile
+        show(found);
+        status(`${script} was read. It was not run.`);
+      } catch (e) {
+        if (choose.value === script) status(e.message, true);
+      }
+    } }, h('option', { value: '' }, none), ...files.map((file) => h('option', { value: file }, file)));
+    return choose;
+  };
   let read = null; // what the designer found in the chosen script
-  const choose = h('select', { id: 'from-script', onchange: async () => {
-    const script = choose.value;
-    read = null;
+  let follow = null; // the select for the follow-up script
+  let next = null; // and what was found in that one
+  const choose = chooser('from-script', '(choose a script)', scripts, (found) => {
+    read = found;
+    next = null;
     details.replaceChildren();
-    if (!script) return;
-    status(`Reading ${script} …`);
-    try {
-      const found = await api('/api/read-script', { script });
-      if (choose.value !== script) return; // another one was chosen meanwhile
-      read = found;
-      details.replaceChildren(...describe(found));
-      status(`${script} was read. It was not run.`);
-    } catch (e) {
-      if (choose.value === script) status(e.message, true);
-    }
-  } }, h('option', { value: '' }, '(choose a script)'), ...scripts.map((file) => h('option', { value: file }, file)));
+    if (!found) return;
+    details.append(...describe(found, 'set'));
+    if (!usable(found.sets).length) return;
+    const more = h('div', {});
+    follow = chooser('follow-script', '(none)', scripts.filter((file) => file !== choose.value), (other) => {
+      next = other;
+      more.replaceChildren(...(other ? describe(other, 'follow_set') : []));
+    });
+    details.append(
+      h('label', { htmlFor: 'follow-script' }, 'Follow-up script (optional): runs once for every row ticked in the result'), follow, more,
+      h('label', { htmlFor: 'script-name' }, 'Name of the form'),
+      h('input', { id: 'script-name', name: 'name', defaultValue: found.name, required: true, maxLength: 64, autocomplete: 'off', spellcheck: false }),
+      h('p', {}, 'Writes the template, its test data and the start script into the project folder.'),
+      h('button', { type: 'submit' }, 'Create form'));
+  });
   details.addEventListener('submit', async (e) => {
     e.preventDefault();
     const { elements } = details;
-    const body = { script: choose.value, name: elements.name.value, set: read.sets.length > 1 ? elements.set.value : read.sets[0].name };
+    const chosen = (found, field) => (found.sets.length > 1 ? elements[field]?.value ?? '' : found.sets[0].name);
+    if (follow.value && !(next && usable(next.sets).length)) return status(`The follow-up script ${follow.value} has not been read yet or cannot be used`, true);
+    const body = { script: choose.value, name: elements.name.value, set: chosen(read, 'set'),
+      ...(next ? { follow: follow.value, follow_set: chosen(next, 'follow_set') } : {}) };
     try {
       try {
         await api('/api/from-script', body);
@@ -82,9 +108,10 @@ export async function startPage(section, api, status) {
   status('A new template is written when you choose "Save", a form from a script when you choose "Create form".');
 }
 
-/** Name, parameter set and notes for a script that was read. */
-function describe({ name, sets, prompts }) {
-  const usable = sets.filter((set) => !set.refused);
+const usable = (sets) => sets.filter((set) => !set.refused);
+
+/** Notes and the choice of the parameter set for a script that was read; field: name of the choice in the form. */
+function describe({ sets, prompts }, field) {
   const notes = sets.flatMap((set) => {
     const prefix = sets.length > 1 ? `${set.name}: ` : '';
     return set.refused ? [`${prefix}not possible, ${set.refused}`]
@@ -93,13 +120,7 @@ function describe({ name, sets, prompts }) {
   if (prompts.length) notes.push(`The script asks for input, which a window cannot answer: ${prompts.join(', ')}`);
   return [
     ...(notes.length ? [h('ul', { className: 'notes' }, ...notes.map((note) => h('li', {}, note)))] : []),
-    ...(usable.length ? [
-      ...(sets.length > 1 ? [h('fieldset', {}, h('legend', {}, 'Parameter set'), ...sets.map((set) => h('label', {},
-        h('input', { type: 'radio', name: 'set', value: set.name, disabled: !!set.refused, defaultChecked: set === usable[0] }), ` ${set.name}`)))] : []),
-      h('label', { htmlFor: 'script-name' }, 'Name of the form'),
-      h('input', { id: 'script-name', name: 'name', defaultValue: name, required: true, maxLength: 64, autocomplete: 'off', spellcheck: false }),
-      h('p', {}, 'Writes the template, its test data and the start script into the project folder.'),
-      h('button', { type: 'submit' }, 'Create form'),
-    ] : []),
+    ...(sets.length > 1 && usable(sets).length ? [h('fieldset', {}, h('legend', {}, 'Parameter set'), ...sets.map((set) => h('label', {},
+      h('input', { type: 'radio', name: field, value: set.name, disabled: !!set.refused, defaultChecked: set === usable(sets)[0] }), ` ${set.name}`)))] : []),
   ];
 }
