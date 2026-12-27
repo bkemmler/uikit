@@ -188,9 +188,10 @@ Editable table cells (2026-12-22):
 
 | Property | Where | Meaning | Native |
 |---|---|---|---|
-| `edit` | table column | `"checkbox"`, `"text"` or `"select"` (since 0.35.0): the cells of this column can be changed. The table needs `on_edit`; not together with `on_click`, and `badges` only with `"select"` (the check reports both). It applies to the whole column; to lock single rows, the application ignores their event. | yes |
+| `edit` | table column | `"checkbox"`, `"text"` or `"select"` (since 0.35.0): the cells of this column can be changed. The table needs `on_edit`; not together with `on_click`, and `badges` only with `"select"` (the check reports both). It applies to the whole column; `locked` takes single cells out. | yes |
 | `options` | table column with `edit: "select"` | The choices as for a `select` element: a list of `{ "value", "label" }` or `{path}` to one. The same for every row. (since 0.35.0) | yes |
 | `error` | table column with `edit` | Name of a field of the row, e.g. `"note_error"`. While it holds a text, the cell is marked and shows it as the reason for a refused edit. (since 0.35.0) | yes |
+| `locked` | table column with `edit` | Name of a field of the row, e.g. `"note_locked"`. While it is set, this cell cannot be edited, see "Locked cells". (since 0.36.0) | yes |
 | `on_edit` | table | Event of a changed cell: `{"row_key", "key", "value"}`. In a column with `format` the value is neutral, see "Dates and numbers by region". | yes |
 | `on_click` | table column | The cell is a button (also with `badges`): `{"row_key", "key"}`. An empty cell shows no button. | yes; with several badges each one is its own button |
 
@@ -238,6 +239,23 @@ def task_edit(data):
 - An older native program does not know both; build it again.
 
 The catalog's tree table shows both: the tax column, and an amount below 0 (`receipt.edit` in `catalog/app.py`).
+
+Locked cells (since 0.36.0):
+
+```json
+{ "key": "amount", "title": "Amount", "edit": "text", "locked": "booked" }
+```
+
+- Where the row has `"booked": true` (or a text, or a number other than 0), the cell cannot be edited. Where the field is
+  missing, `false`, `0` or empty, it can. To lock a whole row, let all its editable columns name the same field.
+- A locked text or select cell looks and acts like a cell without `edit`: a click selects the row, F2 and Tab pass it
+  over. A locked checkbox is greyed out. An `error` text is still shown.
+- If a cell is locked while somebody types in it, the text is still sent.
+- **The lock is only for display.** A client can send `on_edit` for any cell, so the handler still has to check whether
+  the row may be changed.
+- An older native program ignores `locked` and lets the cells be edited; build it again.
+
+In the catalog the groups of the tree table are locked.
 
 Dates and numbers by region (since 0.32.0):
 

@@ -278,13 +278,14 @@ class BrokenTemplates(unittest.TestCase):
             return d
         options = [{"value": "a", "label": "A"}, {"value": 2, "label": "Two"}]
         before = check(broken())
-        for good in ({"options": options}, {"options": "{kinds}", "badges": {"a": "success"}, "error": "a_error"}):
+        for good in ({"options": options}, {"options": "{kinds}", "badges": {"a": "success"}, "error": "a_error", "locked": "a_locked"}):
             self.assertEqual(check(table(edit="select", **good)), before)
         self.assertProblem(table(edit="select"), "edit select and options need each other")
         self.assertProblem(table(edit="text", options=options), "edit select and options need each other")
         self.assertProblem(table(edit="select", options=options, format="date"), "format and edit select do not go together")
         self.assertProblem(table(edit="text", badges={"a": "success"}), "edit text and badges do not go together")
         self.assertProblem(table(error="a_error"), "error needs edit")
+        self.assertProblem(table(locked="a_locked", on_click="e"), "locked needs edit")
         self.assertProblem(table(edit="select", options="{no.such}"), "no.such", state=STATE)
 
     def test_table_needs_rows(self):

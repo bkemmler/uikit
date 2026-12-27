@@ -449,6 +449,7 @@
               "edit": { "enum": ["checkbox", "text", "select"], "description": "The cells of this column can be changed; the table needs on_edit. select offers the options of the column. Not with on_click; badges only with select." },
               "options": { "$ref": "#/$defs/options", "description": "The choices of a column with edit select, the same for every row: a fixed list or a binding to a list of {value, label}. The cell shows the label, on_edit brings the value." },
               "error": { "type": "string", "description": "Name of a field of the row, e.g. note_error. While it holds a text, the cell is marked and shows it; the application sets it when it refuses an edit and empties it again. Only with edit." },
+              "locked": { "type": "string", "description": "Name of a field of the row, e.g. note_locked. While it is set (true, a text, a number other than 0), this cell cannot be edited; missing or empty: it can. Only for display, the application still checks every on_edit. Only with edit." },
               "on_click": { "$ref": "#/$defs/event", "description": "The cell is a button; data {row_key, key}. Does not select the row." }
             }
           }

@@ -1088,8 +1088,8 @@ const ELEMENTS = {
       return Promise.all(changed.map(([row, r]) => {
         const gone = Object.keys(row.getData()).filter((k) => !(k in r)); // update() only adds and replaces
         const done = row.update({ ...structuredClone(r), ...Object.fromEntries(gone.map((k) => [k, undefined])) });
-        // update() draws only the cells whose own value changed, not the one that shows an error
-        return el.columns.some((c) => c.error) ? done.then(() => row.reformat()) : done;
+        // update() draws only the cells whose own value changed, not the one that shows an error or is locked
+        return el.columns.some((c) => c.error || c.locked) ? done.then(() => row.reformat()) : done;
       }));
     };
     const restore = () => tab.getRows('visible').forEach((r) => r.reformat());
@@ -1103,7 +1103,9 @@ const ELEMENTS = {
       event(el, el.on_edit, { row_key: k, key: c.key, value });
       return true;
     };
-    const editable = () => el.columns.filter((c) => ['text', 'select'].includes(c.edit) && (c.visible === undefined || core.cond(c.visible, ctx.state)));
+    // R14.60: a field of the row that the column names locks the cell
+    const locked = (row, c) => !!c.locked && core.truthy(row.getData()[c.locked]);
+    const editable = (row) => el.columns.filter((c) => ['text', 'select'].includes(c.edit) && !locked(row, c) && (c.visible === undefined || core.cond(c.visible, ctx.state)));
     // R14.59: why the application did not take an edit, from the field of the row that the column names
     const errorOf = (data, c) => String((c.error && data[c.error]) ?? '');
     const complain = (ctl, why) => {
@@ -1151,7 +1153,7 @@ const ELEMENTS = {
           return complain(input, MSG.invalid + hint);
         }
         if (e.key === 'Tab') {
-          const cols = editable();
+          const cols = editable(row);
           const next = !e.shiftKey && cols[cols.indexOf(c) + 1];
           if (next) e.preventDefault();
           return next && finish(true, next); // otherwise the focus moves on, that commits
@@ -1190,7 +1192,7 @@ const ELEMENTS = {
       });
       ctl.addEventListener('focus', () => { const why = errorOf(row.getData(), c); if (why) complain(ctl, why); });
       ctl.addEventListener('keydown', (e) => {
-        const cols = editable();
+        const cols = editable(row);
         const next = e.key === 'Tab' && !e.shiftKey && cols[cols.indexOf(c) + 1];
         if (!next) return;
         e.preventDefault();
@@ -1220,7 +1222,24 @@ const ELEMENTS = {
       }
       return content;
     };
-    const cellFormat = (c) => (c.error ? markError(c, cellContent(c)) : cellContent(c));
+    const cellFormat = (c) => {
+      const draw = c.locked ? lockable(c) : cellContent(c);
+      return c.error ? markError(c, draw) : draw;
+    };
+    const liveClass = (c) => ({ text: 'uk-live uk-edit', select: 'uk-live uk-edit uk-pick' }[c.edit] ?? 'uk-live');
+    // A locked cell is one like any other: without these classes a click on it belongs to the row.
+    const lockable = (c) => {
+      const [draw, show] = [cellContent(c), shownCell(c)];
+      return (cell) => {
+        const off = locked(cell.getRow(), c);
+        liveClass(c).split(' ').forEach((name) => cell.getElement().classList.toggle(name, !off));
+        if (off && c.edit !== 'checkbox') return show(cell);
+        const content = draw(cell);
+        if (off) content.disabled = true;
+        return content;
+      };
+    };
+    const shownCell = (c) => (c.badges ? badgeCell(c) : lines > 1 ? lineCell(c) : (cell) => document.createTextNode(shownAs(c, cell.getValue())));
     const cellContent = (c) => {
       if (c.edit === 'checkbox') {
         return (cell) => {
@@ -1234,14 +1253,13 @@ const ELEMENTS = {
           return box;
         };
       }
-      const show = c.badges ? badgeCell(c) : lines > 1 && lineCell(c);
-      const plain = show || ((cell) => document.createTextNode(shownAs(c, cell.getValue())));
-      if (c.edit === 'select') return pickCell(c, plain);
-      if (!c.on_click) return plain;
+      const show = shownCell(c);
+      if (c.edit === 'select') return pickCell(c, show);
+      if (!c.on_click) return show;
       return (cell) => {
         if ((cell.getValue() ?? '') === '') return ''; // an empty cell is no button
         const btn = h('button', 'uk-cell-button', { type: 'button' });
-        btn.append(show ? show(cell) : shownAs(c, cell.getValue()));
+        btn.append(show(cell));
         btn.setAttribute('aria-label', `${T(c.title)}: ${btn.textContent}`);
         btn.addEventListener('click', () => event(el, c.on_click, { row_key: keyOf(cell.getRow()), key: c.key }));
         return btn;
@@ -1425,9 +1443,9 @@ const ELEMENTS = {
           headerSort: !!c.sortable,
           sorter: () => 0, // the application sorts; this only keeps the arrow in the header
           ...(lines > 1 ? { vertAlign: 'middle' } : {}),
-          ...(lines > 1 || c.badges || c.format || c.on_click || c.error || ['checkbox', 'select'].includes(c.edit) ? { formatter: cellFormat(c) } : {}),
-          ...(c.on_click || c.edit ? { cssClass: { text: 'uk-live uk-edit', select: 'uk-live uk-edit uk-pick' }[c.edit] ?? 'uk-live' } : {}),
-          ...(c.edit === 'text' ? { cellClick: (_e, cell) => { select(keyOf(cell.getRow())); openCell(cell.getRow(), c); } } : {}),
+          ...(lines > 1 || c.badges || c.format || c.on_click || c.error || c.locked || ['checkbox', 'select'].includes(c.edit) ? { formatter: cellFormat(c) } : {}),
+          ...(c.on_click || c.edit ? { cssClass: liveClass(c) } : {}),
+          ...(c.edit === 'text' ? { cellClick: (_e, cell) => { if (locked(cell.getRow(), c)) return; select(keyOf(cell.getRow())); openCell(cell.getRow(), c); } } : {}),
         })),
         rowFormatter: mark,
         // dataSorting then sends on_sort once, so the application sorts its rows
@@ -1538,8 +1556,8 @@ const ELEMENTS = {
       }
       if (e.key === 'F2') {
         const row = rowOf(selected);
-        const c = editable()[0];
-        if (row && c) tab.scrollToRow(row, 'nearest', false).then(() => enter(row, c)).catch(() => {});
+        const c = row && editable(row)[0];
+        if (c) tab.scrollToRow(row, 'nearest', false).then(() => enter(row, c)).catch(() => {});
         return;
       }
       if (e.key === 'Enter' && selected !== null) return event(el, el.on_activate, { row_key: selected });

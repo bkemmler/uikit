@@ -187,6 +187,8 @@ wa-dialog:not(.uk-high) wa-tab-panel[active], wa-dialog:not(.uk-high) wa-tab-pan
 /* the red and the grey cannot be seen on the selection */
 .uk-table .uk-selected .tabulator-cell.uk-wrong::before, .uk-table .uk-selected .tabulator-cell.uk-pick::after { color: inherit; }
 .uk-table .tabulator-cell input[type="checkbox"] { accent-color: var(--uk-primary); cursor: pointer; }
+/* locked (R14.60): the click goes to the row */
+.uk-table .tabulator-cell input[type="checkbox"]:disabled { pointer-events: none; }
 .uk-cell-button { min-width: 1.5rem; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
 .uk-cell-button:has(.uk-badge) { text-decoration: none; }
 .uk-table .tabulator-cell input[type="checkbox"]:focus-visible,

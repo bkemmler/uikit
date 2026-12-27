@@ -265,8 +265,9 @@ def check_template(doc: dict[str, Any], base_dir: Path, schema: dict[str, Any], 
                     errs.append(f"{path}.columns[{i}]: format and edit {edit} do not go together")
                 if (edit == "select") != ("options" in col):
                     errs.append(f"{path}.columns[{i}]: edit select and options need each other")
-                if "error" in col and not edit:
-                    errs.append(f"{path}.columns[{i}]: error needs edit")
+                for name in ("error", "locked"):
+                    if name in col and not edit:
+                        errs.append(f"{path}.columns[{i}]: {name} needs edit")
         if kind == "input" and el.get("secret"):
             if "id" not in el:
                 errs.append(f"{path}: a secret input needs an id")

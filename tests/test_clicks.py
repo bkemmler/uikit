@@ -1220,6 +1220,48 @@ class ClickTest(unittest.TestCase):
         until(lambda: not self.ff.js("return document.querySelectorAll('.uk-wrong').length"), "the application takes the reasons back")
         self.assertEqual(self.ff.js(look, cell(0, "name")), [False, "", None, None])
 
+    def test_locked_cells(self):
+        """R14.60"""
+        lock = {f"{key}_locked": True for key in ("name", "prio", "done")}
+        self.show([{"type": "table", "id": "t", "grow": 1, "rows": "{rows}", "selected": "{sel}", "on_edit": "edit", "columns": [
+                       {"key": "name", "title": "Name", "edit": "text", "locked": "name_locked", "error": "name_error"},
+                       {"key": "prio", "title": "Prio", "edit": "select", "locked": "prio_locked", "options": [{"value": 1, "label": "High"}, {"value": 2, "label": "Low"}]},
+                       {"key": "done", "title": "Done", "edit": "checkbox", "locked": "done_locked"},
+                       {"key": "note", "title": "Note", "edit": "text"}]}],
+                  {"sel": None, "rows": [{"id": 1, "name": "x", "prio": 1, "done": True, "note": "n", **lock, "name_error": "why"},
+                                         {"id": 2, "name": "y", "prio": 2, "done": False, "note": "m"}]},
+                  lambda app: app.on("edit")(lambda data: self.events.append(("edit", data))))
+        look = ("return ['name', 'prio', 'done'].map((f) => { const c = document.querySelector(arguments[0] + ` [tabulator-field=${f}]`);"
+                "return [c.textContent, c.matches('.uk-live'), c.matches('.uk-pick'), !!c.querySelector('select, input:not(:disabled)')]; })")
+        row = uk("t", ".tabulator-row:nth-child(1)")
+        shut = [["x", False, False, False], ["High", False, False, False], ["", False, False, False]]
+        self.assertEqual(self.ff.js(look, row), shut)
+        self.assertTrue(self.ff.js("return document.querySelector(arguments[0]).matches('.uk-wrong')", cell(0, "name")))
+        for field in ("name", "prio", "done"):  # a click on it selects the row and opens nothing
+            self.app.set("sel", 2)
+            until(lambda: self.ff.js("return document.querySelector(arguments[0]).matches('.uk-selected')", uk("t", ".tabulator-row:nth-child(2)")), "row 2 is selected")
+            self.ff.click(cell(0, field))
+            self.state("sel", 1)
+        self.assertEqual(self.ff.js("return document.querySelectorAll('.uk-cell-input, .uk-cell-select:open').length"), 0)
+        self.ff.press("F2")  # the first cell that is not locked
+        self.assertEqual(self.ff.js("return document.activeElement.closest('.tabulator-cell')?.getAttribute('tabulator-field')"), "note")
+        self.ff.press("Escape")
+        self.assertEqual(self.events, [])
+        # only the field of the lock changes, not the value of the cell
+        rows = self.app.get("rows")
+        self.app.set("rows", [{k: v for k, v in rows[0].items() if not k.endswith("_locked")}, {**rows[1], **lock}])
+        until(lambda: self.ff.js(look, row) != shut, "the cells are free")
+        self.assertEqual([c[1:] for c in self.ff.js(look, row)], [[True, False, False], [True, True, True], [True, False, True]])
+        self.assertEqual([c[1:] for c in self.ff.js(look, uk("t", ".tabulator-row:nth-child(2)"))], [[False] * 3] * 3)
+        # locked while somebody types: the text still goes to the application
+        self.ff.click(cell(0, "name"))
+        self.ff.type("mine")
+        self.app.set("rows.0.name_locked", True)
+        time.sleep(0.3)
+        self.ff.press("Enter")
+        self.expect(self.edit_event(1, "name", "mine"))
+        until(lambda: self.ff.js(look, row)[0][1] is False, "locked afterwards")
+
     def test_new_rows_wait_while_a_cell_is_open(self):
         self.show_cells()
         self.ff.click(cell(0, "name"))

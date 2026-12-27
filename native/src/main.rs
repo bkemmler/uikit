@@ -2809,6 +2809,8 @@ impl Rt {
         let (mut opened, mut used) = (None::<(usize, usize)>, None::<(usize, usize, J)>);
         // R14.58: what was done in a select cell, and whether one has the focus or its list open
         let (mut pick, mut held) = (None::<(usize, usize, Pick)>, false);
+        // R14.60: the application locked the cell that had the focus
+        let mut locked_out = false;
         let mut picking = self.picking.as_mut().filter(|p| p.table == n);
         let (tree, mut toggle) = (el["tree"] == true, None::<String>);
         let mut builder = TableBuilder::new(ui)
@@ -2863,7 +2865,7 @@ impl Rt {
                     let chosen = !selected.is_null() && rules::same(&data[key], &selected);
                     row.set_selected(chosen);
                     for (ci, c) in columns.iter().enumerate() {
-                        let why = refusal(c, &data);
+                        let (why, shut) = (refusal(c, &data), locked(c, &data));
                         let mut hint = false;
                         let (_, hit) = row.col(|ui| {
                             // selectable text would take the click from the row
@@ -2882,17 +2884,29 @@ impl Rt {
                             let toggles = tree && ci == 0;
                             let show = |ui: &mut egui::Ui| {
                                 if c["edit"] != "select" {
-                                    if let Some(value) = cell(ui, c, &titles[ci], &data, &palette, lines, region, edit) {
+                                    if let Some(value) = cell(ui, c, &titles[ci], &data, &palette, lines, region, None, edit) {
                                         used = Some((i, ci, value));
                                     }
                                 } else if !data.is_null() {
+                                    let value = data.get(c["key"].as_str().unwrap_or(""));
+                                    let label = picked_text(&choices[ci], value);
+                                    let draw = |ui: &mut egui::Ui| {
+                                        cell(ui, c, &titles[ci], &data, &palette, lines, region, Some(&label), None);
+                                    };
+                                    let mine = picking.as_deref_mut().filter(|p| c["key"] == p.column.as_str() && rules::same(&data[key], &p.row));
+                                    if shut {
+                                        locked_out |= mine.is_some();
+                                        return draw(ui);
+                                    }
                                     // from the row key: new rows may move the row while its list is open
                                     let id = egui::Id::unique(("pick", n, ci, data[key].to_string()));
-                                    let mine = picking.as_deref_mut().filter(|p| c["key"] == p.column.as_str() && rules::same(&data[key], &p.row));
                                     // the last one leaves Tab to egui
-                                    let next = mine.is_some() && columns[ci + 1..].iter().any(|c| opens(c));
-                                    let (response, open, done) = pick_cell(ui, id, c, &data, &palette, &choices[ci], next);
+                                    let next = mine.is_some() && columns[ci + 1..].iter().any(|c| opens(c, &data));
+                                    let (response, open, done) = pick_cell(ui, id, value.unwrap_or(&J::Null), &palette, &choices[ci], next, draw);
                                     let _ = ui.ctx().accesskit_node_builder(response.id, |node| {
+                                        node.set_role(egui::Role::ComboBox);
+                                        node.set_value(label.as_str());
+                                        node.set_expanded(open);
                                         node.set_label(titles[ci].as_str());
                                         if !why.is_empty() {
                                             node.set_invalid(egui::accesskit::Invalid::True);
@@ -2937,8 +2951,9 @@ impl Rt {
                         if hint {
                             hit.show_tooltip_text(why.as_str());
                         }
-                        // beside a checkbox or cell button nothing happens; a text cell selects its row and opens
-                        let (text, live) = (c["edit"] == "text", c["edit"].is_string() || c["on_click"].is_string());
+                        // beside a checkbox or cell button nothing happens; a text cell selects its row and opens;
+                        // a locked one is like any other
+                        let (text, live) = (c["edit"] == "text" && !shut, c["edit"].is_string() && !shut || c["on_click"].is_string());
                         if hit.clicked() && (text || !live) {
                             select = Some(i);
                         }
@@ -3032,7 +3047,7 @@ impl Rt {
                         self.fire(el, "on_activate", Some(json!({"row_key": data[key]})));
                     }
                     (Some(F2), Some(data)) => {
-                        if let Some(c) = columns.iter().find(|c| opens(c)) {
+                        if let Some(c) = columns.iter().find(|c| opens(c, &data)) {
                             // shortcut: a row out of view is only scrolled to, a second F2 opens the cell; keep it open until it is drawn if that annoys
                             self.last_sel.remove(&n);
                             self.flush(nodes);
@@ -3076,8 +3091,9 @@ impl Rt {
                 }
                 Some((k, shift)) => {
                     let (row, column) = (e.row.clone(), e.column.clone());
+                    let data = self.row_of(n, el, &row).unwrap_or_default();
                     let mut later = columns.iter().skip_while(|c| c["key"] != column.as_str()).skip(1);
-                    let next = later.find(|c| opens(c)).filter(|_| k == egui::Key::Tab && !shift);
+                    let next = later.find(|c| opens(c, &data)).filter(|_| k == egui::Key::Tab && !shift);
                     match next.filter(|_| self.commit_cell(nodes)) {
                         Some(c) => self.enter_cell(n, el, row, c),
                         None => {
@@ -3108,6 +3124,11 @@ impl Rt {
         if !held && self.picking.as_ref().is_some_and(|p| p.table == n && !p.fresh) {
             self.picking = None;
         }
+        if locked_out {
+            self.picking = None;
+            self.focus_table(n, &area);
+            ui.ctx().request_repaint();
+        }
         if let Some((row, ci, done)) = pick {
             if let Some(k) = self.key_at(n, el, row) {
                 self.flush(nodes);
@@ -3117,7 +3138,8 @@ impl Rt {
                         self.focus_table(n, &area);
                     }
                     Pick::Tab(false) => {
-                        if let Some(c) = columns[ci + 1..].iter().find(|c| opens(c)) {
+                        let data = self.row_of(n, el, &k).unwrap_or_default();
+                        if let Some(c) = columns[ci + 1..].iter().find(|c| opens(c, &data)) {
                             self.enter_cell(n, el, k, c);
                         }
                     }
@@ -3307,9 +3329,14 @@ fn color_button(ui: &mut egui::Ui, label: Option<&str>, text: &mut String) -> eg
     response
 }
 
-/// Whether a cell of the column is opened or entered by F2 and Tab.
-fn opens(column: &J) -> bool {
-    column["edit"] == "text" || column["edit"] == "select"
+/// Whether the row locks its cell of this column (R14.60): the field of the row that the column names in `locked`.
+fn locked(column: &J, data: &J) -> bool {
+    column["locked"].as_str().is_some_and(|key| rules::truthy(data.get(key)))
+}
+
+/// Whether the cell is opened or entered by F2 and Tab.
+fn opens(column: &J, data: &J) -> bool {
+    (column["edit"] == "text" || column["edit"] == "select") && !locked(column, data)
 }
 
 /// Why the application did not take an edit (R14.59): the field of the row that the column names in `error`.
@@ -3367,30 +3394,28 @@ fn mark_colors(tint: &str, palette: &J) -> (egui::Color32, egui::Color32) {
 }
 
 /// A table cell with a list (R14.58): its field, whether the list is open, and what was done.
-/// `tab`: Tab is the cell's, not egui's.
-// shortcut: one line and at the left, whatever `lines` and `align` say; lay the text out here if a table needs it
-fn pick_cell(ui: &mut egui::Ui, id: egui::Id, column: &J, data: &J, palette: &J, options: &[(J, String)], tab: bool) -> (egui::Response, bool, Option<Pick>) {
-    let value = data.get(column["key"].as_str().unwrap_or(""));
-    let current = value.cloned().unwrap_or(J::Null);
-    let mut text = egui::RichText::new(picked_text(options, value));
-    if let Some((_, tint)) = column.get("badges").and_then(|map| badges(value, map).pop()) {
-        let (fill, ink) = mark_colors(&tint, palette);
-        text = egui::RichText::new(format!(" {} ", text.text())).background_color(fill).color(ink);
+/// `tab`: Tab is the cell's, not egui's. As in the web, the list lies over what an ordinary cell shows (`draw`).
+fn pick_cell(ui: &mut egui::Ui, id: egui::Id, current: &J, palette: &J, options: &[(J, String)], tab: bool, draw: impl FnOnce(&mut egui::Ui)) -> (egui::Response, bool, Option<Pick>) {
+    let rect = ui.available_rect_before_wrap();
+    let response = ui.interact(rect, id, egui::Sense::click());
+    let mut inside = rect;
+    inside.max.x = (rect.right() - 18.0).max(rect.left());
+    ui.scope_builder(egui::UiBuilder::new().max_rect(inside), draw);
+    let ink = ui.visuals().text_color();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    ui.painter().text(rect.right_center() - egui::vec2(4.0, 0.0), egui::Align2::RIGHT_CENTER, "▾", font, ink);
+    if response.has_focus() || response.hovered() {
+        let width = if response.has_focus() { 2.0 } else { 1.0 };
+        ui.painter().rect_stroke(rect, 2.0, egui::Stroke::new(width, ink), egui::StrokeKind::Inside);
     }
-    let layout = egui::Layout::left_to_right(egui::Align::Center);
-    let shown = ui.scope_builder(egui::UiBuilder::new().scope_id(id).layout(layout), |ui| {
-        // looks like the other cells until the pointer or the focus is there
-        let widgets = &mut ui.visuals_mut().widgets;
-        widgets.inactive.bg_stroke = egui::Stroke::NONE;
-        for state in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active, &mut widgets.open] {
-            state.weak_bg_fill = egui::Color32::TRANSPARENT;
-        }
-        let list = |ui: &mut egui::Ui| option_list(ui, options, &current, color(&palette["on_selection"]), color(&palette["text"]));
-        egui::ComboBox::from_id_salt("pick").width(ui.available_width()).truncate().selected_text(text).show_ui(ui, list)
+    let height = ui.spacing().combo_height;
+    let shown = egui::Popup::menu(&response).width(rect.width()).show(|ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        let list = |ui: &mut egui::Ui| option_list(ui, options, current, color(&palette["on_selection"]), color(&palette["text"]));
+        egui::ScrollArea::vertical().max_height(height).show(ui, list).inner
     });
-    let egui::InnerResponse { inner, response } = shown.inner;
-    let open = inner.is_some();
-    let mut done = inner.flatten();
+    let open = shown.is_some();
+    let mut done = shown.and_then(|shown| shown.inner);
     if response.has_focus() && !open {
         if tab {
             let keys = egui::EventFilter { tab: true, ..Default::default() };
@@ -3401,17 +3426,18 @@ fn pick_cell(ui: &mut egui::Ui, id: egui::Id, column: &J, data: &J, palette: &J,
                 return (response, open, Some(Pick::Tab(shift)));
             }
         }
-        done = by_letter(ui, options, &current);
+        done = by_letter(ui, options, current);
     }
-    let done = done.filter(|v| !rules::same(v, &current)).map(Pick::Chosen);
+    let done = done.filter(|v| !rules::same(v, current)).map(Pick::Chosen);
     let done = done.or_else(|| (response.clicked() && open).then_some(Pick::Opened));
     (response, open, done)
 }
 
 /// One table cell: plain text, marks (badges), a checkbox, a button or the open field, aligned as
 /// the column says. Some when its checkbox (the new value) or button (null) was used.
+/// `label`: shown instead of the value, for a select cell.
 #[allow(clippy::too_many_arguments)] // drawn while the table holds parts of `Rt`
-fn cell(ui: &mut egui::Ui, column: &J, title: &str, data: &J, palette: &J, lines: usize, region: &J, edit: Option<&mut Edit>) -> Option<J> {
+fn cell(ui: &mut egui::Ui, column: &J, title: &str, data: &J, palette: &J, lines: usize, region: &J, label: Option<&str>, edit: Option<&mut Edit>) -> Option<J> {
     let key = column["key"].as_str().unwrap_or("");
     if let Some(e) = edit {
         edit_cell(ui, title, e);
@@ -3436,7 +3462,7 @@ fn cell(ui: &mut egui::Ui, column: &J, title: &str, data: &J, palette: &J, lines
             if !data.is_null() {
                 // a copy: the application's new rows show the change
                 let mut on = rules::truthy(data.get(key));
-                let response = ui.checkbox(&mut on, "");
+                let response = ui.add_enabled(!locked(column, data), egui::Checkbox::new(&mut on, ""));
                 let _ = ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(title));
                 used = response.changed().then_some(J::Bool(on));
             }
@@ -3444,6 +3470,7 @@ fn cell(ui: &mut egui::Ui, column: &J, title: &str, data: &J, palette: &J, lines
         Some(map) => {
             for (text, tint) in badges(data.get(key), map) {
                 let (fill, ink) = mark_colors(&tint, palette);
+                let text = label.map_or(text, String::from);
                 let mark = egui::RichText::new(&text).color(ink);
                 if button {
                     // one mark is one button here; in the web all marks of a cell are one
@@ -3458,7 +3485,7 @@ fn cell(ui: &mut egui::Ui, column: &J, title: &str, data: &J, palette: &J, lines
             }
         }
         None => {
-            let text = rules::format(data.get(key), column["format"].as_str(), region, true);
+            let text = label.map_or_else(|| rules::format(data.get(key), column["format"].as_str(), region, true), String::from);
             if lines > 1 {
                 let mut format = egui::TextFormat::simple(egui::TextStyle::Body.resolve(ui.style()), egui::Color32::PLACEHOLDER);
                 if button {

@@ -99,11 +99,11 @@
   ],
   "edit": { "index": null, "name": "", "amount": null },
   "receipts": [
-    { "id": "r1", "name": "Rental flat", "date": "", "amount": "1240.00", "children": [
+    { "id": "r1", "name": "Rental flat", "group": true, "date": "", "amount": "1240.00", "children": [
       { "id": "r1a", "name": "Roof repair after the storm in February\nincluding scaffolding, new tiles and disposal of the old ones", "date": "2026-03-02", "amount": "980.00", "tax": "yes" },
       { "id": "r1b", "name": "Insurance", "date": "2026-01-15", "amount": "260.00", "tax": "ask" }
     ] },
-    { "id": "r2", "name": "Office", "date": "", "amount": "75.00", "children": [
+    { "id": "r2", "name": "Office", "group": true, "date": "", "amount": "75.00", "children": [
       { "id": "r2a", "name": "Paper", "date": "2026-05-10", "amount": "75.00", "tax": "no" }
     ] }
   ],

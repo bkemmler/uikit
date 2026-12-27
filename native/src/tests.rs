@@ -1285,6 +1285,72 @@ fn refused_edit_shows_and_says_its_reason() {
     assert!(h.query_by_value("State: too early").is_none());
 }
 
+/// R14.60
+#[test]
+fn locked_cells_are_like_any_other() {
+    use egui::{Key, Role};
+    let row = |id: i64, lock: bool| json!({"id": id, "name": "Bolt", "state": "done", "ok": true, "note": "hello", "lock": lock, "why": if lock { "booked" } else { "" }});
+    let table = json!({"type": "table", "id": "parts", "rows": "{rows}", "on_select": "picked", "on_edit": "edited", "on_activate": "go", "columns": [
+        {"key": "name", "title": "Name", "edit": "text", "locked": "lock", "error": "why"},
+        {"key": "state", "title": "State", "edit": "select", "locked": "lock", "options": [{"value": "done", "label": "Finished"}, {"value": "new", "label": "Just in"}]},
+        {"key": "ok", "title": "Checked", "edit": "checkbox", "locked": "lock"},
+        {"key": "note", "title": "Note", "edit": "text"}]});
+    for text in ["Bolt", "Finished", ""] {
+        let (mut h, sent) = shown(json!([table]), json!({"rows": [row(1, true)]}));
+        assert!(h.query_by_role(Role::ComboBox).is_none());
+        seen(&h, "Name: booked");
+        // through the pointer: a disabled checkbox takes no click of its own
+        let at = if text.is_empty() { h.get_by_role(Role::CheckBox) } else { seen(&h, text) }.rect().center();
+        h.drag_at(at);
+        h.run();
+        h.drop_at(at);
+        h.run();
+        assert_eq!((told(&sent), open_column(&h)), (vec![json!(["picked", {"row_key": 1}])], None), "{text}");
+        press(&mut h, Key::F2); // the first one that is not locked
+        assert_eq!(open_column(&h), Some("note".into()));
+    }
+
+    // locked while somebody types: the text still goes, and Tab leaves the locked ones out
+    let (mut h, sent) = shown(json!([table]), json!({"rows": [row(1, false)]}));
+    click_on(&mut h, "Bolt");
+    type_in(&mut h, "Nut");
+    told(&sent);
+    patch(&mut h, "rows.0.lock", json!(true));
+    press(&mut h, Key::Tab);
+    assert_eq!((told(&sent), open_column(&h)), (vec![edited("name", json!("Nut"))], Some("note".into())));
+
+    // locked while its list is open: the list goes, the table has the focus
+    let (mut h, sent) = shown(json!([table]), json!({"rows": [row(1, false)]}));
+    open_list(&mut h);
+    assert!(h.query_by_label("Just in").is_some());
+    told(&sent);
+    patch(&mut h, "rows.0.lock", json!(true));
+    assert!(h.query_by_label("Just in").is_none() && h.state().picking.is_none());
+    press(&mut h, Key::Enter);
+    assert_eq!(told(&sent), [json!(["go", {"row_key": 1}])]);
+}
+
+/// R14.61: the text of a select cell lies where that of any other cell of its column lies.
+#[test]
+fn select_cell_follows_align_and_lines() {
+    let long = "word ".repeat(60);
+    let place = |align: &str, lines: i64| {
+        let table = json!({"type": "table", "id": "t", "rows": "{rows}", "on_edit": "e", "lines": lines, "columns": [
+            {"key": "a", "title": "A", "edit": "select", "align": align, "width": 300, "options": [{"value": 1, "label": "Label"}, {"value": 2, "label": long}]},
+            {"key": "b", "title": "B"}]});
+        let (h, _sent) = shown(json!([table]), json!({"rows": [{"id": 1, "a": 1}, {"id": 2, "a": 2}]}));
+        let long = h.query_all_by_role(egui::Role::Label).filter(|l| l.accesskit_node().value().is_some_and(|v| v.starts_with("word"))).map(|l| l.rect().height()).fold(0.0, f32::max);
+        // the list has the label as its value too
+        let short = h.query_all_by_role(egui::Role::Label).find(|l| l.accesskit_node().value().as_deref() == Some("Label")).unwrap().rect();
+        (short.left(), long)
+    };
+    let (start, one) = place("start", 1);
+    let (center, _) = place("center", 1);
+    let (end, three) = place("end", 3);
+    assert!(start + 50.0 < center && center + 50.0 < end, "{start} {center} {end}");
+    assert!(three > 2.0 * one, "{one} {three}");
+}
+
 fn drag(h: &mut Harness<'static, Rt>, from: egui::Pos2, by: f32) {
     h.hover_at(from);
     h.run();
@@ -1431,7 +1497,7 @@ fn lines_give_every_row_room_and_cut_the_rest() {
                 for (key, align, on_click) in [("name", "start", J::Null), ("long", "end", J::Null), ("go", "center", json!("go")), ("short", "center", J::Null)] {
                     ui.allocate_ui(egui::vec2(120.0, 90.0), |ui| {
                         ui.set_max_width(120.0);
-                        cell(ui, &json!({"key": key, "align": align, "on_click": on_click}), "T", &data, &J::Null, lines, rules::region(""), None);
+                        cell(ui, &json!({"key": key, "align": align, "on_click": on_click}), "T", &data, &J::Null, lines, rules::region(""), None, None);
                     });
                 }
             });

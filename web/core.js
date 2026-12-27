@@ -163,7 +163,7 @@ export function textDeps(str, i18n) {
   return [...translate(str, i18n).matchAll(PLACEHOLDER)].map((m) => m[1]);
 }
 
-const truthy = (v) => !(v === undefined || v === null || v === false || v === 0 || v === '' || (Array.isArray(v) && v.length === 0));
+export const truthy = (v) => !(v === undefined || v === null || v === false || v === 0 || v === '' || (Array.isArray(v) && v.length === 0));
 
 // Condition (visible/enabled) -> boolean. A missing condition is true.
 export function cond(c, state) {
