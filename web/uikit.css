@@ -175,6 +175,17 @@ wa-dialog:not(.uk-high) wa-tab-panel[active], wa-dialog:not(.uk-high) wa-tab-pan
 .uk-table .tabulator-cell.uk-edit:hover { box-shadow: inset 0 0 0 1px var(--uk-border); }
 .uk-cell-input { width: 100%; height: 100%; padding: 0; border: 0; box-sizing: border-box; background: var(--uk-surface); color: var(--uk-text); font: inherit; outline: 2px solid var(--uk-focus); }
 .uk-cell-input[aria-invalid] { outline-color: var(--uk-danger); box-shadow: none; }
+/* R14.58: the browser's list lies over what the cell shows, only its arrow is drawn here */
+.uk-table .tabulator-cell.uk-pick { cursor: pointer; padding-inline-end: 1.4rem; }
+.uk-table .tabulator-cell.uk-pick::after { content: '▾'; position: absolute; inset-block: 0; inset-inline-end: 0.4rem; display: flex; align-items: center; color: var(--uk-muted); pointer-events: none; }
+.uk-cell-select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font: inherit; background: var(--uk-surface); color: var(--uk-text); }
+.uk-table .tabulator-cell.uk-pick:has(.uk-cell-select:focus-visible) { outline: 2px solid var(--uk-focus); outline-offset: -2px; }
+/* R14.59 */
+.uk-table .tabulator-cell.uk-wrong { box-shadow: inset 0 0 0 2px var(--uk-danger); }
+.uk-table .tabulator-cell.uk-wrong::before { content: '⚠'; content: '⚠' / ''; margin-inline-end: 0.3rem; color: var(--uk-danger); }
+.uk-table .tabulator-cell.uk-wrong:has(.uk-cell-input)::before { content: none; }
+/* the red and the grey cannot be seen on the selection */
+.uk-table .uk-selected .tabulator-cell.uk-wrong::before, .uk-table .uk-selected .tabulator-cell.uk-pick::after { color: inherit; }
 .uk-table .tabulator-cell input[type="checkbox"] { accent-color: var(--uk-primary); cursor: pointer; }
 .uk-cell-button { min-width: 1.5rem; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
 .uk-cell-button:has(.uk-badge) { text-decoration: none; }

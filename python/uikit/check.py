@@ -254,13 +254,19 @@ def check_template(doc: dict[str, Any], base_dir: Path, schema: dict[str, Any], 
             for i, col in enumerate(el["columns"]):
                 if "edit" in col and "on_edit" not in el:
                     errs.append(f"{path}.columns[{i}]: edit needs on_edit at the table")
-                for key in ("badges", "on_click"):
-                    if "edit" in col and key in col:
-                        errs.append(f"{path}.columns[{i}]: edit and {key} do not go together")
+                edit = col.get("edit")
+                if edit and "on_click" in col:
+                    errs.append(f"{path}.columns[{i}]: edit and on_click do not go together")
+                if edit in ("checkbox", "text") and "badges" in col:
+                    errs.append(f"{path}.columns[{i}]: edit {edit} and badges do not go together")
                 if "format" in col and "badges" in col:
                     errs.append(f"{path}.columns[{i}]: format and badges do not go together")
-                if "format" in col and col.get("edit") == "checkbox":
-                    errs.append(f"{path}.columns[{i}]: format and edit checkbox do not go together")
+                if "format" in col and edit in ("checkbox", "select"):
+                    errs.append(f"{path}.columns[{i}]: format and edit {edit} do not go together")
+                if (edit == "select") != ("options" in col):
+                    errs.append(f"{path}.columns[{i}]: edit select and options need each other")
+                if "error" in col and not edit:
+                    errs.append(f"{path}.columns[{i}]: error needs edit")
         if kind == "input" and el.get("secret"):
             if "id" not in el:
                 errs.append(f"{path}: a secret input needs an id")

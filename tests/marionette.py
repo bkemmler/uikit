@@ -124,6 +124,21 @@ class Marionette:
         finally:
             self.call("Marionette:SetContext", {"value": "content"})
 
+    def choose(self, label=None):
+        """Takes this entry of the open list of a <select>, or closes the list; keys do not reach it."""
+        def done():
+            self.call("Marionette:SetContext", {"value": "chrome"})
+            try:
+                return self.js("const p = document.getElementById('ContentSelectDropdown')?.menupopup;"
+                               "if (p?.state !== 'open') return false;"
+                               "if (arguments[0] === null) { p.hidePopup(); return true; }"
+                               "const item = [...p.querySelectorAll('menuitem')].find((i) => i.label === arguments[0]);"
+                               "if (item) p.activateItem(item);"
+                               "return !!item;", label)
+            finally:
+                self.call("Marionette:SetContext", {"value": "content"})
+        until(done, f"the open list has {label!r}")
+
     def print_pages(self):
         """Prints the page like Ctrl+P and returns the text of each sheet (needs pdftotext)."""
         pdf = base64.b64decode(self.call("WebDriver:Print", {"background": True})["value"])

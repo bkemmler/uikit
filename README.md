@@ -188,7 +188,9 @@ Editable table cells (2026-12-22):
 
 | Property | Where | Meaning | Native |
 |---|---|---|---|
-| `edit` | table column | `"checkbox"` or `"text"`: the cells of this column can be changed. The table needs `on_edit`; not together with `badges` or `on_click` (the check reports both). It applies to the whole column; to lock single rows, the application ignores their event. | yes, without F2 |
+| `edit` | table column | `"checkbox"`, `"text"` or `"select"` (since 0.35.0): the cells of this column can be changed. The table needs `on_edit`; not together with `on_click`, and `badges` only with `"select"` (the check reports both). It applies to the whole column; to lock single rows, the application ignores their event. | yes |
+| `options` | table column with `edit: "select"` | The choices as for a `select` element: a list of `{ "value", "label" }` or `{path}` to one. The same for every row. (since 0.35.0) | yes |
+| `error` | table column with `edit` | Name of a field of the row, e.g. `"note_error"`. While it holds a text, the cell is marked and shows it as the reason for a refused edit. (since 0.35.0) | yes |
 | `on_edit` | table | Event of a changed cell: `{"row_key", "key", "value"}`. In a column with `format` the value is neutral, see "Dates and numbers by region". | yes |
 | `on_click` | table column | The cell is a button (also with `badges`): `{"row_key", "key"}`. An empty cell shows no button. | yes; with several badges each one is its own button |
 
@@ -197,10 +199,45 @@ handler checks `key` and `value` itself, changes its row and sets the list (`app
 or, for a `paged` table, calls `refresh_rows`. The catalog's devices table shows it
 (`device.edit` in `catalog/app.py`).
 
-A click on a text cell selects the row and opens the field; F2 opens the first text cell of the
-selected row. Enter or leaving the field commits, Escape discards, Tab commits and opens the next
-text cell of the row. Unchanged text sends nothing, and text for a row that was deleted meanwhile
+A click on a text cell selects the row and opens the field; F2 goes to the first text or select cell of the
+selected row. Enter or leaving the field commits, Escape discards, Tab commits and goes to the next
+text or select cell of the row. Unchanged text sends nothing, and text for a row that was deleted meanwhile
 is dropped (with `paged` the application has to check that). Checkboxes and buttons do not select the row.
+
+Select cells and the reason for a refused edit (since 0.35.0):
+
+```json
+{ "key": "state", "title": "State", "edit": "select", "error": "state_error", "badges": { "done": "success" },
+  "options": [ { "value": "open", "label": "Open" }, { "value": "done", "label": "Finished" }, { "value": "", "label": "None" } ] }
+```
+
+```python
+@app.on("task.edit")
+def task_edit(data):
+    row = next((r for r in tasks if r["id"] == data["row_key"]), None)
+    if row and data["key"] == "state":
+        refused = data["value"] == "done" and row["hours"] is None
+        row["state_error"] = "Enter the hours first" if refused else ""
+        if not refused:
+            row["state"] = data["value"]
+        app.set("tasks", tasks)
+```
+
+- A click selects the row and opens the list; a choice sends `on_edit` with the `value` at once, Escape leaves the
+  cell as it is. By keyboard Space opens the list, and a letter chooses without opening it. In the browser the
+  arrow keys on a closed list choose too, as in every list of the browser.
+- The cell shows the `label`, with `badges` as a coloured mark (the colour goes by the `value`). Filter, print and CSV
+  take the `label`, sorting goes by the `value`. A value that is no option is shown as it is.
+- A cell can only be emptied if there is an option for it, e.g. with the value `""`.
+- `edit: "select"` does not go together with `format`. There is no list per row, no multiple choice and no search.
+- A cell with an `error` text gets a red border and a warning sign. The text appears under the pointer and when the cell is
+  opened; screen readers read it out, right away if it answers the last edit. It is not part of the filter, print or CSV.
+- The application decides what the row holds meanwhile: the old value, or the refused one so that it can be corrected. The
+  mark stays until the application empties the field, so do that when a valid value comes.
+- Safari closes an open list when new rows arrive; other browsers and the native window keep it open.
+- An older native program does not know both; build it again.
+
+The catalog's tree table shows both: the tax column, and an amount below 0 (`receipt.edit` in `catalog/app.py`).
 
 Dates and numbers by region (since 0.32.0):
 
@@ -231,7 +268,7 @@ The application keeps sending neutral values, the window writes them as the chos
   never. Seconds are not shown.
 - Sorting goes by the value, filter and print by what is seen. The CSV file is written by region too, but
   without thousands separators, so Excel in that region reads the numbers.
-- `format` does not go together with `badges` or `edit: "checkbox"` in the same column.
+- `format` does not go together with `badges`, `edit: "checkbox"` or `edit: "select"` in the same column.
 - An older native program does not know the formats; build it again.
 
 Input fields of the kinds `date`, `time`, `datetime` and `number` follow the same region by themselves, also in
@@ -1237,7 +1274,7 @@ points below are for both renderers unless they say otherwise.
   Shift+F10 or the menu key opens the `context_menu` (arrows, Enter, Escape). Arrow right/left
   expands and collapses the rows of a `tree` table. Tab reaches sortable headers, Enter or
   Space sorts. Native: the table is one Tab stop with a frame around it; Enter sends
-  `on_activate`, F2 opens the first text cell of the row.
+  `on_activate`, F2 goes to the first text or select cell of the row.
 - `error` texts and `suggestions` are linked to their field (Firefox 136, Chrome 135, Safari 16.4
   or newer; older browsers ignore the link). Native: `error` texts are linked and read out when
   they appear; there are no `suggestions`.

@@ -326,7 +326,12 @@
                         "columns": [
                           { "key": "name", "title": "@col.name" },
                           { "key": "date", "title": "@col.date", "width": 120, "format": "date", "edit": "text" },
-                          { "key": "amount", "title": "@col.amount", "width": 100, "align": "end", "format": "number:2", "edit": "text" }
+                          { "key": "amount", "title": "@col.amount", "width": 100, "align": "end", "format": "number:2", "edit": "text", "error": "amount_error" },
+                          { "key": "tax", "title": "@col.tax", "width": 130, "edit": "select", "badges": { "yes": "success", "ask": "warning" }, "options": [
+                            { "value": "yes", "label": "@tax.yes" },
+                            { "value": "no", "label": "@tax.no" },
+                            { "value": "ask", "label": "@tax.ask" }
+                          ] }
                         ]
                       }
                     ]

@@ -452,8 +452,11 @@ fn cell_text(column: &J, v: Option<&J>, region: &J, grouped: bool) -> String {
     crate::badges(v, &J::Null).into_iter().map(|(text, _)| text).collect::<Vec<_>>().join(", ")
 }
 
-fn cell_value<'a>(column: &J, row: &'a J) -> Option<&'a J> {
-    row.get(column["key"].as_str()?)
+/// A column with edit select brings its options as `names` ([{value, label}], labels resolved): the label counts.
+fn cell_value<'a>(column: &'a J, row: &'a J) -> Option<&'a J> {
+    let v = row.get(column["key"].as_str()?)?;
+    let name = column["names"].as_array().and_then(|all| all.iter().find(|o| same(&o["value"], v)));
+    Some(name.map_or(v, |o| &o["label"]))
 }
 
 /// The words a table's `filter` looks for (R14.12); none: nothing is filtered.

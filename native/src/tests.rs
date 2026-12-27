@@ -396,7 +396,7 @@ fn split_in_a_split_pane_fills_it() {
 }
 
 // Click tests (R14.7): real pointer and key events against a window that is not shown.
-use egui_kittest::{kittest::Queryable, Harness, Node as Seen};
+use egui_kittest::{kittest::{NodeT, Queryable}, Harness, Node as Seen};
 
 fn shown(children: J, state: J) -> (Harness<'static, Rt>, Receiver<String>) {
     let init = json!({"protocol": 1, "mode": "light", "lang": "en", "i18n": {},
@@ -1148,6 +1148,141 @@ fn checkbox_and_button_cells_send_their_event_and_select_nothing() {
     }
     click_on(&mut h, "No: A7");
     assert_eq!(told(&sent), [json!(["open", {"row_key": 1, "key": "no"}])]);
+}
+
+/// A table with a text cell, a select cell and one more text cell.
+fn picks() -> (J, J) {
+    let table = json!({"type": "table", "id": "parts", "rows": "{rows}", "filter": "{q}", "on_select": "picked", "on_edit": "edited", "columns": [
+        {"key": "name", "title": "Name", "edit": "text", "error": "name_error"},
+        {"key": "state", "title": "State", "edit": "select", "error": "state_error", "badges": {"new": "primary"},
+            "options": [{"value": "new", "label": "Just in"}, {"value": "done", "label": "Finished"}, {"value": "", "label": "None"}]},
+        {"key": "unit", "title": "Unit", "edit": "text"},
+        {"key": "note", "title": "Note"}]});
+    (table, json!({"q": "", "rows": [{"id": 1, "name": "Bolt", "state": "new", "unit": "pcs", "note": "hello"}]}))
+}
+
+fn open_list(h: &mut Harness<'static, Rt>) {
+    h.get_by_role(egui::Role::ComboBox).click();
+    h.run();
+}
+
+fn list_open(h: &Harness<'static, Rt>) -> bool {
+    h.query_by_label("Finished").is_some()
+}
+
+/// R14.58
+#[test]
+fn select_cell_sends_the_value_of_the_choice() {
+    let (table, state) = picks();
+    let (mut h, sent) = shown(json!([table]), state);
+    open_list(&mut h);
+    assert!(list_open(&h));
+    assert_eq!(told(&sent), [json!(["picked", {"row_key": 1}])]);
+    click_on(&mut h, "Finished");
+    assert!(!list_open(&h));
+    assert_eq!(told(&sent), [edited("state", json!("done"))]);
+    // Escape leaves it as it is
+    open_list(&mut h);
+    assert!(list_open(&h));
+    press(&mut h, egui::Key::Escape);
+    assert!(!list_open(&h) && told(&sent).is_empty());
+    // a value that is no option is shown as it is
+    patch(&mut h, "rows.0.state", json!("lost"));
+    assert!(h.get_by_role(egui::Role::ComboBox).accesskit_node().value().unwrap().contains("lost"));
+}
+
+/// R14.58: the row may move meanwhile.
+#[test]
+fn list_of_a_select_cell_stays_open_when_rows_arrive() {
+    let (table, state) = picks();
+    let (mut h, sent) = shown(json!([table]), state);
+    open_list(&mut h);
+    told(&sent);
+    patch(&mut h, "rows", json!([{"id": 2, "name": "Nut", "state": "", "unit": "", "note": ""}, {"id": 1, "name": "Bolt", "state": "new", "unit": "pcs", "note": "hello"}]));
+    assert!(list_open(&h));
+    click_on(&mut h, "Finished");
+    assert_eq!(told(&sent), [edited("state", json!("done"))]);
+    // and it closes when its row goes
+    patch(&mut h, "rows", json!([{"id": 1, "name": "Bolt", "state": "new", "unit": "pcs", "note": "hello"}]));
+    open_list(&mut h);
+    assert!(list_open(&h));
+    told(&sent);
+    patch(&mut h, "rows", json!([]));
+    assert!(!list_open(&h) && told(&sent).is_empty());
+}
+
+/// R14.58: F2 and Tab go through the editable cells, letters choose.
+#[test]
+fn select_cell_by_keyboard() {
+    use egui::{Event, Key};
+    let (table, state) = picks();
+    let (mut h, sent) = shown(json!([table]), state);
+    click_on(&mut h, "Bolt");
+    told(&sent);
+    press(&mut h, Key::Tab);
+    assert_eq!(open_column(&h), None);
+    assert!(h.get_by_role(egui::Role::ComboBox).is_focused());
+    h.event(Event::Text("f".into()));
+    h.run();
+    assert_eq!(told(&sent), [edited("state", json!("done"))]);
+    press(&mut h, Key::Tab);
+    assert_eq!((told(&sent), open_column(&h)), (vec![], Some("unit".into())));
+    press(&mut h, Key::Tab); // the last one: back to the table
+    assert_eq!(open_column(&h), None);
+    // reached in the usual order Tab goes on, else nobody gets out of the table
+    press(&mut h, Key::Tab);
+    assert!(h.get_by_role(egui::Role::ComboBox).is_focused());
+    press(&mut h, Key::Tab);
+    assert_eq!(open_column(&h), None);
+    assert!(!h.get_by_role(egui::Role::ComboBox).is_focused());
+}
+
+/// R14.58
+#[test]
+fn filter_csv_and_reading_out_take_the_label() {
+    let (table, state) = picks();
+    let (mut h, _sent) = shown(json!([table]), state);
+    let nodes = h.state().nodes.clone();
+    assert_eq!(h.state().csv("parts", &nodes).unwrap(), "\u{feff}Name;State;Unit;Note\r\nBolt;Just in;pcs;hello\r\n");
+    let el = &nodes.iter().find(|b| b.el["type"] == "table").unwrap().el;
+    assert_eq!(h.state().spoken(el, &table_rows(&h)[0]), "Bolt, Just in, pcs, hello");
+    for (query, count) in [("just", 1), ("new", 0)] {
+        patch(&mut h, "q", json!(query));
+        assert_eq!(table_rows(&h).len(), count, "{query}");
+    }
+}
+
+/// R14.59
+#[test]
+fn refused_edit_shows_and_says_its_reason() {
+    let (table, state) = picks();
+    let (mut h, sent) = shown(json!([table]), state);
+    click_on(&mut h, "Bolt");
+    type_in(&mut h, "Nut");
+    press(&mut h, egui::Key::Enter);
+    told(&sent);
+    patch(&mut h, "q", json!("")); // no answer yet
+    assert!(h.state().asked.is_some());
+    patch(&mut h, "rows.0.name_error", json!("taken"));
+    assert_eq!(h.state().said, "Name: taken");
+    // the sign in the cell, and what is read out right away
+    assert_eq!(h.query_all_by_label("Name: taken").count(), 2);
+    click_on(&mut h, "Bolt");
+    assert_eq!(h.state().editing.as_ref().unwrap().wrong, "taken");
+    press(&mut h, egui::Key::Escape);
+
+    let nodes = h.state().nodes.clone();
+    let el = &nodes.iter().find(|b| b.el["type"] == "table").unwrap().el;
+    assert!(h.state().spoken(el, &table_rows(&h)[0]).ends_with("hello, taken"));
+    // not in the file
+    assert!(!h.state().csv("parts", &nodes).unwrap().contains("taken"));
+
+    patch(&mut h, "rows.0.state_error", json!("too early"));
+    seen(&h, "State: too early");
+    let list = h.get_by_role(egui::Role::ComboBox);
+    assert_eq!(list.accesskit_node().description().as_deref(), Some("too early"));
+    patch(&mut h, "rows.0.state_error", json!(""));
+    assert!(h.query_by_value("State: too early").is_none());
 }
 
 fn drag(h: &mut Harness<'static, Rt>, from: egui::Pos2, by: f32) {

@@ -48,6 +48,24 @@
       }
     },
     "format": { "enum": ["date", "time", "datetime", "number", "number:0", "number:1", "number:2", "number:3", "number:4", "number:5", "number:6"] },
+    "options": {
+      "description": "Fixed list or a binding to a list of {value, label} in the state.",
+      "anyOf": [
+        { "$ref": "#/$defs/binding" },
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["value", "label"],
+            "additionalProperties": false,
+            "properties": {
+              "value": { "type": ["string", "number"] },
+              "label": { "$ref": "#/$defs/text" }
+            }
+          }
+        }
+      ]
+    },
     "gap": { "enum": ["none", "s", "m", "l"] },
     "grow": { "type": "number", "minimum": 0, "description": "Share of free space inside row/column. No effect inside a grid." },
     "condition": {
@@ -285,24 +303,7 @@
         "grow": { "$ref": "#/$defs/grow" },
         "label": { "$ref": "#/$defs/text" },
         "value": { "$ref": "#/$defs/binding" },
-        "options": {
-          "description": "Fixed list or a binding to a list of {value, label} in the state.",
-          "anyOf": [
-            { "$ref": "#/$defs/binding" },
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "required": ["value", "label"],
-                "additionalProperties": false,
-                "properties": {
-                  "value": { "type": ["string", "number"] },
-                  "label": { "$ref": "#/$defs/text" }
-                }
-              }
-            }
-          ]
-        },
+        "options": { "$ref": "#/$defs/options" },
         "error": { "$ref": "#/$defs/text", "description": "Error set by the application; shown under the field when not empty." },
         "tooltip": { "$ref": "#/$defs/tooltip" },
         "on_change": { "$ref": "#/$defs/event" },
@@ -445,7 +446,9 @@
                   { "type": "object", "additionalProperties": { "type": "string", "pattern": "^(neutral|primary|success|warning|danger|#[0-9a-fA-F]{6})$" } }
                 ]
               },
-              "edit": { "enum": ["checkbox", "text"], "description": "The cells of this column can be changed; the table needs on_edit. Not with badges or on_click." },
+              "edit": { "enum": ["checkbox", "text", "select"], "description": "The cells of this column can be changed; the table needs on_edit. select offers the options of the column. Not with on_click; badges only with select." },
+              "options": { "$ref": "#/$defs/options", "description": "The choices of a column with edit select, the same for every row: a fixed list or a binding to a list of {value, label}. The cell shows the label, on_edit brings the value." },
+              "error": { "type": "string", "description": "Name of a field of the row, e.g. note_error. While it holds a text, the cell is marked and shows it; the application sets it when it refuses an edit and empties it again. Only with edit." },
               "on_click": { "$ref": "#/$defs/event", "description": "The cell is a button; data {row_key, key}. Does not select the row." }
             }
           }

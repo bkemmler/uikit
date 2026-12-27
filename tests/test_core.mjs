@@ -207,6 +207,11 @@ test('formats in texts, repeat entries, filter and csv', () => {
   const cols = [{ key: 'due', format: 'date' }, { key: 'price', format: 'number:2' }];
   assert.deepEqual(core.filterRows([s], cols, '26.12. 1.234', false, de), [s]);
   assert.deepEqual(core.filterRows([s], cols, '2026-12', false, de), []);
+  // R14.58: the label of a choice is what is seen, a value that is no choice stays
+  const kinds = [{ key: 'k', edit: 'select', badges: { 1: 'danger' }, names: [{ value: 1, label: 'High' }, { value: 'x', label: 'Extra' }] }];
+  const picks = [{ k: 1 }, { k: 'x' }, { k: 7 }, { k: '1' }];
+  assert.deepEqual(core.filterRows(picks, kinds, 'high'), [{ k: 1 }]);
+  assert.equal(core.csv(picks, kinds, ['K'], false, de), '\ufeffK\r\nHigh\r\nExtra\r\n7\r\n1\r\n');
   assert.equal(core.csv([s, { due: null, price: -1234.5 }], cols, ['D', 'P'], false, de), '\ufeffD;P\r\n26.12.2026;1234,50\r\n;-1234,50\r\n');
 });
 

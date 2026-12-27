@@ -1131,6 +1131,95 @@ class ClickTest(unittest.TestCase):
         until(lambda: "Input not taken over: Price (1234,5)" in (self.ff.js("return document.querySelector('wa-toast-item')?.textContent") or ""), "the message")
         self.assertEqual(self.events, [])
 
+    def show_picks(self, take=lambda row, data: {**row, data["key"]: data["value"]}, **more):
+        """R14.58, R14.59: a text, two select columns and a checkbox; `take` makes the new row."""
+        def edit(data):
+            self.events.append(("edit", data))
+            self.app.set("rows", [take(r, data) if r["id"] == data["row_key"] else r for r in self.app.get("rows")])
+        self.show([{"type": "input", "id": "find", "value": "{find}", "live": True},
+                   {"type": "button", "id": "csv", "text": "CSV", "csv": "t"},
+                   {"type": "table", "id": "t", "grow": 1, "rows": "{rows}", "filter": "{find}", "selected": "{sel}", "on_edit": "edit", "columns": [
+                       {"key": "name", "title": "Name", "edit": "text", "error": "name_error"},
+                       {"key": "prio", "title": "Prio", "edit": "select", "badges": {"1": "danger"}, "error": "prio_error",
+                        "options": [{"value": 1, "label": "High"}, {"value": 2, "label": "{low}"}]},
+                       {"key": "who", "title": "Who", "edit": "select", "options": "{people}"},
+                       {"key": "done", "title": "Done", "edit": "checkbox", "error": "done_error"},
+                       {"key": "id", "title": "No."}]}],
+                  {"find": "", "sel": None, "low": "Low", "people": [{"value": "", "label": "nobody"}, {"value": "a", "label": "Ada"}, {"value": "b", "label": "Bob"}],
+                   "rows": [{"id": 1, "name": "x", "prio": 1, "who": "a", "done": False}, {"id": 2, "name": "y", "prio": 9, "who": "", "done": False}], **more},
+                  lambda app: app.on("edit")(edit))
+
+    def pick(self, row, field):
+        return cell(row, field) + " select"
+
+    def test_select_cell_by_mouse(self):
+        self.show_picks()
+        self.assertEqual([self.ff.js("return document.querySelector(arguments[0]).querySelector('.uk-badges')?.textContent ?? document.querySelector(arguments[0]).firstChild.textContent", cell(r, f))
+                          for r in (0, 1) for f in ("prio", "who")], ["High", "Ada", "9", "nobody"])
+        self.assertTrue(self.ff.js("return !!document.querySelector(arguments[0])", cell(0, "prio") + " .uk-badge-danger"))
+        self.ff.click(self.pick(1, "who"))
+        self.state("sel", 2)  # one click selects the row and opens the list
+        is_open = "return !!document.querySelector('.uk-cell-select:open')"
+        until(lambda: self.ff.js(is_open), "the list is open")
+        self.app.set("rows", [{**r, "name": "new"} for r in self.app.get("rows")] + [{"id": 3, "name": "z", "prio": 2, "who": "b", "done": True}])
+        time.sleep(0.5)
+        self.assertTrue(self.ff.js(is_open), "new rows wait for the choice")
+        self.ff.choose()  # closed without a choice: the new rows come, and there is no event
+        self.cell_is(1, "name", "new")
+        self.assertEqual(self.events, [])
+        self.ff.click(self.pick(1, "who"))
+        self.ff.choose("Ada")
+        self.expect(self.edit_event(2, "who", "a"))
+        until(lambda: self.ff.js("return document.querySelector(arguments[0])?.firstChild.textContent", cell(1, "who")) == "Ada", "the choice is shown")
+        self.cell_is(1, "name", "new")
+        self.app.set("low", "Tiny")
+        until(lambda: self.ff.js("return document.querySelector(arguments[0])?.querySelector('.uk-badges')?.textContent", cell(2, "prio")) == "Tiny", "the label follows the state")
+
+    def test_select_cell_by_keyboard(self):
+        self.show_picks()
+        self.ff.click(cell(0, "name"))
+        self.ff.press("Tab")
+        focused = "return document.activeElement.closest('.tabulator-cell')?.getAttribute('tabulator-field')"
+        self.assertEqual(self.ff.js(focused), "prio")
+        self.ff.press("ArrowDown")
+        self.expect(self.edit_event(1, "prio", 2))
+        until(lambda: self.ff.js(focused) == "prio", "the new cell has the focus")
+        self.ff.press("Tab")
+        self.assertEqual(self.ff.js(focused), "who")
+        self.assertEqual(self.ff.js("return document.activeElement.getAttribute('aria-label')"), "Who")
+
+    def test_filter_and_csv_take_the_label(self):
+        self.show_picks()
+        self.ff.click(uk("find", "wa-input"))
+        self.ff.type("nobody")
+        until(lambda: self.ff.js("return document.querySelectorAll('.tabulator-row').length") == 1, "one row left")
+        self.assertEqual(self.ff.text(cell(0, "name")), "y")
+
+    def test_refused_edit_shows_its_reason(self):
+        self.show_picks(lambda row, data: {**row, f"{data['key']}_error": "not " + str(data["value"]), **({"name": data["value"]} if data["key"] == "name" else {})})
+        look = ("const c = document.querySelector(arguments[0]); const i = c.querySelector('select, input') ?? c;"
+                "return [c.classList.contains('uk-wrong'), c.title, i.getAttribute('aria-invalid'), i.getAttribute('aria-description')]")
+        self.assertEqual(self.ff.js(look, cell(0, "name")), [False, "", None, None])
+        said = "return [...document.querySelectorAll('[aria-live]')].map((e) => e.textContent).join('|')"
+        self.ff.click(cell(0, "name"))
+        self.ff.type("bad")
+        self.ff.press("Enter")
+        until(lambda: self.ff.js(look, cell(0, "name")) == [True, "not bad", "true", "not bad"], f"the reason: {self.ff.js(look, cell(0, 'name'))}")
+        until(lambda: "Name: not bad" in self.ff.js(said), f"it is read out: {self.ff.js(said)}")
+        self.ff.press("F2")
+        self.assertEqual(self.ff.js("const i = document.querySelector(arguments[0]); return [i.value, i.validationMessage]", cell(0, "name") + " input"), ["bad", "not bad"])
+        self.ff.press("Escape")
+        self.ff.click(cell(0, "done") + " input")
+        until(lambda: self.ff.js(look, cell(0, "done")) == [True, "not True", "true", "not True"], "at the checkbox")
+        self.ff.click(self.pick(0, "prio"))
+        self.ff.choose("Low")
+        until(lambda: self.ff.js(look, cell(0, "prio")) == [True, "not 2", "true", "not 2"], "at the list")
+        self.ff.click(self.pick(0, "prio"))  # the reason at the field does not keep the list from opening
+        self.ff.choose()
+        self.app.set("rows", [{k: v for k, v in r.items() if not k.endswith("_error")} for r in self.app.get("rows")])
+        until(lambda: not self.ff.js("return document.querySelectorAll('.uk-wrong').length"), "the application takes the reasons back")
+        self.assertEqual(self.ff.js(look, cell(0, "name")), [False, "", None, None])
+
     def test_new_rows_wait_while_a_cell_is_open(self):
         self.show_cells()
         self.ff.click(cell(0, "name"))

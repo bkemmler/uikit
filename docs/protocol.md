@@ -160,7 +160,7 @@ A named event from the template (`on_click`, `on_submit`, `on_select`, ...).
 | `on_select`, `on_activate` (table) | `{ "row_key": … }` |
 | `on_click` of a table's `context_menu` entry | `{ "row_key": … }`, the row that was right-clicked (`null` if none) |
 | `on_click` of a table column | `{ "row_key": …, "key": … }`, `key` is the column's |
-| `on_edit` (table) | `{ "row_key": …, "key": …, "value": … }`: `value` is a boolean (`edit: "checkbox"`) or a string (`edit: "text"`); in a column with `format` the neutral value, i.e. a number or `null` for the number formats. There is no `change` for a cell; the application checks `key` and `value` and sends the rows as a `patch` (paged table: a reset, then new `rows`), or leaves them |
+| `on_edit` (table) | `{ "row_key": …, "key": …, "value": … }`: `value` is a boolean (`edit: "checkbox"`) or a string (`edit: "text"`) or the `value` of the chosen option (`edit: "select"`, since 0.35.0); in a column with `format` the neutral value, i.e. a number or `null` for the number formats. There is no `change` for a cell; the application checks `key` and `value` and sends the rows as a `patch` (paged table: a reset, then new `rows`), or leaves them. To refuse a value with a reason it sends the row with a text in the field that the column names in `error` (since 0.35.0) |
 | `on_select`, `on_activate` (tree) | `{ "node_id": … }` |
 | `on_sort` | `{ "key": "name", "dir": "asc" }`, `dir` is `asc`, `desc` or `none`. Also sent once when the window is built with a sort remembered in `view`; not when a `patch` changes `view` |
 | `on_key` (`keys` of window or dialog) | the entry's `data` unchanged, or none |

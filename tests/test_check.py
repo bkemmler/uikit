@@ -271,6 +271,22 @@ class BrokenTemplates(unittest.TestCase):
         self.assertProblem(d, "columns[1]: edit needs on_edit at the table")
         self.assertProblem(d, "columns[1]: edit and on_click do not go together")
 
+    def test_select_cells(self):
+        def table(**col):
+            d = broken()
+            d["root"]["children"].append({"type": "table", "label": "t", "rows": "{devices}", "on_edit": "e", "columns": [{"key": "a", "title": "A", **col}]})
+            return d
+        options = [{"value": "a", "label": "A"}, {"value": 2, "label": "Two"}]
+        before = check(broken())
+        for good in ({"options": options}, {"options": "{kinds}", "badges": {"a": "success"}, "error": "a_error"}):
+            self.assertEqual(check(table(edit="select", **good)), before)
+        self.assertProblem(table(edit="select"), "edit select and options need each other")
+        self.assertProblem(table(edit="text", options=options), "edit select and options need each other")
+        self.assertProblem(table(edit="select", options=options, format="date"), "format and edit select do not go together")
+        self.assertProblem(table(edit="text", badges={"a": "success"}), "edit text and badges do not go together")
+        self.assertProblem(table(error="a_error"), "error needs edit")
+        self.assertProblem(table(edit="select", options="{no.such}"), "no.such", state=STATE)
+
     def test_table_needs_rows(self):
         d = broken()
         d["root"]["children"].append({"type": "table", "columns": [{"key": "a", "title": "A"}]})

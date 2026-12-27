@@ -162,8 +162,13 @@ def main():
     @app.on("receipt.edit")
     def receipt_edit(data):  # columns with a format bring neutral values, whatever the region: "2026-12-26" and 1234.5
         key, value = data.get("key"), data.get("value")
-        if isinstance(value, {"date": str, "amount": (int, float)}.get(key, ())):
-            groups = [{**g, "children": [{**r, key: value} if r["id"] == data.get("row_key") else r for r in g["children"]]} for g in app.get("receipts")]
+        if isinstance(value, {"date": str, "amount": (int, float), "tax": str}.get(key, ())):
+            new = {key: value}
+            if key == "amount":  # refused: the old amount stays, the cell shows why until a valid one comes
+                new = {"amount_error": "Must not be below 0"} if value < 0 else {"amount": value, "amount_error": ""}
+            elif key == "tax" and value not in ("yes", "no", "ask"):
+                return
+            groups = [{**g, "children": [{**r, **new} if r["id"] == data.get("row_key") else r for r in g["children"]]} for g in app.get("receipts")]
             app.set("receipts", [{**g, "amount": sum(float(r["amount"]) for r in g["children"])} for g in groups])
 
     @app.on("stat.devices")

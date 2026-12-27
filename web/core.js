@@ -250,6 +250,9 @@ export function badges(value, map) {
   return items.filter((v) => v !== undefined && v !== null && v !== '').map((v) => ({ text: String(v), color: colorOf(String(v)) }));
 }
 
+// A column with edit select brings its options as `names` ([{value, label}], labels resolved): the label counts.
+const named = (c, v) => c.names?.find((o) => o.value === v)?.label ?? v;
+
 // Text of a table cell as the filter and the CSV file see it.
 const cellText = (c, v, reg, group) => (c.badges ? badges(v, {}).map((b) => b.text).join(', ') : format(v, c.format, reg, group));
 
@@ -264,7 +267,7 @@ export function filterRows(rows, columns, query, tree, reg) {
   const keep = (list) => list.flatMap((row) => {
     const { children, ...own } = row;
     const kids = tree ? keep(children ?? []) : [];
-    const shown = cols.map((c) => cellText(c, row[c.key], reg)).join('\n').toLowerCase(); // no word contains a line break
+    const shown = cols.map((c) => cellText(c, named(c, row[c.key]), reg)).join('\n').toLowerCase(); // no word contains a line break
     if (!kids.length && !all.every((w) => shown.includes(w))) return [];
     return [tree ? { ...own, ...(kids.length ? { children: kids } : {}) } : row];
   });
@@ -281,7 +284,11 @@ export function csv(rows, columns, titles, tree, reg) {
   };
   const lines = [titles.map(cell)];
   const add = (list) => list.forEach((row) => {
-    lines.push(columns.map((c) => (c.edit === 'checkbox' ? (row[c.key] ? '1' : '0') : typeof row[c.key] === 'number' ? format(row[c.key], c.format, reg, '') : cell(cellText(c, row[c.key], reg, '')))));
+    lines.push(columns.map((c) => {
+      const v = named(c, row[c.key]);
+      if (c.edit === 'checkbox') return v ? '1' : '0';
+      return typeof v === 'number' ? format(v, c.format, reg, '') : cell(cellText(c, v, reg, ''));
+    }));
     if (tree) add(row.children ?? []);
   });
   add(rows);

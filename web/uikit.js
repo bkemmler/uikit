@@ -352,7 +352,10 @@ function tableSizes() {
   });
 }
 
-const shownColumns = (table) => table.columns.filter((c) => core.cond(c.visible, ctx.state));
+// The choices of a column with edit select, labels as shown.
+const choices = (c) => ((typeof c.options === 'string' ? read(c.options) : c.options) ?? []).map((o) => ({ value: o.value, label: T(String(o.label ?? o.value)) }));
+const shownColumns = (table) => table.columns.filter((c) => core.cond(c.visible, ctx.state))
+  .map((c) => (c.edit === 'select' ? { ...c, names: choices(c) } : c));
 // The rows of a table that pass its filter, straight from the state.
 const shownRows = (table) => core.filterRows((table.rows && read(table.rows)) ?? [], shownColumns(table), table.filter && read(table.filter), table.tree, ctx.region);
 
@@ -1057,6 +1060,9 @@ const ELEMENTS = {
     const waiting = new Set();
     const flush = async () => {
       if (editing || !ready) return;
+      // an open list of a select cell: nothing tells when it closes without a choice, so look again
+      // shortcut: a browser without :open (Safari) closes the list when new rows arrive, upgrade if somebody misses choices
+      if (waiting.size && CSS.supports('selector(:open)') && node.querySelector('.uk-cell-select:open')) return void setTimeout(flush, 200);
       const run = [...waiting];
       waiting.clear();
       const cell = node.contains(document.activeElement) && document.activeElement.closest('.uk-live');
@@ -1065,7 +1071,7 @@ const ELEMENTS = {
       await Promise.all(run.map((f) => f()));
       // the checkbox or button that had the focus has been replaced: give it to the new one
       if (!row || !ready || document.activeElement !== document.body) return;
-      const again = rowOf(k)?.getCell(cell.getAttribute('tabulator-field')).getElement().querySelector('input, button');
+      const again = rowOf(k)?.getCell(cell.getAttribute('tabulator-field')).getElement().querySelector('input, button, select');
       (again ?? node).focus({ preventScroll: true });
     };
     const hold = (f) => { waiting.add(f); onRelease(flush); };
@@ -1081,19 +1087,32 @@ const ELEMENTS = {
       if (changed.length > 1000) return rebuild(); // measured: from there on the whole table is faster
       return Promise.all(changed.map(([row, r]) => {
         const gone = Object.keys(row.getData()).filter((k) => !(k in r)); // update() only adds and replaces
-        return row.update({ ...structuredClone(r), ...Object.fromEntries(gone.map((k) => [k, undefined])) });
+        const done = row.update({ ...structuredClone(r), ...Object.fromEntries(gone.map((k) => [k, undefined])) });
+        // update() draws only the cells whose own value changed, not the one that shows an error
+        return el.columns.some((c) => c.error) ? done.then(() => row.reformat()) : done;
       }));
     };
     const restore = () => tab.getRows('visible').forEach((r) => r.reformat());
 
     // Cells never write: they send an event, the application changes the row or leaves it.
     const known = (k, all) => all.some((r) => r[key] === k || (el.tree && known(k, r.children ?? [])));
+    let asked = {}; // the cell edited last: an error the application sets there is its answer and is read out
     const edited = (k, c, value) => {
       if (el.rows && !known(k, read(el.rows) ?? [])) return false; // the row is gone meanwhile
+      asked = { row_key: k, key: c.key };
       event(el, el.on_edit, { row_key: k, key: c.key, value });
       return true;
     };
-    const editable = () => el.columns.filter((c) => c.edit === 'text' && (c.visible === undefined || core.cond(c.visible, ctx.state)));
+    const editable = () => el.columns.filter((c) => ['text', 'select'].includes(c.edit) && (c.visible === undefined || core.cond(c.visible, ctx.state)));
+    // R14.59: why the application did not take an edit, from the field of the row that the column names
+    const errorOf = (data, c) => String((c.error && data[c.error]) ?? '');
+    const complain = (ctl, why) => {
+      ctl.setAttribute('aria-invalid', 'true');
+      ctl.setCustomValidity(why);
+      ctl.reportValidity(); // the browser's own message at the field
+    };
+    // By F2 and Tab: a text cell opens, a select cell gets the focus.
+    const enter = (row, c) => (c.edit === 'select' ? row.getCell(c.key).getElement().querySelector('select')?.focus() : openCell(row, c));
     const openCell = (row, c) => {
       const me = { row_key: keyOf(row), key: c.key };
       if (editing?.row_key === me.row_key && editing.key === me.key) return;
@@ -1114,7 +1133,7 @@ const ELEMENTS = {
         const sent = commit && !refused() && value !== old && edited(me.row_key, c, value);
         box.textContent = shownAs(c, sent ? value : old); // until restore or the application's new rows
         if (commit && refused()) notify({ level: 'warning', text: `${MSG.kept}: ${T(c.title)}${hint}` });
-        if (next && (sent || value === old)) openCell(row, next);
+        if (next && (sent || value === old)) enter(row, next);
         hold(restore);
       };
       input.addEventListener('input', () => {
@@ -1129,9 +1148,7 @@ const ELEMENTS = {
         if (e.isComposing || !['Enter', 'Escape', 'Tab'].includes(e.key)) return;
         if (e.key !== 'Escape' && refused()) { // stays open for correcting
           e.preventDefault();
-          input.setAttribute('aria-invalid', 'true');
-          input.setCustomValidity(MSG.invalid + hint);
-          return input.reportValidity(); // the browser's own message at the field
+          return complain(input, MSG.invalid + hint);
         }
         if (e.key === 'Tab') {
           const cols = editable();
@@ -1147,15 +1164,64 @@ const ELEMENTS = {
       box.replaceChildren(input);
       input.focus();
       input.select();
+      const why = errorOf(row.getData(), c);
+      if (why) complain(input, why);
     };
     // R14.27: every row has room for this many lines; the renderer never measures a text
     const lines = el.lines ?? 1;
     const rowHeight = ctx.init.theme.row_height + (lines - 1) * Math.round(ctx.init.theme.font.size * 1.4);
     if (lines > 1) node.style.setProperty('--uk-lines', lines);
     // spans, as they also go into a cell button
-    const shownAs = (c, v) => core.format(v, c.format, ctx.region);
+    const shownAs = (c, v) => (c.edit === 'select' && choices(c).find((o) => o.value === v)?.label) || core.format(v, c.format, ctx.region);
     const lineCell = (c) => (cell) => h('span', 'uk-lines', { textContent: shownAs(c, cell.getValue()) });
-    const cellFormat = (c) => {
+    // R14.58: what the cell shows, with the browser's own list lying invisible over it
+    const pickCell = (c, show) => (cell) => {
+      const [row, value, list] = [cell.getRow(), cell.getValue(), choices(c)];
+      const ctl = h('select', 'uk-cell-select');
+      ctl.setAttribute('aria-label', T(c.title));
+      ctl.append(...list.map((o) => h('option', '', { textContent: o.label })));
+      const at = list.findIndex((o) => o.value === value);
+      ctl.selectedIndex = at; // -1: a value that is not in the list
+      ctl.addEventListener('mousedown', () => select(keyOf(row)));
+      ctl.addEventListener('change', () => {
+        const picked = list[ctl.selectedIndex];
+        ctl.selectedIndex = at; // the application's new rows show it
+        edited(keyOf(row), c, picked.value);
+      });
+      ctl.addEventListener('focus', () => { const why = errorOf(row.getData(), c); if (why) complain(ctl, why); });
+      ctl.addEventListener('keydown', (e) => {
+        const cols = editable();
+        const next = e.key === 'Tab' && !e.shiftKey && cols[cols.indexOf(c) + 1];
+        if (!next) return;
+        e.preventDefault();
+        enter(row, next);
+      });
+      const box = document.createDocumentFragment();
+      box.append(show(cell), ctl);
+      return box;
+    };
+    const markError = (c, draw) => (cell) => {
+      const why = errorOf(cell.getData(), c);
+      const box = cell.getElement();
+      const content = draw(cell);
+      box.classList.toggle('uk-wrong', !!why);
+      box.title = why;
+      const ctl = content.querySelector?.('select, input') ?? (content.matches?.('input') ? content : box);
+      if (why) {
+        ctl.setAttribute('aria-invalid', 'true');
+        ctl.setAttribute('aria-description', why);
+        if (asked.row_key === keyOf(cell.getRow()) && asked.key === c.key) {
+          asked = {};
+          say(node, `${T(c.title)}: ${why}`);
+        }
+      } else {
+        box.removeAttribute('aria-invalid');
+        box.removeAttribute('aria-description');
+      }
+      return content;
+    };
+    const cellFormat = (c) => (c.error ? markError(c, cellContent(c)) : cellContent(c));
+    const cellContent = (c) => {
       if (c.edit === 'checkbox') {
         return (cell) => {
           const box = h('input', '', { type: 'checkbox', checked: !!cell.getValue() });
@@ -1169,7 +1235,9 @@ const ELEMENTS = {
         };
       }
       const show = c.badges ? badgeCell(c) : lines > 1 && lineCell(c);
-      if (!c.on_click) return show || ((cell) => document.createTextNode(shownAs(c, cell.getValue())));
+      const plain = show || ((cell) => document.createTextNode(shownAs(c, cell.getValue())));
+      if (c.edit === 'select') return pickCell(c, plain);
+      if (!c.on_click) return plain;
       return (cell) => {
         if ((cell.getValue() ?? '') === '') return ''; // an empty cell is no button
         const btn = h('button', 'uk-cell-button', { type: 'button' });
@@ -1251,14 +1319,17 @@ const ELEMENTS = {
       const box = h('span', 'uk-badges');
       box.append(...core.badges(cell.getValue(), typeof c.badges === 'string' ? read(c.badges) : c.badges).map((b) => {
         const free = b.color.startsWith('#');
-        const badge = h('span', free ? 'uk-badge' : `uk-badge uk-badge-${b.color}`, { textContent: b.text });
+        const badge = h('span', free ? 'uk-badge' : `uk-badge uk-badge-${b.color}`, { textContent: c.edit === 'select' ? shownAs(c, cell.getValue()) : b.text });
         if (free) badge.style.setProperty('--c', b.color);
         return badge;
       }));
       return box; // a node, so a cell value is never parsed as HTML
     };
-    const maps = el.columns.map((c) => c.badges).filter((m) => typeof m === 'string').map(core.bindingPath);
-    // the loaded rows of a paged table stay, they only get their colours again
+    const maps = [
+      ...el.columns.flatMap((c) => [c.badges, c.options]).filter((m) => typeof m === 'string').map(core.bindingPath),
+      ...el.columns.flatMap((c) => (Array.isArray(c.options) ? c.options : [])).flatMap((o) => core.textDeps(o.label, ctx.i18n)),
+    ];
+    // the loaded rows of a paged table stay, they only get their colours and labels again
     const recolour = () => list().forEach((row) => row.reformat());
     if (maps.length) watch(maps, () => hold(el.paged ? recolour : rebuild));
 
@@ -1354,8 +1425,8 @@ const ELEMENTS = {
           headerSort: !!c.sortable,
           sorter: () => 0, // the application sorts; this only keeps the arrow in the header
           ...(lines > 1 ? { vertAlign: 'middle' } : {}),
-          ...(lines > 1 || c.badges || c.format || c.on_click || c.edit === 'checkbox' ? { formatter: cellFormat(c) } : {}),
-          ...(c.on_click || c.edit ? { cssClass: c.edit === 'text' ? 'uk-live uk-edit' : 'uk-live' } : {}),
+          ...(lines > 1 || c.badges || c.format || c.on_click || c.error || ['checkbox', 'select'].includes(c.edit) ? { formatter: cellFormat(c) } : {}),
+          ...(c.on_click || c.edit ? { cssClass: { text: 'uk-live uk-edit', select: 'uk-live uk-edit uk-pick' }[c.edit] ?? 'uk-live' } : {}),
           ...(c.edit === 'text' ? { cellClick: (_e, cell) => { select(keyOf(cell.getRow())); openCell(cell.getRow(), c); } } : {}),
         })),
         rowFormatter: mark,
@@ -1415,8 +1486,8 @@ const ELEMENTS = {
     const spoken = (row) => el.columns.filter((c) => c.visible === undefined || core.cond(c.visible, ctx.state)).map((c) => {
       const v = row.getData()[c.key];
       if (c.edit === 'checkbox') return v ? T(c.title) : '';
-      return c.badges ? core.badges(v, {}).map((b) => b.text).join(' ') : shownAs(c, v);
-    }).filter(Boolean).join(', ');
+      return c.badges && c.edit !== 'select' ? core.badges(v, {}).map((b) => b.text).join(' ') : shownAs(c, v);
+    }).filter(Boolean).concat(el.columns.map((c) => errorOf(row.getData(), c)).filter(Boolean)).join(', ');
 
     // Arrow and page keys move the selection; also from an input with navigates (ctx.navs).
     const move = (key) => {
@@ -1468,7 +1539,7 @@ const ELEMENTS = {
       if (e.key === 'F2') {
         const row = rowOf(selected);
         const c = editable()[0];
-        if (row && c) tab.scrollToRow(row, 'nearest', false).then(() => openCell(row, c)).catch(() => {});
+        if (row && c) tab.scrollToRow(row, 'nearest', false).then(() => enter(row, c)).catch(() => {});
         return;
       }
       if (e.key === 'Enter' && selected !== null) return event(el, el.on_activate, { row_key: selected });
