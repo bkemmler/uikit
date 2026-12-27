@@ -174,6 +174,7 @@ wa-dialog:not(.uk-high) wa-tab-panel[active], wa-dialog:not(.uk-high) wa-tab-pan
 .uk-table .tabulator-cell.uk-edit { cursor: text; }
 .uk-table .tabulator-cell.uk-edit:hover { box-shadow: inset 0 0 0 1px var(--uk-border); }
 .uk-cell-input { width: 100%; height: 100%; padding: 0; border: 0; box-sizing: border-box; background: var(--uk-surface); color: var(--uk-text); font: inherit; outline: 2px solid var(--uk-focus); }
+.uk-cell-input[aria-invalid] { outline-color: var(--uk-danger); box-shadow: none; }
 .uk-table .tabulator-cell input[type="checkbox"] { accent-color: var(--uk-primary); cursor: pointer; }
 .uk-cell-button { min-width: 1.5rem; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
 .uk-cell-button:has(.uk-badge) { text-decoration: none; }

@@ -156,11 +156,11 @@ A named event from the template (`on_click`, `on_submit`, `on_select`, ...).
 | Template property | `data` |
 |---|---|
 | `on_click`, `on_submit`, `on_close`, `on_focus` | none (but see `secrets` below) |
-| `on_change` | `{ "value": … }` |
+| `on_change` | `{ "value": … }`; from an input of the kinds `date`, `time`, `datetime` and `number` also `"invalid": true`, see rule 4 under "Resolving texts and bindings" |
 | `on_select`, `on_activate` (table) | `{ "row_key": … }` |
 | `on_click` of a table's `context_menu` entry | `{ "row_key": … }`, the row that was right-clicked (`null` if none) |
 | `on_click` of a table column | `{ "row_key": …, "key": … }`, `key` is the column's |
-| `on_edit` (table) | `{ "row_key": …, "key": …, "value": … }`: `value` is a boolean (`edit: "checkbox"`) or a string (`edit: "text"`). There is no `change` for a cell; the application checks `key` and `value` and sends the rows as a `patch` (paged table: a reset, then new `rows`), or leaves them |
+| `on_edit` (table) | `{ "row_key": …, "key": …, "value": … }`: `value` is a boolean (`edit: "checkbox"`) or a string (`edit: "text"`); in a column with `format` the neutral value, i.e. a number or `null` for the number formats. There is no `change` for a cell; the application checks `key` and `value` and sends the rows as a `patch` (paged table: a reset, then new `rows`), or leaves them |
 | `on_select`, `on_activate` (tree) | `{ "node_id": … }` |
 | `on_sort` | `{ "key": "name", "dir": "asc" }`, `dir` is `asc`, `desc` or `none`. Also sent once when the window is built with a sort remembered in `view`; not when a `patch` changes `view` |
 | `on_key` (`keys` of window or dialog) | the entry's `data` unchanged, or none |
@@ -399,13 +399,16 @@ The application ends the session; the renderer closes the window (native) or sho
 3. Conditions (`visible`, `enabled`): `true`/`false`; `{path}` is true if the value is not
    `false`, `null`, `0`, `""`, `[]` or missing; `{!path}` is the opposite;
    `{ "path": p, "eq": v }` / `{ "path": p, "ne": v }` compare with JSON equality.
-4. `{path|format}` in a text and `format` of a table column (`date`, `time`, `datetime`, `number`,
+4. `{path|format}` in a text, `format` of a table column or chart series and `x_format` of a chart (`date`, `time`, `datetime`, `number`,
    `number:0` to `number:6`) write the value as the region does, by the table in `web/regions.js`. State,
    events and changes keep the neutral value (`2026-12-26`, `14:05`, `1234.5`). A value that does not
    fit the format is shown as it is. `tests/regions.json` holds examples every renderer has to meet.
    Inputs of the kinds `date`, `time`, `datetime` and `number` show their value the same way, without
    thousands separators, and take the form of the region and ISO. `change` and `on_change` carry the neutral
-   value; for a text that is neither they carry `""`, for a number `null`. `tests/fields.json` holds
+   value; for a text that is neither they carry `""`, for a number `null`. `on_change` then has `"invalid": true`
+   and is also sent if the value was empty before; once per refused text, and once more without `invalid` when it is
+   deleted. The text itself is never sent. `tests/fields.json` holds
    examples (text, kind, region, value or `false`) every renderer has to meet.
+   Cells with `edit: "text"` and `format` take the same texts; a refused one sends no `on_edit`.
 5. A region that is not in the table takes the entry of the same country, a language alone its own
    country (`de` is `de-DE`, `en` has none), everything else `iso`.

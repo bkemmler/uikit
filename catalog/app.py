@@ -159,6 +159,13 @@ def main():
         if isinstance(value, {"watch": bool, "note": str}.get(key, ())):
             app.set("devices", [{**d, key: value} if d["id"] == data.get("row_key") else d for d in app.get("devices")])
 
+    @app.on("receipt.edit")
+    def receipt_edit(data):  # columns with a format bring neutral values, whatever the region: "2026-12-26" and 1234.5
+        key, value = data.get("key"), data.get("value")
+        if isinstance(value, {"date": str, "amount": (int, float)}.get(key, ())):
+            groups = [{**g, "children": [{**r, key: value} if r["id"] == data.get("row_key") else r for r in g["children"]]} for g in app.get("receipts")]
+            app.set("receipts", [{**g, "amount": sum(float(r["amount"]) for r in g["children"])} for g in groups])
+
     @app.on("stat.devices")
     def stat_devices(data):  # a click marks the tile, a second click clears it
         app.set("ui.stat_active", not app.get("ui.stat_active"))

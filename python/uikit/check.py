@@ -257,9 +257,10 @@ def check_template(doc: dict[str, Any], base_dir: Path, schema: dict[str, Any], 
                 for key in ("badges", "on_click"):
                     if "edit" in col and key in col:
                         errs.append(f"{path}.columns[{i}]: edit and {key} do not go together")
-                for key in ("badges", "edit"):
-                    if "format" in col and key in col:
-                        errs.append(f"{path}.columns[{i}]: format and {key} do not go together")
+                if "format" in col and "badges" in col:
+                    errs.append(f"{path}.columns[{i}]: format and badges do not go together")
+                if "format" in col and col.get("edit") == "checkbox":
+                    errs.append(f"{path}.columns[{i}]: format and edit checkbox do not go together")
         if kind == "input" and el.get("secret"):
             if "id" not in el:
                 errs.append(f"{path}: a secret input needs an id")

@@ -156,12 +156,16 @@ class ClickTest(unittest.TestCase):
             self.enter(id, text)
             until(lambda: self.ff.text(uk(id, ".uk-error")) == f"Invalid value ({hint})", f"the hint at {id}")
             self.assertEqual(self.field(id), text)  # stays for correcting
-        self.expect(("number", {"value": None}))  # the other two were empty and are
+        # R14.56: also from the two fields that were empty before, and never with the text
+        self.expect(("date", {"value": "", "invalid": True}), ("time", {"value": "", "invalid": True}), ("number", {"value": None, "invalid": True}))
+        self.enter("number", "1234.5")  # the same text again
         self.ff.click(uk("go"))
+        self.enter("number", "1234.6")
+        self.expect(("number", {"value": None, "invalid": True}))
         self.enter("date", "26.12.2026")
         self.enter("time", "")
         self.enter("number", "1")
-        self.expect(("date", {"value": "2026-12-26"}), ("number", {"value": 1}))
+        self.expect(("date", {"value": "2026-12-26"}), ("time", {"value": ""}), ("number", {"value": 1}))
         until(lambda: not self.ff.visible(uk("time", ".uk-error")), "an empty field is fine")
         self.ff.click(uk("go"))
         self.expect(("go", {}))
@@ -169,12 +173,14 @@ class ClickTest(unittest.TestCase):
     def test_reset_empties_a_field_with_a_refused_text(self):
         self.fields({})
         for id, text in (("date", "soon"), ("number", "12 kg")):
-            self.enter(id, text)
-            until(lambda: self.ff.visible(uk(id, ".uk-error")), "refused")
-            self.app.set("other", 1)
-            self.app.set(id, self.app.get(id))  # the state held nothing before, too
-            until(lambda: self.field(id) == "", "the field is empty")
-            self.assertFalse(self.ff.visible(uk(id, ".uk-error")))
+            for _ in range(2):  # after the reset the same text counts as a new one
+                self.enter(id, text)
+                until(lambda: self.ff.visible(uk(id, ".uk-error")), "refused")
+                self.expect((id, {"value": self.app.get(id), "invalid": True}))
+                self.app.set("other", 1)
+                self.app.set(id, self.app.get(id))  # the state held nothing before, too
+                until(lambda: self.field(id) == "", "the field is empty")
+                self.assertFalse(self.ff.visible(uk(id, ".uk-error")))
         self.ff.click(uk("go"))
         self.expect(("go", {}))
 
@@ -526,6 +532,35 @@ class ClickTest(unittest.TestCase):
         self.assertLessEqual(*self.ff.js("const c = document.querySelector('.uk-chart'); return [c.scrollHeight, c.clientHeight]"))
         self.app.set("d", [])
         until(lambda: len(self.ff.js(rows)) == 1, "the table is empty again")
+
+    def test_chart_follows_the_region(self):
+        """R14.55"""
+        self.show([{"type": "chart", "id": "c", "kind": "line", "label": "Load", "data": "{d}", "x": "t", "x_format": "date",
+                    "y": [{"key": "v", "label": "A"}, {"key": "w", "label": "B", "format": "number:2"}]},
+                   {"type": "chart", "id": "s", "kind": "line", "label": "State", "data": "{d}", "x": "t",
+                    "y": [{"key": "w", "label": "Up", "format": "number:1"}], "y_labels": {"0": "down"}},
+                   {"type": "chart", "id": "f", "kind": "bar", "label": "Fixed", "data": "{d}", "x": "t",
+                    "y": [{"key": "v", "label": "A", "format": "number:2"}]}],
+                  {"d": [{"t": "2026-12-26", "v": 1234.5, "w": 0}, {"t": "2026-12-27", "v": 0.1234567, "w": 1.005}]},
+                  setup=lambda app: app.set_region("de-DE"))
+        rows = "return [...document.querySelectorAll('%s tr')].map((r) => [...r.cells].map((c) => c.textContent))"
+        self.assertEqual(self.ff.js(rows % uk("c")), [["", "A", "B"], ["26.12.2026", "1.234,5", "0,00"], ["27.12.2026", "0,1234567", "1,01"]])
+        self.assertEqual(self.ff.js(rows % uk("s")), [["", "Up"], ["2026-12-26", "down"], ["2026-12-27", "1,0"]])
+        chart = "const c = Chart.getChart(document.querySelector('%s canvas')); "
+        def ticks(id, axis):
+            return self.ff.js(chart % uk(id) + "return c.scales[arguments[0]].ticks.map((t) => t.label)", axis)
+        until(lambda: ticks("c", "x") == ["26.12.2026", "27.12.2026"], "dates at the axis")
+        self.assertIn("1.000", ticks("c", "y"))
+        self.assertIn("1.000,00", ticks("f", "y"))
+        self.assertEqual(ticks("s", "y"), ["down"])
+        tip = (chart + "c.tooltip.setActiveElements([0, 1].slice(0, c.data.datasets.length).map((datasetIndex) => ({ datasetIndex, index: arguments[0] })), { x: 1, y: 1 });"
+               "return c.tooltip.body.map((b) => b.lines[0])")
+        self.assertEqual(self.ff.js(tip % uk("c"), 1), ["A: 0,123", "B: 1,01"])
+        self.assertEqual(self.ff.js(tip % uk("s"), 0), ["Up: down"])
+        self.app.set("d", [{"t": "2026-12-26", "v": 0, "w": 0}, {"t": "2026-12-27", "v": 1, "w": 1}])
+        until(lambda: "0,1" in ticks("c", "y") and "1,0" in ticks("c", "y"), f"small steps, all with one decimal place: {ticks('c', 'y')}")
+        self.app.set_region("en-US")
+        until(lambda: ticks("c", "x") == ["12/26/2026", "12/27/2026"], "another region")
 
     def test_split_pane_is_reached_by_keyboard_only_while_it_scrolls(self):
         self.show([{"type": "split", "id": "s", "grow": 1, "children": [
@@ -1031,6 +1066,71 @@ class ClickTest(unittest.TestCase):
         self.cell_is(0, "note", "b")
         self.assertFalse(self.ff.visible(uk("t", ".uk-cell-input")))
 
+    def show_region_cells(self):
+        """R14.54: a date, a price and a text column in Germany; the application takes over every edit."""
+        def edit(data):
+            self.events.append(("edit", data))
+            self.app.set("rows", [{**r, data["key"]: data["value"]} if r["id"] == data["row_key"] else r for r in self.app.get("rows")])
+        def setup(app):
+            app.set_region("de-DE")
+            app.on("edit")(edit)
+        self.show([{"type": "table", "id": "t", "grow": 1, "rows": "{rows}", "on_edit": "edit", "columns": [
+            {"key": "due", "title": "Due", "format": "date", "edit": "text"},
+            {"key": "price", "title": "Price", "format": "number:2", "edit": "text"},
+            {"key": "note", "title": "Note", "edit": "text"}]}],
+            {"rows": [{"id": 1, "due": "2026-12-26", "price": 1234.5, "note": "1234.5"}, {"id": 2, "due": "soon", "price": None, "note": ""}]}, setup)
+
+    def test_cells_take_the_form_of_the_region(self):
+        self.show_region_cells()
+        text = "return document.querySelector(arguments[0]).value"
+        self.cell_is(0, "price", "1.234,50")
+        self.ff.click(cell(0, "due"))
+        self.assertEqual(self.ff.js(text, cell(0, "due") + " input"), "26.12.2026")
+        self.ff.type("1.2.27")
+        self.ff.press("Tab")
+        self.expect(self.edit_event(1, "due", "2027-02-01"))
+        self.assertEqual(self.ff.text(cell(0, "due")), "01.02.2027")
+        self.assertEqual(self.ff.js(text, cell(0, "price") + " input"), "1234,5")
+        self.ff.type("1.234,50")  # written another way, the same number
+        self.ff.press("Tab")
+        self.ff.find(cell(0, "note") + " input")
+        self.ff.press("Escape")
+        self.assertEqual(self.events, [])
+        for typed, value, shown in (("0,125", 0.125, "0,13"), ("", None, "")):
+            self.ff.click(cell(0, "price"))
+            self.ff.press("Delete")
+            self.ff.type(typed)
+            self.ff.press("Enter")
+            self.expect(self.edit_event(1, "price", value))
+            self.cell_is(0, "price", shown)
+        self.ff.click(cell(1, "due"))  # a value that is no date is shown as it is
+        self.ff.press("Enter")
+        self.ff.click(cell(0, "note"))  # without format as before
+        self.ff.type("7")
+        self.ff.press("Enter")
+        self.expect(self.edit_event(1, "note", "7"))
+
+    def test_cell_refuses_what_it_does_not_understand(self):
+        self.show_region_cells()
+        field = cell(0, "due") + " input"
+        said = "const i = document.querySelector(arguments[0]); return [i?.getAttribute('aria-invalid'), i?.validationMessage]"
+        self.ff.click(cell(0, "due"))
+        self.ff.type("12/26/2026")
+        for key in ("Enter", "Tab", "Shift+Tab"):
+            self.ff.press(key)
+            self.assertEqual(self.ff.js(said, field), ["true", "Invalid value (DD.MM.YYYY)"], key)
+        self.ff.type("x")
+        self.assertEqual(self.ff.js(said, field), [None, ""])
+        self.ff.press("Escape")
+        self.cell_is(0, "due", "26.12.2026")
+        self.assertFalse(self.ff.visible("wa-toast-item"))
+        self.ff.click(cell(0, "price"))
+        self.ff.type("0.125")
+        self.ff.click(cell(1, "note"))
+        self.cell_is(0, "price", "1.234,50")
+        until(lambda: "Input not taken over: Price (1234,5)" in (self.ff.js("return document.querySelector('wa-toast-item')?.textContent") or ""), "the message")
+        self.assertEqual(self.events, [])
+
     def test_new_rows_wait_while_a_cell_is_open(self):
         self.show_cells()
         self.ff.click(cell(0, "name"))
@@ -1478,7 +1578,7 @@ class ClickTest(unittest.TestCase):
     # every word that may be in the file, apart from "<browser> <number>"
     DIAG_WORDS = set("""uikit renderer browser os window build tables inputs entries script connected init built shown elements
         table rows columns input type longest_ms t kind element no drawn_ms answer_ms kb ms code error file line
-        web Linux 0.33.1 action message rows_request connection_lost text button entry submit select patch notify
+        web Linux 0.34.0 action message rows_request connection_lost text button entry submit select patch notify
         TypeError other uikit bad_message""".split())
 
     def diagnostics(self):

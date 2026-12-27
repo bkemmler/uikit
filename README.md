@@ -108,6 +108,7 @@ Additions from project gap files (NetWatcher, 2026-12-19):
 | `label` | table, tree, chart | Name announced by screen readers, not shown; see "Accessibility". | ignored |
 | `stepped` | chart | Line chart drawn as steps. | (web only) |
 | `y_labels` | chart | `{ "0": "@chart.down", "1": "@chart.up" }`: the Y axis shows exactly these values with their text. Keys must be numbers. | (web only) |
+| `x_format`, `format` of a `y` entry | chart | Format of the labels and of a series, see "Dates and numbers by region". (since 0.34.0) | (web only) |
 
 Additions from the gap files of clipboard, screenshot and taxme (2026-12-19):
 
@@ -170,7 +171,7 @@ Additions of package E3 (2026-12-20):
 |---|---|---|---|
 | `width` | dialog | Width in pixels (at least 200), never wider than the window. Without it the default width (web about 31rem). | yes |
 | `height` | dialog | Height in pixels (at least 150) including the title, never higher than the window. The content scrolls in it; children with `grow` fill it. Without it the dialog is as high as its content: `grow` then shares no height, a table stays 240 px high. | yes |
-| `rows` | input | Visible lines (1–30) of a `kind: "multiline"` input; the check refuses it on other inputs. The field does not grow with its text. | yes |
+| `rows` | input | Visible lines (1–30) of a `kind: "multiline"` input; the check refuses it on other inputs. The field does not grow with its text. | yes, for its width see "Known limits" of the native program |
 
 Additions of package E4 (2026-12-20):
 
@@ -188,7 +189,7 @@ Editable table cells (2026-12-22):
 | Property | Where | Meaning | Native |
 |---|---|---|---|
 | `edit` | table column | `"checkbox"` or `"text"`: the cells of this column can be changed. The table needs `on_edit`; not together with `badges` or `on_click` (the check reports both). It applies to the whole column; to lock single rows, the application ignores their event. | yes, without F2 |
-| `on_edit` | table | Event of a changed cell: `{"row_key", "key", "value"}`. | yes |
+| `on_edit` | table | Event of a changed cell: `{"row_key", "key", "value"}`. In a column with `format` the value is neutral, see "Dates and numbers by region". | yes |
 | `on_click` | table column | The cell is a button (also with `badges`): `{"row_key", "key"}`. An empty cell shows no button. | yes; with several badges each one is its own button |
 
 A cell never writes: until the application sends new rows it shows the old value again. So the
@@ -230,7 +231,7 @@ The application keeps sending neutral values, the window writes them as the chos
   never. Seconds are not shown.
 - Sorting goes by the value, filter and print by what is seen. The CSV file is written by region too, but
   without thousands separators, so Excel in that region reads the numbers.
-- `format` does not go together with `badges` or `edit` in the same column. Charts are not affected.
+- `format` does not go together with `badges` or `edit: "checkbox"` in the same column.
 - An older native program does not know the formats; build it again.
 
 Input fields of the kinds `date`, `time`, `datetime` and `number` follow the same region by themselves, also in
@@ -245,11 +246,39 @@ existing applications (since 0.33.0). The application still gets `2026-12-26`, `
 - **Anything else** is refused: the message of the field (`message` or "Invalid value") names the expected form, e.g.
   `(DD.MM.YYYY)`. The application then gets `""`, for a number `null`, and the text stays for correcting until
   the application sets the value, e.g. for a reset.
+- **`on_change` tells a refused text from an emptied field** (since 0.34.0): its data is then
+  `{"value": "", "invalid": true}` (`null` for a number), also when the field was empty before. What was typed is not
+  sent. The same refused text is reported once; when the user deletes it, `on_change` comes without `invalid`. A
+  handler that deletes something on an empty value should look at `data.get("invalid")` first.
 - A `live` field sends when the text is written out in full, otherwise on leaving.
 - Seconds or a time zone in the value are not shown; they stay as long as nobody changes the field.
 - In the browser these are text fields now: number fields have no up and down arrows any more. Where a browser cannot
   open its calendar from a button (e.g. in a frame of another site), typing remains.
-- Editable table cells do not follow the region.
+
+Table cells with `edit: "text"` and a `format` do the same (since 0.34.0); without `format` a cell stays plain text:
+
+```json
+{ "key": "due", "title": "Due", "format": "date", "edit": "text" }
+```
+
+- The open cell shows the value without thousands separators and accepts what an input field of that kind accepts. It has
+  no calendar.
+- `on_edit` brings the neutral value: a number as a number, a date as `2026-12-26`, an emptied cell `null` (number)
+  or `""`.
+- A text that is refused keeps the cell open on Enter and Tab, with a red border and the expected form. Clicking
+  elsewhere closes it: the old value stays, a message says so, and there is no `on_edit`.
+
+Charts follow the region too (since 0.34.0, web only): the numbers at the Y axis, in the tooltip and in the table for
+screen readers.
+
+```json
+{ "type": "chart", "kind": "line", "data": "{sales}", "x": "day", "x_format": "date",
+  "y": [ { "key": "sum", "label": "Sum", "format": "number:2" } ] }
+```
+
+- `x_format` takes every format above and changes only the labels; the points stay evenly spaced, also when days are missing.
+- `format` of a series takes `number` and `number:0` to `number:6`. The Y axis follows the first series.
+- `y_labels` wins over `format`, and is shown in the tooltip too.
 
 Filter and CSV file (2026-12-22):
 
@@ -1587,6 +1616,9 @@ Known limits:
 - Layout follows the web: `grow` shares the free space, `gap`/`padding` use the theme's
   `spacing` (s/m/l), tables are 240 px high or fill the space with `grow`. A row with growing
   children does not wrap.
+- An input is 280 px wide, or as wide as its column in a `grid`. **Changed in 0.34.0:** with `grow` it takes the
+  width it gets, and a `multiline` one fills its column also without `grow`. In a column that itself sits in a row, the
+  column needs `grow` for that. Windows whose inputs already have `grow` look different now.
 - Without `view` the changed ratio of a split lasts until the application sends a new template.
 - `choose_file` opens the system's file dialog through the XDG desktop portal; the window waits while it is open. Without a running `xdg-desktop-portal` the
   application gets `{"path": null}`, the same as a cancel.

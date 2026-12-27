@@ -322,10 +322,11 @@
                         "lines": 2,
                         "rows": "{receipts}",
                         "selected": "{ui.receipt}",
+                        "on_edit": "receipt.edit",
                         "columns": [
                           { "key": "name", "title": "@col.name" },
-                          { "key": "date", "title": "@col.date", "width": 120, "format": "date" },
-                          { "key": "amount", "title": "@col.amount", "width": 100, "align": "end", "format": "number:2" }
+                          { "key": "date", "title": "@col.date", "width": 120, "format": "date", "edit": "text" },
+                          { "key": "amount", "title": "@col.amount", "width": 100, "align": "end", "format": "number:2", "edit": "text" }
                         ]
                       }
                     ]
@@ -351,7 +352,7 @@
                     "type": "column",
                     "gap": "m",
                     "children": [
-                      { "type": "chart", "id": "latency", "label": "@chart.latency", "kind": "line", "data": "{latency}", "x": "hour", "y": [ { "key": "avg", "label": "@chart.avg" }, { "key": "max", "label": "@chart.max" } ] },
+                      { "type": "chart", "id": "latency", "label": "@chart.latency", "kind": "line", "data": "{latency}", "x": "hour", "x_format": "time", "y": [ { "key": "avg", "label": "@chart.avg", "format": "number:1" }, { "key": "max", "label": "@chart.max" } ] },
                       { "type": "chart", "id": "uptime", "label": "@chart.uptime", "kind": "line", "stepped": true, "data": "{uptime}", "x": "hour", "y": [ { "key": "up", "label": "@chart.state" } ], "y_labels": { "0": "@chart.down", "1": "@chart.up" } },
                       { "type": "embed", "src": "{embed_url}", "height": 200 }
                     ]

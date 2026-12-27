@@ -47,6 +47,7 @@
         }
       }
     },
+    "format": { "enum": ["date", "time", "datetime", "number", "number:0", "number:1", "number:2", "number:3", "number:4", "number:5", "number:6"] },
     "gap": { "enum": ["none", "s", "m", "l"] },
     "grow": { "type": "number", "minimum": 0, "description": "Share of free space inside row/column. No effect inside a grid." },
     "condition": {
@@ -265,7 +266,7 @@
         "suggestions": { "$ref": "#/$defs/binding", "description": "List of strings offered while typing; free text stays allowed. Web renderer only, the native program ignores it." },
         "live": { "type": "boolean", "description": "Send the value and on_change while typing (about 150 ms after the last key), not only on Enter or leaving the field." },
         "secret": { "type": "boolean", "description": "Content never goes into the state: it is sent only as data.secrets.<id> with the button, on_submit or default-button events of the same window or dialog, then the field is cleared (also when the dialog closes). Needs id; value, live and on_change are not allowed." },
-        "on_change": { "$ref": "#/$defs/event" },
+        "on_change": { "$ref": "#/$defs/event", "description": "data {value}. With invalid: true the user left a text that is no date, time or number; value is then empty (\"\" or null), whether or not it was before." },
         "on_submit": { "$ref": "#/$defs/event", "description": "Enter was pressed; in a multiline input Ctrl+Enter (Cmd on macOS)." },
         "enter_submits": { "$ref": "#/$defs/condition", "description": "Only with kind multiline and on_submit: plain Enter submits too and Shift+Enter makes the new line. On touch devices Enter stays a new line." },
         "on_focus": { "$ref": "#/$defs/event", "description": "The field got the keyboard focus. No data." },
@@ -433,8 +434,8 @@
               "align": { "enum": ["start", "center", "end"] },
               "sortable": { "type": "boolean" },
               "format": {
-                "enum": ["date", "time", "datetime", "number", "number:0", "number:1", "number:2", "number:3", "number:4", "number:5", "number:6"],
-                "description": "Shows the values as the region writes them; number:2 always has two decimal places. The rows keep neutral values such as 2026-12-26 and 1234.5. Not with badges or edit."
+                "$ref": "#/$defs/format",
+                "description": "Shows the values as the region writes them; number:2 always has two decimal places. The rows keep neutral values such as 2026-12-26 and 1234.5. With edit text the cell also takes what the region writes. Not with badges or edit checkbox."
               },
               "visible": { "$ref": "#/$defs/condition", "description": "Shows or hides the column." },
               "badges": {
@@ -452,7 +453,7 @@
         "on_select": { "$ref": "#/$defs/event" },
         "on_activate": { "$ref": "#/$defs/event", "description": "Double click or Enter on a row." },
         "on_sort": { "$ref": "#/$defs/event", "description": "Sorting is done by the application." },
-        "on_edit": { "$ref": "#/$defs/event", "description": "A cell of a column with edit was changed; data {row_key, key, value}. The cell writes nothing, the application changes the row or leaves it." },
+        "on_edit": { "$ref": "#/$defs/event", "description": "A cell of a column with edit was changed; data {row_key, key, value}; in a column with format the value is neutral: a number, 2026-12-26 or, emptied, null (number) or an empty text. The cell writes nothing, the application changes the row or leaves it." },
         "context_menu": {
           "type": "array",
           "minItems": 1,
@@ -588,6 +589,7 @@
         "kind": { "enum": ["line", "bar", "pie"] },
         "data": { "$ref": "#/$defs/binding" },
         "x": { "type": "string" },
+        "x_format": { "$ref": "#/$defs/format", "description": "Shows the values of x as the region writes them, e.g. date. The spacing stays even." },
         "y": {
           "type": "array",
           "minItems": 1,
@@ -595,7 +597,14 @@
             "type": "object",
             "required": ["key", "label"],
             "additionalProperties": false,
-            "properties": { "key": { "type": "string" }, "label": { "$ref": "#/$defs/text" } }
+            "properties": {
+              "key": { "type": "string" },
+              "label": { "$ref": "#/$defs/text" },
+              "format": {
+                "enum": ["number", "number:0", "number:1", "number:2", "number:3", "number:4", "number:5", "number:6"],
+                "description": "How the numbers of this series are written; without it number. The Y axis follows the first series."
+              }
+            }
           }
         },
         "stepped": { "type": "boolean", "description": "Line chart: draw steps instead of slopes (for states that jump)." },

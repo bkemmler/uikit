@@ -195,6 +195,11 @@ fn row_key(el: &J) -> &str {
     el["row_key"].as_str().unwrap_or("id")
 }
 
+/// The column of a table with this key; null if there is none.
+fn column_of<'a>(el: &'a J, key: &str) -> &'a J {
+    el["columns"].as_array().and_then(|all| all.iter().find(|c| c["key"] == key)).unwrap_or(&J::Null)
+}
+
 /// Whether a row with this key is among the rows, or among the children of a tree table's rows.
 fn has_row(rows: Option<&J>, id: &str, key: &J) -> bool {
     rows.and_then(J::as_array).is_some_and(|r| r.iter().any(|r| rules::same(&r[id], key) || has_row(r.get("children"), id, key)))
@@ -797,8 +802,14 @@ struct Edit {
     table: usize,
     row: J,
     column: String,
+    /// `{"kind": ...}` as of an input field if the column has a `format` (R14.54), else null.
+    kind: J,
+    /// The value in the row, and its text as the cell showed it when it was opened.
+    old: Option<J>,
     before: String,
     text: String,
+    /// Why Enter or Tab did not take the text; empty once somebody types again.
+    wrong: String,
     /// Not drawn yet: takes the focus and selects its text when it is.
     fresh: bool,
     /// Drawn in this frame; one that was scrolled away or hidden is taken over.
@@ -833,6 +844,10 @@ struct Rt {
     edited: HashMap<usize, Instant>,
     /// Message of the input's own validation; empty when it passed.
     errors: HashMap<usize, String>,
+    /// Texts that are no date, time or number and that the application was told about (R14.56).
+    refused: HashMap<usize, String>,
+    /// Drawing a child of a row that does not grow: a multiline input in it must not take all the width (R14.57).
+    tight: bool,
     /// Values of elements that are not bound to the state.
     tab: HashMap<usize, usize>,
     flags: HashMap<usize, bool>,
@@ -914,6 +929,8 @@ impl Rt {
             shown: HashMap::new(),
             edited: HashMap::new(),
             errors: HashMap::new(),
+            refused: HashMap::new(),
+            tight: false,
             tab: HashMap::new(),
             flags: HashMap::new(),
             sel: HashMap::new(),
@@ -1269,6 +1286,15 @@ impl Rt {
         rules::typed(el, text, self.region, self.stored(el))
     }
 
+    fn invalid(&self) -> &'static str {
+        if self.lang == "de" { "Ungültiger Wert" } else { "Invalid value" }
+    }
+
+    /// How a date, time or number is typed, for the end of a message: " (DD.MM.YYYY)".
+    fn form(&self, el: &J) -> String {
+        rules::regional(el).map(|kind| format!(" ({})", rules::hint(kind, self.region, self.lang == "de"))).unwrap_or_default()
+    }
+
     /// Checks one input and shows or clears its message.
     fn check(&mut self, n: usize, el: &J) -> bool {
         // a field never drawn is checked with the value it would show
@@ -1279,11 +1305,10 @@ impl Rt {
         let mut message = match (ok, el["message"].as_str()) {
             (true, _) => String::new(),
             (false, Some(m)) => rules::text(m, &self.i18n, &self.state, self.region),
-            (false, None) if self.lang == "de" => "Ungültiger Wert".to_string(),
-            (false, None) => "Invalid value".to_string(),
+            (false, None) => self.invalid().to_string(),
         };
-        if let (false, None, Some(kind)) = (ok, value, rules::regional(el)) {
-            message.push_str(&format!(" ({})", rules::hint(kind, self.region, self.lang == "de")));
+        if !ok && value.is_none() {
+            message.push_str(&self.form(el));
         }
         self.errors.insert(n, message);
         ok
@@ -1306,10 +1331,13 @@ impl Rt {
         let Some(path) = rules::binding(el, "value") else { return };
         // never drawn (a tab not opened yet): nothing typed, the state stays as it is (TaxMe G19)
         let Some(text) = self.text.get(&n).cloned() else { return };
-        if self.shown.get(&n) == Some(&text) {
+        // a refused text that was deleted looks like nothing typed too, but the application has to know
+        if self.shown.get(&n) == Some(&text) && !self.refused.contains_key(&n) {
             return;
         }
-        let value = match self.typed(el, &text) {
+        let typed = self.typed(el, &text);
+        let nope = typed.is_none().then(|| text.clone());
+        let value = match typed {
             Some(value) => {
                 let shown = rules::entry(el, Some(&value), self.region); // 1.2.26 becomes 01.02.2026
                 self.text.insert(n, shown.clone());
@@ -1324,8 +1352,17 @@ impl Rt {
         };
         let changed = self.change(&path, value.clone());
         self.check(n, el);
-        if changed {
-            self.fire(el, "on_change", Some(json!({"value": value})));
+        let told = self.refused.get(&n) == nope.as_ref();
+        let mut data = json!({"value": value});
+        match nope {
+            Some(text) => {
+                data["invalid"] = J::Bool(true); // never the text itself (R14.56)
+                self.refused.insert(n, text);
+            }
+            None => drop(self.refused.remove(&n)),
+        }
+        if changed || !told {
+            self.fire(el, "on_change", Some(data));
         }
     }
 
@@ -1372,8 +1409,17 @@ impl Rt {
     /// Opens a text cell of table `n` for typing; nothing happens when the row is not there.
     fn open_cell(&mut self, n: usize, el: &J, row: J, column: &str) {
         let Some(data) = self.row_of(n, el, &row) else { return };
-        let before = rules::show(data.get(column));
-        self.editing = Some(Edit { table: n, row, column: column.to_string(), text: before.clone(), before, fresh: true, drawn: true, left: false, key: None });
+        let format = column_of(el, column)["format"].as_str();
+        let kind = format.map_or(J::Null, |f| json!({"kind": f.split(':').next()}));
+        let old = data.get(column).cloned();
+        let before = rules::entry(&kind, old.as_ref(), self.region);
+        let (column, text) = (column.to_string(), before.clone());
+        self.editing = Some(Edit { table: n, row, column, kind, old, before, text, wrong: String::new(), fresh: true, drawn: true, left: false, key: None });
+    }
+
+    /// The neutral value of the open cell; None: its text is no date, time or number.
+    fn cell_value(&self, e: &Edit) -> Option<J> {
+        if e.text == e.before { Some(e.old.clone().unwrap_or(J::Null)) } else { rules::typed(&e.kind, &e.text, self.region, e.old.as_ref()) }
     }
 
     /// Closes the open cell and tells the application a changed text; it changes the row or leaves
@@ -1384,8 +1430,16 @@ impl Rt {
         // of a paged table only some rows are here, so the application decides
         let known = self.paged.contains_key(&e.table)
             || rules::binding(el, "rows").is_some_and(|p| has_row(rules::get(&self.state, &p), row_key(el), &e.row));
-        if known && e.text != e.before {
-            self.fire(el, "on_edit", Some(json!({"row_key": e.row, "key": e.column, "value": e.text})));
+        match self.cell_value(&e) {
+            _ if !known || e.text == e.before => {}
+            // the same number written another way is no edit
+            Some(value) if e.old.as_ref().is_some_and(|old| rules::same(old, &value)) => {}
+            Some(value) => self.fire(el, "on_edit", Some(json!({"row_key": e.row, "key": e.column, "value": value}))),
+            None => {
+                let kept = if self.lang == "de" { "Eingabe nicht übernommen" } else { "Input not taken over" };
+                let text = format!("{kept}: {}{}", self.txt(&column_of(el, &e.column)["title"]), self.form(&e.kind));
+                self.show_toast(&json!({"level": "warning", "text": text}));
+            }
         }
         known
     }
@@ -1595,7 +1649,7 @@ impl Rt {
         self.region = init["region"].as_str().map_or_else(|| rules::region(&device_region()), rules::region);
         // shortcut: a new init (language, light/dark) forgets typed text and table settings
         // without a `view`, upgrade if users lose input on a language switch.
-        for map in [&mut self.text, &mut self.shown, &mut self.errors] {
+        for map in [&mut self.text, &mut self.shown, &mut self.errors, &mut self.refused] {
             map.clear();
         }
         self.edited.clear();
@@ -1641,6 +1695,7 @@ impl Rt {
         self.shown.retain(|k, _| keep(k));
         self.edited.retain(|k, _| keep(k));
         self.errors.retain(|k, _| keep(k));
+        self.refused.retain(|k, _| keep(k));
         self.flags.retain(|k, _| keep(k));
         self.sel.retain(|k, _| keep(k));
         self.sizes.retain(|k, _| keep(k));
@@ -1693,6 +1748,7 @@ impl Rt {
                 self.text.insert(n, text.clone());
                 self.shown.insert(n, text);
                 self.errors.remove(&n);
+                self.refused.remove(&n);
             }
         }
     }
@@ -2048,6 +2104,7 @@ impl Rt {
                 let width = ((ui.available_width() - gap * (columns - 1) as f32) / columns as f32).max(0.0);
                 egui::Grid::new(("grid", n)).num_columns(columns).spacing([gap, gap]).min_col_width(width).max_col_width(width).show(ui, |ui| {
                     ui.spacing_mut().text_edit_width = width;
+                    let tight = std::mem::take(&mut self.tight); // a cell has its width
                     let mut i = 0;
                     for &k in &node.kids {
                         if self.on(&nodes[k].el, "visible") {
@@ -2058,6 +2115,7 @@ impl Rt {
                             }
                         }
                     }
+                    self.tight = tight;
                 });
             }
             "row" | "toolbar" | "statusbar" => self.flex(ui, &node.kids, true, gap, el["align"].as_str(), nodes),
@@ -2086,9 +2144,10 @@ impl Rt {
         let size = if horizontal { egui::vec2(ui.available_width(), ui.spacing().interact_size.y) } else { ui.available_size() };
         ui.allocate_ui_with_layout(size, layout, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+            let lines = !horizontal && align == "stretch";
             if !grows {
                 for &k in &kids {
-                    self.draw(ui, k);
+                    self.draw_kid(ui, k, nodes, horizontal, lines);
                 }
                 return;
             }
@@ -2119,7 +2178,7 @@ impl Rt {
                         } else if grow {
                             ui.set_min_height(share[i]);
                         }
-                        self.draw(ui, k);
+                        self.draw_kid(ui, k, nodes, horizontal, lines);
                     })
                     .response
                     .rect
@@ -2130,6 +2189,25 @@ impl Rt {
                 }
             }
         });
+    }
+
+    /// A child of `flex`. An input with `grow` takes the width it gets, a multiline one also without it where
+    /// `lines` says so (a column that stretches its children); others keep egui's width (R14.57).
+    fn draw_kid(&mut self, ui: &mut egui::Ui, k: usize, nodes: &[Node], horizontal: bool, lines: bool) {
+        let el = &nodes[k].el;
+        let grow = self.grows(k, nodes);
+        let (tight, width) = (self.tight, ui.spacing().text_edit_width);
+        if horizontal {
+            self.tight = !grow;
+        }
+        let fills = el["type"] == "input" && (grow || (lines && !self.tight && el["kind"] == "multiline"));
+        // a dialog without `width` first asks for the size it needs
+        if fills && !ui.is_sizing_pass() {
+            ui.spacing_mut().text_edit_width = ui.available_width();
+        }
+        self.draw(ui, k);
+        ui.spacing_mut().text_edit_width = width;
+        self.tight = tight;
     }
 
     /// Light/dark, palettes and text sizes from an init message, once after it came.
@@ -2282,6 +2360,7 @@ impl Rt {
         let from_state = self.entry(el);
         if self.shown.get(&n) != Some(&from_state) && !self.edited.contains_key(&n) {
             self.text.insert(n, from_state.clone());
+            self.refused.remove(&n);
             if self.shown.insert(n, from_state).is_some() {
                 self.errors.remove(&n); // it was about the text that is gone; a field drawn for the first time keeps it
             }
@@ -2875,6 +2954,14 @@ impl Rt {
                     self.editing = None;
                     self.focus_table(n, &area);
                 }
+                // stays open for correcting (R14.54)
+                Some(_) if self.cell_value(e).is_none() => {
+                    let wrong = format!("{}{}", self.invalid(), self.form(&e.kind));
+                    self.say(wrong.clone());
+                    if let Some(e) = &mut self.editing {
+                        e.wrong = wrong;
+                    }
+                }
                 Some((k, shift)) => {
                     let (row, column) = (e.row.clone(), e.column.clone());
                     let mut later = columns.iter().skip_while(|c| c["key"] != column.as_str()).skip(1);
@@ -3037,6 +3124,18 @@ fn edit_cell(ui: &mut egui::Ui, title: &str, e: &mut Edit) {
     let keys = egui::EventFilter { tab: true, escape: true, horizontal_arrows: true, vertical_arrows: true };
     let response = ui.add(egui::TextEdit::singleline(&mut e.text).id(id).desired_width(f32::INFINITY).event_filter(keys));
     ui.ctx().accesskit_node_builder(id, |node| node.set_label(title));
+    if response.changed() {
+        e.wrong.clear();
+    }
+    if !e.wrong.is_empty() {
+        let red = egui::Stroke::new(2.0, ui.visuals().error_fg_color);
+        ui.painter().rect_stroke(response.rect, 2.0, red, egui::StrokeKind::Inside);
+        response.show_tooltip_text(e.wrong.as_str());
+        ui.ctx().accesskit_node_builder(id, |node| {
+            node.set_invalid(egui::accesskit::Invalid::True);
+            node.set_description(e.wrong.as_str());
+        });
+    }
     if e.fresh {
         response.request_focus();
         let mut state = egui::text_edit::TextEditState::default();
@@ -4248,6 +4347,68 @@ mod tests {
         assert!(h.query_by_label("Invalid value (MM/DD/YYYY)").or_else(|| h.query_by_value("Invalid value (MM/DD/YYYY)")).is_none());
     }
 
+    /// R14.56: a refused text is told once, also when the field was empty, and never the text itself.
+    #[test]
+    fn refused_text_is_told_once() {
+        let (mut h, sent) = shown(
+            json!([{"type": "input", "id": "a", "label": "Due", "value": "{a}", "kind": "date", "on_change": "a"},
+                {"type": "button", "text": "Save", "on_click": "save", "validate": true}]),
+            json!({"a": ""}),
+        );
+        let enter = |h: &mut Harness<'static, Rt>, text: &str| {
+            h.get_by_role(egui::Role::TextInput).click();
+            h.run();
+            type_in(h, text);
+            click_on(h, "Save");
+        };
+        let nope = json!(["a", {"value": "", "invalid": true}]);
+        enter(&mut h, "x");
+        assert_eq!(told(&sent), [nope.clone()]);
+        click_on(&mut h, "Save");
+        assert!(told(&sent).is_empty(), "the same text again");
+        enter(&mut h, "y");
+        assert_eq!(told(&sent), [nope.clone()], "another one");
+        patch(&mut h, "a", json!("2026-12-26"));
+        click_on(&mut h, "Save");
+        assert_eq!(told(&sent), [json!(["save", null])], "the application has set a value");
+        patch(&mut h, "a", json!(""));
+        enter(&mut h, "x");
+        assert_eq!(told(&sent), [nope]);
+        h.get_by_role(egui::Role::TextInput).click();
+        h.run();
+        press(&mut h, egui::Key::End);
+        press(&mut h, egui::Key::Backspace);
+        click_on(&mut h, "Save");
+        assert_eq!(told(&sent), [json!(["a", {"value": ""}]), json!(["save", null])], "deleted");
+    }
+
+    /// R14.57
+    #[test]
+    fn inputs_take_the_width_that_grow_gives_them() {
+        let field = |more: J| {
+            let mut el = json!({"type": "input", "label": "f", "value": "{v}"});
+            el.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            el
+        };
+        let width = |el: J| {
+            let (h, _sent) = shown(json!([el]), json!({"v": "x"}));
+            let found = h.query_by_role(egui::Role::TextInput).or_else(|| h.query_by_role(egui::Role::MultilineTextInput));
+            found.unwrap().rect().width()
+        };
+        let lines = field(json!({"kind": "multiline"}));
+        assert!(width(field(json!({}))) < 300.0, "one line without grow: as before");
+        assert!(width(lines.clone()) > 800.0, "several lines fill a column");
+        let row = |el: J| json!({"type": "row", "children": [el, {"type": "button", "text": "Go"}]});
+        assert!(width(row(field(json!({})))) < 300.0);
+        assert!(width(row(field(json!({"grow": 1})))) > 700.0);
+        assert!(width(row(field(json!({"grow": 1, "kind": "date"})))) > 650.0, "less the button of the calendar");
+        assert!(width(row(field(json!({"grow": 1, "kind": "multiline"})))) > 700.0);
+        assert!(width(row(lines.clone())) < 300.0);
+        // a column that does not grow takes no more than its content, so that the button stays in the window
+        assert!(width(row(json!({"type": "column", "children": [lines.clone()]}))) < 300.0);
+        assert!(width(row(json!({"type": "column", "grow": 1, "children": [lines]}))) > 700.0);
+    }
+
     /// R14.20: saved files carry the local date; without a time zone jiff counts the days in UTC.
     #[test]
     fn local_time_zone_is_known() {
@@ -4539,6 +4700,49 @@ mod tests {
         type_in(&mut h, "kg");
         click_on(&mut h, "hello");
         assert_eq!((told(&sent), open_column(&h)), (vec![edited("unit", json!("kg"))], None));
+    }
+
+    /// R14.54: the cell speaks the region, the application gets the neutral value.
+    #[test]
+    fn cell_with_a_format_takes_the_form_of_the_region() {
+        let table = json!({"type": "table", "id": "parts", "rows": "{rows}", "on_edit": "edited", "columns": [
+            {"key": "due", "title": "Due", "edit": "text", "format": "date"},
+            {"key": "price", "title": "Price", "edit": "text", "format": "number:2"},
+            {"key": "note", "title": "Note"}]});
+        let (mut h, sent) = shown(json!([table]), json!({"rows": [{"id": 1, "due": "2026-12-26", "price": 1234.5, "note": "hello"}]}));
+        h.state_mut().region = rules::region("de-DE");
+        h.step();
+        h.run();
+        let text = |h: &Harness<'static, Rt>| h.state().editing.as_ref().map(|e| e.text.clone());
+        click_on(&mut h, "26.12.2026");
+        type_in(&mut h, "1.2.27"); // the old text was selected
+        press(&mut h, egui::Key::Tab);
+        assert_eq!((told(&sent), text(&h)), (vec![edited("due", json!("2027-02-01"))], Some("1234,5".into())));
+        type_in(&mut h, "1.234,50"); // the same number
+        press(&mut h, egui::Key::Enter);
+        assert_eq!((told(&sent), text(&h)), (vec![], None));
+        click_on(&mut h, "1.234,50");
+        press(&mut h, egui::Key::Backspace);
+        press(&mut h, egui::Key::Enter);
+        assert_eq!(told(&sent), [edited("price", J::Null)]);
+
+        click_on(&mut h, "26.12.2026");
+        type_in(&mut h, "x");
+        for key in [egui::Key::Enter, egui::Key::Tab] {
+            press(&mut h, key);
+            assert_eq!((told(&sent), text(&h)), (vec![], Some("x".into())), "it stays open for correcting");
+            assert_eq!(h.state().editing.as_ref().unwrap().wrong, "Invalid value (DD.MM.YYYY)");
+        }
+        type_in(&mut h, "y");
+        assert_eq!(h.state().editing.as_ref().unwrap().wrong, "");
+        press(&mut h, egui::Key::Escape);
+        assert!(text(&h).is_none() && h.state().toast.is_none());
+        click_on(&mut h, "1.234,50");
+        type_in(&mut h, "0.125");
+        click_on(&mut h, "hello");
+        assert_eq!((told(&sent), text(&h)), (vec![], None));
+        assert_eq!(h.state().toast.as_ref().unwrap().0, "Input not taken over: Price (1234,5)");
+        seen(&h, "1.234,50");
     }
 
     #[test]

@@ -10,8 +10,8 @@ const FORMAT = 1; // highest template format version this renderer knows
 const FATAL = ['protocol_mismatch', 'bad_token', 'template_invalid', 'web_only'];
 const GERMAN = navigator.language.startsWith('de');
 const MSG = GERMAN
-  ? { calendar: 'Kalender öffnen', lost: 'Verbindung verloren, neuer Versuch …', ended: 'Sitzung beendet. Dieses Fenster kann geschlossen werden.', error: 'Fehler', invalid: 'Ungültiger Wert', embed: 'Eingebettete Seite', expanded: 'aufgeklappt', collapsed: 'zugeklappt' }
-  : { calendar: 'Open calendar', lost: 'Connection lost, retrying …', ended: 'Session ended. You can close this window.', error: 'Error', invalid: 'Invalid value', embed: 'Embedded page', expanded: 'expanded', collapsed: 'collapsed' };
+  ? { calendar: 'Kalender öffnen', lost: 'Verbindung verloren, neuer Versuch …', ended: 'Sitzung beendet. Dieses Fenster kann geschlossen werden.', error: 'Fehler', invalid: 'Ungültiger Wert', kept: 'Eingabe nicht übernommen', embed: 'Eingebettete Seite', expanded: 'aufgeklappt', collapsed: 'zugeklappt' }
+  : { calendar: 'Open calendar', lost: 'Connection lost, retrying …', ended: 'Session ended. You can close this window.', error: 'Error', invalid: 'Invalid value', kept: 'Input not taken over', embed: 'Embedded page', expanded: 'expanded', collapsed: 'collapsed' };
 
 const app = document.getElementById('app');
 const overlay = document.getElementById('overlay');
@@ -787,6 +787,7 @@ const ELEMENTS = {
     const value = () => (kind ? core.typed(kind, ctl.value ?? '', ctx.region, read(el.value))
       : el.kind === 'number' ? (ctl.value ? Number(ctl.value) : null) : ctl.value ?? ''); // number: a secret one
     if (el.on_focus) ctl.addEventListener('focus', () => event(el, el.on_focus));
+    let refused = null; // the text that is no date, time or number and that the application was told about (R14.56)
     let own = ''; // message of the field's own validation; wins over the application's error
     const paint = () => onRelease(() => {
       const msg = own || (el.error ? T(el.error) : '');
@@ -807,6 +808,7 @@ const ELEMENTS = {
     else {
       watch([core.bindingPath(el.value)], (by) => {
         if (by === ctl) return; // commit takes care of the text; one that is not understood stays for correcting
+        refused = null;
         const v = read(el.value);
         const typed = value();
         if (kind && ctl.value && typed !== undefined && typed === (v ?? none)) return; // typed another way: 1.2.26
@@ -827,7 +829,10 @@ const ELEMENTS = {
       const changed = !untouched && change(el.value, v, ctl);
       if (kind && known !== undefined && ctl.value !== show(v)) ctl.value = show(v); // 1.2.26 becomes 01.02.2026
       if (changed || (kind && (ctl.value || own))) check();
-      if (changed) event(el, el.on_change, { value: v });
+      const nope = known === undefined && !untouched ? ctl.value : null;
+      const told = nope === refused;
+      refused = nope;
+      if (changed || !told) event(el, el.on_change, { value: v, ...(nope !== null && { invalid: true }) });
     };
     if ((kind === 'date' || kind === 'datetime') && HTMLInputElement.prototype.showPicker) {
       ctl.append(calendar(el, () => core.format(value(), 'date'), (day) => {
@@ -1094,25 +1099,40 @@ const ELEMENTS = {
       if (editing?.row_key === me.row_key && editing.key === me.key) return;
       editing = me;
       const box = row.getCell(c.key).getElement();
-      const before = String(row.getData()[c.key] ?? '');
-      const input = h('input', 'uk-cell-input', { value: before });
-      const clean = input.value; // without the line breaks of `before`, so leaving the cell is no edit
+      const old = row.getData()[c.key];
+      const kind = c.format?.split(':')[0]; // R14.54: the open cell shows and takes what an input field of this kind does
+      const input = h('input', 'uk-cell-input', { value: kind ? core.format(old, kind, ctx.region, '') : String(old ?? '') });
+      const clean = input.value; // without the line breaks of `old`, so leaving the cell is no edit
       input.setAttribute('aria-label', T(c.title));
+      const hint = kind && ` (${core.hint(kind, ctx.region, GERMAN)})`;
+      const typed = () => (input.value === clean ? old : kind ? core.typed(kind, input.value, ctx.region, old) : input.value);
+      const refused = () => input.value !== clean && typed() === undefined; // no date, time or number
       const finish = (commit, next) => {
         if (editing !== me) return;
         editing = null;
-        const text = input.value;
-        const sent = commit && text !== clean && edited(me.row_key, c, text);
-        box.textContent = sent ? text : before; // until restore or the application's new rows
-        if (next && (sent || text === clean)) openCell(row, next);
+        const value = typed();
+        const sent = commit && !refused() && value !== old && edited(me.row_key, c, value);
+        box.textContent = shownAs(c, sent ? value : old); // until restore or the application's new rows
+        if (commit && refused()) notify({ level: 'warning', text: `${MSG.kept}: ${T(c.title)}${hint}` });
+        if (next && (sent || value === old)) openCell(row, next);
         hold(restore);
       };
+      input.addEventListener('input', () => {
+        input.removeAttribute('aria-invalid');
+        input.setCustomValidity('');
+      });
       input.addEventListener('blur', () => finish(true));
       input.addEventListener('contextmenu', (e) => e.stopPropagation()); // the browser's own, with "paste"
       input.addEventListener('keydown', (e) => {
         // neither the dialog around the table nor Tabulator's own keys (they scroll and take the focus) get these
         if (['Enter', 'Escape', 'Tab', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) e.stopPropagation();
         if (e.isComposing || !['Enter', 'Escape', 'Tab'].includes(e.key)) return;
+        if (e.key !== 'Escape' && refused()) { // stays open for correcting
+          e.preventDefault();
+          input.setAttribute('aria-invalid', 'true');
+          input.setCustomValidity(MSG.invalid + hint);
+          return input.reportValidity(); // the browser's own message at the field
+        }
         if (e.key === 'Tab') {
           const cols = editable();
           const next = !e.shiftKey && cols[cols.indexOf(c) + 1];
@@ -1590,20 +1610,23 @@ const ELEMENTS = {
     const hidden = h('div', 'uk-hidden'); // around it: a table itself ignores height and would make the page scroll
     hidden.append(table);
     node.append(canvas, hidden);
+    // R14.55: all numbers as the region writes them; y_labels come first
+    const write = (v, as = 'number') => core.format(v, as, ctx.region);
+    const xText = (r) => write(r[el.x], el.x_format ?? '');
+    const shown = (v, s) => (el.y_labels?.[v] === undefined ? write(v, s.format) : T(el.y_labels[v]));
     // Nodes only, no value becomes HTML.
     const describe = () => {
       const name = el.label ? T(el.label) : el.y.map((s) => T(s.label)).join(', ');
       canvas.setAttribute('aria-label', name);
       table.setAttribute('aria-label', name);
-      const shown = (v) => (el.y_labels?.[v] === undefined ? v : T(el.y_labels[v]));
       const line = (first, cells, tag) => {
         const tr = h('tr');
-        tr.append(h('th', '', { textContent: String(first ?? '') }), ...cells.map((v) => h(tag, '', { textContent: String(v ?? '') })));
+        tr.append(h('th', '', { textContent: first }), ...cells.map((v) => h(tag, '', { textContent: v })));
         return tr;
       };
       table.replaceChildren(
         line('', el.y.map((s) => T(s.label)), 'th'),
-        ...(read(el.data) ?? []).map((r) => line(r[el.x], el.y.map((s) => shown(r[s.key])), 'td')),
+        ...(read(el.data) ?? []).map((r) => line(xText(r), el.y.map((s) => shown(r[s.key], s)), 'td')),
       );
     };
     const pie = el.kind === 'pie';
@@ -1612,7 +1635,7 @@ const ELEMENTS = {
       const palette = [c.primary, c.danger, c.success, c.warning];
       const list = read(el.data) ?? [];
       return {
-        labels: list.map((r) => r[el.x]),
+        labels: list.map(xText),
         datasets: el.y.map((series, i) => ({
           label: T(series.label),
           data: list.map((r) => r[series.key]),
@@ -1626,17 +1649,26 @@ const ELEMENTS = {
       const c = ctx.colors;
       const axis = { ticks: { color: c.text_muted }, grid: { color: c.border } };
       // y_labels: the axis shows exactly the named values, with their text instead of the number.
-      const yAxis = !el.y_labels ? axis : {
+      // Without a format all ticks get as many decimal places as the longest needs; toPrecision: 0.30000000000000004.
+      const near = (v) => Number(v.toPrecision(12));
+      const places = (ticks) => Math.min(6, Math.max(...ticks.map((t) => (String(near(t.value)).split('.')[1] ?? '').length)));
+      const fixed = el.y[0].format?.includes(':') && el.y[0].format;
+      const tick = (v, _, ticks) => write(near(v), fixed || `number:${places(ticks)}`);
+      const yAxis = !el.y_labels ? { ...axis, ticks: { ...axis.ticks, callback: tick } } : {
         ...axis,
         afterBuildTicks: (scale) => { scale.ticks = Object.keys(el.y_labels).map((v) => ({ value: Number(v) })); },
         ticks: { ...axis.ticks, callback: (v) => T(el.y_labels[v] ?? '') },
+      };
+      const tip = ({ datasetIndex, dataset, raw }) => {
+        const s = el.y[datasetIndex];
+        return `${dataset.label}: ${shown(s.format || typeof raw !== 'number' ? raw : Number(raw.toFixed(3)), s)}`;
       };
       return {
         responsive: true,
         maintainAspectRatio: false,
         animation: false,
         scales: pie ? {} : { x: axis, y: yAxis },
-        plugins: { legend: { labels: { color: c.text } } },
+        plugins: { legend: { labels: { color: c.text } }, tooltip: { callbacks: { label: tip } } },
       };
     };
     let chart;

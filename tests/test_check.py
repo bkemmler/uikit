@@ -113,7 +113,10 @@ class BrokenTemplates(unittest.TestCase):
         self.assertProblem(doc("{due|dat}"), "dat", state=state)
         self.assertProblem(doc("{gone|date}"), "gone", state=state)  # still a path that has to exist
         self.assertTrue(check(doc("x", format="number:9")))
-        self.assertProblem(doc("x", format="date", edit="text"), "format and edit do not go together")
+        editable = doc("x", format="date", edit="text")
+        next(el for el, _, _ in uc.elements(editable["root"]) if el["type"] == "table")["on_edit"] = "edited"
+        self.assertEqual(check(editable, state=state), [])
+        self.assertProblem(doc("x", format="date", edit="checkbox"), "format and edit checkbox do not go together")
         self.assertProblem(doc("x", format="date", badges={"b": "success"}), "format and badges do not go together")
 
     def test_table_and_chart_additions(self):
@@ -123,6 +126,13 @@ class BrokenTemplates(unittest.TestCase):
         by_id["uptime"]["y_labels"]["high"] = "x"
         self.assertProblem(d, "ui.no_such_switch", state=STATE)
         self.assertProblem(d, "y_labels key 'high' is not a number")
+        formats = broken()
+        chart = next(el for el, _, _ in uc.elements(formats["root"]) if el.get("id") == "uptime")
+        before = check(formats)
+        chart["x_format"], chart["y"][0]["format"] = "date", "number:2"
+        self.assertEqual(check(formats), before)
+        chart["y"][0]["format"] = "date"  # the values of a series are numbers
+        self.assertProblem(formats, "y[0].format: must be one of number")
         # schema problems end the check, so they get their own run
         by_id["devices"]["columns"][2]["badges"] = {"online": "pink"}
         by_id["vendor"]["suggestions"] = "vendors"
