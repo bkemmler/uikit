@@ -1680,6 +1680,23 @@ impl Rt {
         }
     }
 
+    /// A text that is no date, time or number goes when the application sets the value (R14.53). `input` would not
+    /// notice: the state holds nothing for such a text, and an emptied value is nothing too.
+    fn refill(&mut self, ops: &J) {
+        let nodes = self.nodes.clone();
+        for (n, node) in nodes.iter().enumerate() {
+            let Some(path) = rules::regional(&node.el).and_then(|_| rules::binding(&node.el, "value")) else { continue };
+            let set = |op: &J| op["path"].as_str().is_some_and(|p| path == p || path.starts_with(&format!("{p}.")));
+            let refused = self.text.get(&n).is_some_and(|text| self.typed(&node.el, text).is_none());
+            if refused && !self.edited.contains_key(&n) && ops.as_array().is_some_and(|ops| ops.iter().any(set)) {
+                let text = self.entry(&node.el);
+                self.text.insert(n, text.clone());
+                self.shown.insert(n, text);
+                self.errors.remove(&n);
+            }
+        }
+    }
+
     /// A message of the application.
     fn on_message(&mut self, text: &str) {
         let Ok(msg) = serde_json::from_str::<J>(text) else {
@@ -1700,6 +1717,9 @@ impl Rt {
                 self.listing.get_mut().clear();
                 self.regrow();
                 self.follow_sorts();
+                if msg["own"] != true {
+                    self.refill(&msg["ops"]);
+                }
             }
             "rows" => {
                 if let Some(paged) = self.paged.values_mut().find(|p| msg["id"] == p.id.as_str()) {
@@ -2262,7 +2282,9 @@ impl Rt {
         let from_state = self.entry(el);
         if self.shown.get(&n) != Some(&from_state) && !self.edited.contains_key(&n) {
             self.text.insert(n, from_state.clone());
-            self.shown.insert(n, from_state);
+            if self.shown.insert(n, from_state).is_some() {
+                self.errors.remove(&n); // it was about the text that is gone; a field drawn for the first time keeps it
+            }
         }
         let multiline = el["kind"] == "multiline";
         let label = el.get("label").map(|l| self.txt(l));
@@ -4217,6 +4239,13 @@ mod tests {
         click_on(&mut h, "Save");
         assert_eq!(told(&sent), [json!(["change", "a", ""])], "nothing instead of the text, and no save");
         seen(&h, "Invalid value (MM/DD/YYYY)");
+        patch(&mut h, "b", json!(1));
+        h.run();
+        assert!(h.state().text[&1].contains('x'), "another value does not matter");
+        patch(&mut h, "a", json!(""));
+        h.run();
+        assert_eq!(h.state().text[&1], "", "Reset empties the field though the state held nothing");
+        assert!(h.query_by_label("Invalid value (MM/DD/YYYY)").or_else(|| h.query_by_value("Invalid value (MM/DD/YYYY)")).is_none());
     }
 
     /// R14.20: saved files carry the local date; without a time zone jiff counts the days in UTC.

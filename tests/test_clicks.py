@@ -166,6 +166,18 @@ class ClickTest(unittest.TestCase):
         self.ff.click(uk("go"))
         self.expect(("go", {}))
 
+    def test_reset_empties_a_field_with_a_refused_text(self):
+        self.fields({})
+        for id, text in (("date", "soon"), ("number", "12 kg")):
+            self.enter(id, text)
+            until(lambda: self.ff.visible(uk(id, ".uk-error")), "refused")
+            self.app.set("other", 1)
+            self.app.set(id, self.app.get(id))  # the state held nothing before, too
+            until(lambda: self.field(id) == "", "the field is empty")
+            self.assertFalse(self.ff.visible(uk(id, ".uk-error")))
+        self.ff.click(uk("go"))
+        self.expect(("go", {}))
+
     def test_live_fields_wait_for_the_whole_text(self):
         self.fields({}, live=True)
         self.ff.click(uk("date", "wa-input"))
@@ -205,6 +217,26 @@ class ClickTest(unittest.TestCase):
         self.ff.type("9:30")  # without a time before, it is typed
         self.ff.press("Tab")
         until(lambda: self.app.get("datetime").endswith("-15T09:30"), "day and time")
+        self.app.set("datetime", "")
+        until(lambda: self.field("datetime") == "", "empty")
+        self.ff.click(uk("datetime", ".uk-calendar button"))
+        until(self.ff.calendar, "the calendar is open")
+        self.ff.calendar(choose)
+        until(lambda: self.field("datetime").startswith("15."), "the day is there")
+        self.ff.press("Tab")
+        until(lambda: self.ff.visible(uk("datetime", ".uk-error")), "a day without its time is not enough")
+
+    def test_day_counts_when_the_calendar_closes(self):
+        """Some browsers send every day the arrow keys pass."""
+        self.fields({"date": "2026-12-26"})
+        self.ff.js("const d = document.querySelector(arguments[0]); d.matches = () => window.open_;"
+                   "window.pass = (v) => { d.value = v; d.dispatchEvent(new Event('input', { bubbles: true })); };"
+                   "window.open_ = true; pass('2027-01-02'); pass('2027-01-09');", uk("date", ".uk-calendar input"))
+        time.sleep(0.3)
+        self.expect()
+        self.assertEqual(self.field("date"), "26.12.2026")
+        self.ff.js("window.open_ = false")
+        self.expect(("date", {"value": "2027-01-09"}))
 
     def test_secret_travels_only_with_the_click(self):
         self.show([
@@ -1446,7 +1478,7 @@ class ClickTest(unittest.TestCase):
     # every word that may be in the file, apart from "<browser> <number>"
     DIAG_WORDS = set("""uikit renderer browser os window build tables inputs entries script connected init built shown elements
         table rows columns input type longest_ms t kind element no drawn_ms answer_ms kb ms code error file line
-        web Linux 0.33.0 action message rows_request connection_lost text button entry submit select patch notify
+        web Linux 0.33.1 action message rows_request connection_lost text button entry submit select patch notify
         TypeError other uikit bad_message""".split())
 
     def diagnostics(self):

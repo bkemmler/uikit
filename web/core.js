@@ -122,7 +122,8 @@ function typedTime(s, reg) {
 
 function typedNumber(s, reg) {
   const group = { '': '', '.': '\\.', ',': ',', '\u2019': "['\u2019]" }[reg.group] ?? '[ \u00a0\u202f]';
-  const whole = group ? `\\d{1,3}(?:${group}\\d{3})+|\\d*` : '\\d*';
+  // 0.125 has no separator for thousands but the wrong decimal sign
+  const whole = group ? `[1-9]\\d{0,2}(?:${group}\\d{3})+|\\d*` : '\\d*';
   if (!/\d/.test(s) || !new RegExp(`^-?(?:${whole})(?:\\${reg.decimal}\\d*)?$`).test(s)) return undefined;
   return Number((group ? s.replace(new RegExp(group, 'g'), '') : s).replace(reg.decimal, '.'));
 }

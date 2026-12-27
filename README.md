@@ -240,10 +240,11 @@ existing applications (since 0.33.0). The application still gets `2026-12-26`, `
   leaving, the field shows the full form (`01.02.2026`). Two-digit years up to 49 are 20xx, from 50 on 19xx; a region
   whose date begins with the year wants four digits. `en-US` takes `2:05 PM` and `14:05`.
 - **Numbers** take the decimal sign of the region and its thousands separators where they belong. With `de-DE`
-  `1.234,5` is right and `1234.5` is refused, because it could mean something else. The field shows no
+  `1.234,5` is right and `1234.5` or `0.125` is refused, because it could mean something else. The field shows no
   thousands separators.
 - **Anything else** is refused: the message of the field (`message` or "Invalid value") names the expected form, e.g.
-  `(DD.MM.YYYY)`. The application then gets `""`, for a number `null`, and the text stays for correcting.
+  `(DD.MM.YYYY)`. The application then gets `""`, for a number `null`, and the text stays for correcting until
+  the application sets the value, e.g. for a reset.
 - A `live` field sends when the text is written out in full, otherwise on leaving.
 - Seconds or a time zone in the value are not shown; they stay as long as nobody changes the field.
 - In the browser these are text fields now: number fields have no up and down arrows any more. Where a browser cannot

@@ -334,7 +334,9 @@ fn typed_number(s: &str, region: &J) -> Option<J> {
     let (whole, part) = rest.split_once(decimal).map_or((rest, None), |(w, p)| (w, Some(p)));
     let groups: Vec<&str> = whole.split(|c: char| same.contains(&c)).collect();
     let digits = |t: &str| t.bytes().all(|b| b.is_ascii_digit());
-    let fits = groups.len() == 1 || ((1..=3).contains(&groups[0].len()) && groups[1..].iter().all(|g| g.len() == 3));
+    // 0.125 has no separator for thousands but the wrong decimal sign
+    let first = (1..=3).contains(&groups[0].len()) && !groups[0].starts_with('0');
+    let fits = groups.len() == 1 || (first && groups[1..].iter().all(|g| g.len() == 3));
     if !fits || !groups.iter().all(|g| digits(g)) || !digits(part.unwrap_or("")) || (whole.is_empty() && part.unwrap_or("").is_empty()) {
         return None;
     }

@@ -299,10 +299,11 @@ function watch(deps, fn) {
 }
 
 // The state is up to date at once, only the drawing waits for the mouse button (R14.10).
-function refresh(changed) {
+// by: the control in which the user made the change; none: the application did.
+function refresh(changed, by) {
   onRelease(() => {
     for (const w of [...ctx.watchers]) {
-      if (changed.some((c) => w.deps.some((d) => core.affects(c, d)))) w.fn();
+      if (changed.some((c) => w.deps.some((d) => core.affects(c, d)))) w.fn(by);
     }
   });
 }
@@ -312,12 +313,12 @@ const bindText = (str, apply) => watch(core.textDeps(String(str), ctx.i18n), () 
 const read = (binding) => core.get(ctx.state, core.bindingPath(binding));
 
 // The user changed a bound value. Returns false if nothing changed.
-function change(binding, value) {
+function change(binding, value, by) {
   const path = core.bindingPath(binding);
   if (JSON.stringify(core.get(ctx.state, path) ?? null) === JSON.stringify(value ?? null)) return false;
   core.applyPatch(ctx.state, [{ path, value }]);
   send({ type: 'change', path, value });
-  refresh([path]);
+  refresh([path], by);
   return true;
 }
 
@@ -481,7 +482,15 @@ function calendar(el, current, picked) {
     if (e.key === 'Escape') btn.focus();
   });
   day.addEventListener('change', (e) => e.stopPropagation());
-  day.addEventListener('input', (e) => { e.stopPropagation(); if (day.value) picked(day.value); });
+  // a browser may send every day the arrow keys pass: only the one that stands there when the calendar closes counts
+  let timer;
+  const take = () => {
+    let open = false;
+    try { open = day.matches(':open'); } catch { /* an older browser: take the day at once */ }
+    if (open) timer = setTimeout(take, 50);
+    else if (day.value && day.isConnected) picked(day.value);
+  };
+  day.addEventListener('input', (e) => { e.stopPropagation(); clearTimeout(timer); take(); });
   box.append(btn, day);
   return box;
 }
@@ -760,9 +769,9 @@ const ELEMENTS = {
     const ctl = h(multi ? 'wa-textarea' : 'wa-input');
     // R14.53: these are text fields in the chosen region; the browser's own ones would follow the browser
     const kind = !el.secret && ['date', 'time', 'datetime', 'number'].includes(el.kind) ? el.kind : undefined;
-    if (!multi) ctl.type = kind ? 'text' : el.kind ?? (el.secret ? 'password' : 'text');
+    // no inputMode for numbers: such a keypad has the decimal sign of the phone, maybe not the one of the region
+    if (!multi) ctl.type = kind ? 'text' : el.kind === 'datetime' ? 'datetime-local' : el.kind ?? (el.secret ? 'password' : 'text');
     else if (el.rows) ctl.rows = el.rows;
-    if (kind === 'number' && el.min >= 0) ctl.inputMode = 'decimal'; // the iPhone has no minus on that keyboard
     const show = (v) => (kind ? core.format(v, kind, ctx.region, '') : String(v ?? ''));
     const none = kind === 'number' ? null : '';
     if (el.align) ctl.style.setProperty('--uk-align', el.align); // uikit.css hands it to the inner field
@@ -777,15 +786,6 @@ const ELEMENTS = {
     // undefined: what stands there is no date, time or number
     const value = () => (kind ? core.typed(kind, ctl.value ?? '', ctx.region, read(el.value))
       : el.kind === 'number' ? (ctl.value ? Number(ctl.value) : null) : ctl.value ?? ''); // number: a secret one
-    if (el.secret) (scope.secrets ??= []).push({ id: el.id, ctl });
-    else {
-      watch([core.bindingPath(el.value)], () => {
-        const v = read(el.value);
-        // typed another way (1.2.26) or not understood: the text stays while the user is at it
-        if (kind && ctl.value && (value() ?? none) === (v ?? none)) return;
-        if (ctl.value !== show(v)) ctl.value = show(v); // do not disturb the cursor
-      });
-    }
     if (el.on_focus) ctl.addEventListener('focus', () => event(el, el.on_focus));
     let own = ''; // message of the field's own validation; wins over the application's error
     const paint = () => onRelease(() => {
@@ -802,14 +802,29 @@ const ELEMENTS = {
       paint();
       return ok;
     };
-    if (el.error) watch(core.textDeps(String(el.error), ctx.i18n), paint);
+    if (el.error) watch(core.textDeps(String(el.error), ctx.i18n), () => paint());
+    if (el.secret) (scope.secrets ??= []).push({ id: el.id, ctl });
+    else {
+      watch([core.bindingPath(el.value)], (by) => {
+        if (by === ctl) return; // commit takes care of the text; one that is not understood stays for correcting
+        const v = read(el.value);
+        const typed = value();
+        if (kind && ctl.value && typed !== undefined && typed === (v ?? none)) return; // typed another way: 1.2.26
+        if (ctl.value === show(v)) return; // do not disturb the cursor
+        ctl.value = show(v);
+        if (own) { // it was about the text that is gone
+          own = '';
+          paint();
+        }
+      });
+    }
     scope.push(check);
     const commit = () => {
       if (el.secret) return check();
       const known = value();
       const v = known ?? none; // the application gets nothing instead of a text that is no date
       const untouched = kind && (ctl.value ?? '') === show(read(el.value));
-      const changed = !untouched && change(el.value, v);
+      const changed = !untouched && change(el.value, v, ctl);
       if (kind && known !== undefined && ctl.value !== show(v)) ctl.value = show(v); // 1.2.26 becomes 01.02.2026
       if (changed || (kind && (ctl.value || own))) check();
       if (changed) event(el, el.on_change, { value: v });
@@ -818,8 +833,9 @@ const ELEMENTS = {
       ctl.append(calendar(el, () => core.format(value(), 'date'), (day) => {
         const time = kind === 'datetime' && value() ? core.format(value(), 'time', ctx.region) : '';
         ctl.value = `${core.format(day, 'date', ctx.region)}${kind === 'datetime' ? ` ${time}` : ''}`;
-        if (kind === 'date' || time) commit(); // otherwise the time is still to be typed
         ctl.focus();
+        if (kind === 'date' || time) commit();
+        else ctl.addEventListener('blur', commit, { once: true }); // the time is still to be typed; if not, say so
       }));
     }
     if (el.suggestions && !multi) {
