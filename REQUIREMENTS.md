@@ -1,4 +1,4 @@
-# Requirements: uikit (Arbeitsname)
+# Requirements: uikit
 
 UI-Framework für alle künftigen Projekte mit grafischer Oberfläche. Ein Template, zwei
 Darstellungen (Web und nativ), sprachneutrales Protokoll.
@@ -325,4 +325,4 @@ Schnellere Tabellen im Web (2026-12-24), Version 0.23.1.
 
 ## Bewusst akzeptiert
 - Aufwand von Wochen bis Monaten und dauerhafte Pflege zweier Darstellungen.
-- Name `uikit` ist ein Arbeitsname.
+- Der Name bleibt `uikit` (entschieden 2026-12-27).

@@ -1,4 +1,4 @@
-# uikit (working name)
+# uikit
 
 UI framework for data-centric applications: **one template, two renderers** (web in the
 browser, native display program), driven by a language-neutral JSON protocol.
