@@ -399,6 +399,11 @@ fn split_in_a_split_pane_fills_it() {
 use egui_kittest::{kittest::{NodeT, Queryable}, Harness, Node as Seen};
 
 fn shown(children: J, state: J) -> (Harness<'static, Rt>, Receiver<String>) {
+    shown_checked(children, state, true)
+}
+
+/// `named`: every widget must have a name for screen readers.
+fn shown_checked(children: J, state: J, named: bool) -> (Harness<'static, Rt>, Receiver<String>) {
     let init = json!({"protocol": 1, "mode": "light", "lang": "en", "i18n": {},
         "theme": serde_json::from_str::<J>(include_str!("../../themes/default.theme.json")).unwrap(),
         "template": {"uikit": 1, "root": {"type": "window", "title": "t", "children": children}},
@@ -408,7 +413,7 @@ fn shown(children: J, state: J) -> (Harness<'static, Rt>, Receiver<String>) {
     let mut rt = Rt::new(tx, rx, Rc::new(std::cell::Cell::new(0)));
     rt.build(&init).unwrap();
     // sizes settle over some frames; which signs the system's font has is not what is tested here
-    let builder = Harness::builder().with_size(egui::vec2(900.0, 600.0)).with_max_steps(30).allow_missing_glyphs();
+    let builder = Harness::builder().with_size(egui::vec2(900.0, 600.0)).with_max_steps(30).allow_missing_glyphs().with_accessibility_check(named);
     let mut h = builder.with_context_setup(|ctx| ctx.set_fonts(fonts())).build_ui_state(
         |ui: &mut egui::Ui, rt: &mut Rt| {
             rt.receive(ui.ctx());
@@ -774,6 +779,55 @@ fn inputs_take_the_width_that_grow_gives_them() {
     // a column that does not grow takes no more than its content, so that the button stays in the window
     assert!(width(row(json!({"type": "column", "children": [lines.clone()]}))) < 300.0);
     assert!(width(row(json!({"type": "column", "grow": 1, "children": [lines]}))) > 700.0);
+}
+
+/// R14.62: bold letters are wider, so a text that is only marked as bold would be found here.
+#[test]
+fn bold_text_has_its_own_font() {
+    if !fonts().font_data.contains_key("bold") {
+        return; // no bold file on this computer: the normal font stays
+    }
+    let width = |el: J| seen(&shown(json!([{"type": "row", "children": [el]}]), json!({})).0, "Wide words").rect().width();
+    let normal = width(json!({"type": "richtext", "text": "Wide words"}));
+    assert!(width(json!({"type": "richtext", "text": "**Wide words**"})) > normal + 2.0);
+    let larger = width(json!({"type": "text", "style": "subheading", "text": "Wide words"}));
+    assert!(larger > normal * 1.15 + 2.0, "more than its larger size: {larger} against {normal}");
+}
+
+/// R14.63: a card has the surface of the theme and its spacing around the content.
+#[test]
+fn card_is_a_surface_with_room_around_its_content() {
+    let (h, _sent) = shown(json!([{"type": "column", "title": "Card", "children": [{"type": "text", "text": "inside"}]}]), json!({}));
+    let surface = color(&h.state().theme["light"]["surface"]);
+    let cards: Vec<egui::Rect> = h
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.fill == surface => Some(r.rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    let (title, inside) = (seen(&h, "Card").rect(), seen(&h, "inside").rect());
+    assert!(cards[0].contains_rect(title) && cards[0].contains_rect(inside));
+    let left = title.left() - cards[0].left();
+    assert!((7.0..=10.0).contains(&left), "8 points and the border: {left}");
+}
+
+/// R14.64: the calendar button says what it is, in the language of the window, and opens the picker.
+#[test]
+fn calendar_button_has_a_name_and_opens_the_picker() {
+    // egui gives the year, month and day lists in its picker no names
+    let field = json!([{"type": "input", "label": "Due", "value": "{a}", "kind": "date"}]);
+    let (mut h, _sent) = shown_checked(field, json!({"a": "2026-12-28"}), false);
+    assert!(h.query_by_label("Cancel").is_none());
+    click_on(&mut h, "Calendar");
+    seen(&h, "Cancel");
+    h.state_mut().lang = "de".into();
+    h.step();
+    h.run();
+    seen(&h, "Kalender");
 }
 
 /// R14.20: saved files carry the local date; without a time zone jiff counts the days in UTC.

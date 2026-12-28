@@ -133,7 +133,7 @@ Additions of package C (2026-12-20):
 |---|---|---|---|
 | `secret` | input | `true`: password field whose text never enters the state. Needs an `id`; no `value`, `live`, `on_change`, `suggestions`. Its text arrives only with the `on_click`/`on_submit` events of the same window or dialog, as `data["secrets"][id]`; the field is emptied then and when its dialog closes. | yes |
 | `on_focus` | input, select | Event when the element gets the keyboard focus. | yes |
-| `title` | column, grid | Shows the box as a card: border, surface colour and this heading. | yes |
+| `title` | column, grid | Shows the box as a card: border, surface colour and this heading. | yes, the surface colour since 0.37.0 |
 | `context_menu` | table | List of menu entries (like `menu` items, shortcuts ignored). A right click selects the row and opens the menu; `on_click` gets `{"row_key": …}`. | yes, see limits |
 | `image` element | anywhere | `src`: `data:image/png;base64,…` or `data:image/jpeg;base64,…` (usually `{path}`); anything else shows nothing. Optional `width`, `height` (px), `fit` (`contain`, `cover`), `alt` (native: for screen readers, untested). No images in table cells. | yes |
 
@@ -1592,7 +1592,9 @@ Prerequisites: Rust (stable, via rustup) and on Debian/Ubuntu roughly these pack
 not verified): `build-essential pkg-config libxkbcommon-dev libwayland-dev`. It needs a system
 font (egui's bundled fonts are switched off for the licence check): on Linux DejaVu Sans, Noto Sans
 or Liberation Sans under `/usr/share/fonts`, on Windows Segoe UI or Arial, on macOS Arial. Without
-one it exits with code 1 and lists the paths it tried.
+one it exits with code 1 and lists the paths it tried. Headings, card titles, table headers, stat values
+and bold `richtext` use the bold file of the same font (since 0.37.0), e.g. `DejaVuSans-Bold.ttf`; without it
+they stay in the normal font.
 
 ```bash
 cargo build --release --manifest-path native/Cargo.toml

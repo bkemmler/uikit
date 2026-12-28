@@ -49,19 +49,20 @@ const TYPES: &[&str] = &[
 const LIVE: Duration = Duration::from_millis(150);
 // Read from the system, never shipped (R12.2); egui's bundled fonts are switched off in Cargo.toml.
 // shortcut: Windows only on drive C:, macOS only its own fonts; ask the system if that is not enough
-const SANS: &[&str] = &[
-    r"C:\Windows\Fonts\segoeui.ttf",
-    r"C:\Windows\Fonts\arial.ttf",
-    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-    "/Library/Fonts/Arial Unicode.ttf",
-    "/System/Library/Fonts/Supplemental/Arial.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/TTF/DejaVuSans.ttf",
-    "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-    "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+/// Each text font with its bold file (R14.62).
+const SANS: &[(&str, &str)] = &[
+    (r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\segoeuib.ttf"),
+    (r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\arialbd.ttf"),
+    ("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
+    ("/Library/Fonts/Arial Unicode.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
+    ("/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
+    ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+    ("/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf"),
+    ("/usr/share/fonts/dejavu/DejaVuSans.ttf", "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf"),
+    ("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"),
+    ("/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/noto/NotoSans-Bold.ttf"),
+    ("/usr/share/fonts/google-noto/NotoSans-Regular.ttf", "/usr/share/fonts/google-noto/NotoSans-Bold.ttf"),
+    ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
 ];
 /// Second choice for signs the text font lacks (▸ ▾ ✕); DejaVu Sans has them itself.
 const SYMBOLS: &[&str] = &[
@@ -1940,8 +1941,11 @@ impl Rt {
         if matches!(ty, "column" | "grid") && el["title"].is_string() {
             // card: frame and heading around the box
             let title = self.txt(&el["title"]);
-            ui.group(|ui| {
-                ui.strong(title);
+            let gap = (self.space("s") - ui.spacing().item_spacing.y).max(0.0);
+            let card = egui::Frame::group(ui.style()).fill(self.tone(ui, "surface")).inner_margin(self.space("m"));
+            card.show(ui, |ui| {
+                ui.label(bold(title));
+                ui.add_space(gap);
                 self.layout(ui, n, nodes);
             });
             return;
@@ -1956,7 +1960,7 @@ impl Rt {
                 let size = self.font_size() * 1.15;
                 let label = |ui: &mut egui::Ui| match el["style"].as_str() {
                     Some("heading") => ui.heading(t),
-                    Some("subheading") => ui.label(egui::RichText::new(t).strong().size(size)),
+                    Some("subheading") => ui.label(bold(t).size(size)),
                     Some("muted") => ui.weak(t),
                     Some("mono") => ui.monospace(t),
                     _ => ui.label(t),
@@ -2316,7 +2320,7 @@ impl Rt {
                 (TextStyle::Small, FontId::proportional(size * 0.85)),
                 (TextStyle::Body, FontId::proportional(size)),
                 (TextStyle::Button, FontId::proportional(size)),
-                (TextStyle::Heading, FontId::proportional(size * 1.4)),
+                (TextStyle::Heading, FontId::new(size * 1.4, bold_family())),
                 (TextStyle::Monospace, FontId::monospace(size)),
             ]
             .into();
@@ -2483,14 +2487,19 @@ impl Rt {
                             .horizontal(|ui| {
                                 // field and icon button together as wide as any other field: wider, they would
                                 // widen a grid column and with it everything below
-                                let icon = egui::WidgetText::from(" 📆").into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button);
+                                let icon = egui::WidgetText::from(ICON_ROOM).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button);
                                 let button = icon.size().x + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x;
                                 let width = ui.spacing().text_edit_width.min(ui.available_width()) - button;
                                 let response = ui.add(edit.desired_width(width.max(40.0)));
                                 let salt = format!("date{n}");
-                                // the date is in the field already; the button shows the icon only (format "")
-                                let button = egui_extras::DatePickerButton::new(date).id_salt(&salt).calendar_week(false).format("");
-                                picked = ui.add(button).changed();
+                                // the date is in the field already; the button only has room for the icon, painted
+                                // because egui's sign for it is missing in most system fonts (R14.64)
+                                let button = egui_extras::DatePickerButton::new(date).id_salt(&salt).calendar_week(false);
+                                let button = ui.add(button.show_icon(false).format(ICON_ROOM));
+                                calendar_icon(ui, &button);
+                                let name = if self.lang == "de" { "Kalender" } else { "Calendar" };
+                                let _ = ui.ctx().accesskit_node_builder(button.id, |node| node.set_label(name));
+                                picked = button.changed();
                                 response
                             })
                             .inner,
@@ -2843,7 +2852,7 @@ impl Rt {
                             Some((s, desc)) if s == k => if *desc { " ▼" } else { " ▲" },
                             _ => "",
                         };
-                        let label = egui::RichText::new(format!("{title}{arrow}")).strong();
+                        let label = bold(format!("{title}{arrow}"));
                         if c["sortable"] == true {
                             if ui.selectable_label(false, label).clicked() {
                                 sort_click = Some(k.to_string());
@@ -3198,16 +3207,46 @@ impl Rt {
     }
 }
 
+fn bold_family() -> egui::FontFamily {
+    egui::FontFamily::Name("bold".into())
+}
+
+fn bold(text: impl Into<String>) -> egui::RichText {
+    egui::RichText::new(text).strong().family(bold_family())
+}
+
+/// Text of the date button: as wide as the icon painted over it.
+const ICON_ROOM: &str = "    ";
+
+/// A calendar sheet in the middle of the button.
+fn calendar_icon(ui: &egui::Ui, button: &egui::Response) {
+    let stroke = egui::Stroke::new(1.2, ui.style().interact(button).text_color());
+    let size = ui.text_style_height(&egui::TextStyle::Button) * 0.75;
+    let sheet = egui::Rect::from_center_size(button.rect.center() + egui::vec2(0.0, size * 0.06), egui::vec2(size, size * 0.88));
+    let at = |x: f32, y: f32| sheet.min + sheet.size() * egui::vec2(x, y);
+    let paint = ui.painter();
+    paint.rect_stroke(sheet, 1.5, stroke, egui::StrokeKind::Inside);
+    paint.line_segment([at(0.0, 0.32), at(1.0, 0.32)], stroke);
+    for x in [0.28, 0.72] {
+        paint.line_segment([at(x, -0.14), at(x, 0.12)], stroke);
+        for y in [0.52, 0.76] {
+            paint.circle_filled(at(x, y), size * 0.07, stroke.color);
+        }
+    }
+}
+
 /// Inline parts of a richtext block (R3.54); `heading`: font size of a bold heading line.
 fn inline(ui: &mut egui::Ui, parts: &[rules::Part], heading: Option<f32>) {
     ui.spacing_mut().item_spacing.x = 0.0;
     for p in parts {
-        let mut t = egui::RichText::new(&p.t);
+        // code keeps its own font, also in bold text
+        let mut t = match p.b || heading.is_some() {
+            true if p.code => egui::RichText::new(&p.t).strong(),
+            true => bold(&p.t),
+            false => egui::RichText::new(&p.t),
+        };
         if let Some(size) = heading {
-            t = t.size(size).strong();
-        }
-        if p.b {
-            t = t.strong();
+            t = t.size(size);
         }
         if p.i {
             t = t.italics();
@@ -3781,8 +3820,9 @@ fn die(code: i32, message: &str) -> ! {
 /// System fonts for egui; the first file found of each list.
 fn fonts() -> egui::FontDefinitions {
     let load = |paths: &[&str]| paths.iter().find_map(|p| std::fs::read(p).ok());
-    let Some(sans) = load(SANS) else {
-        die(1, &format!("no usable font found; looked for:\n  {}\nInstall one of them (Linux: e.g. fonts-dejavu-core).", SANS.join("\n  ")));
+    let Some((sans, bold)) = SANS.iter().find_map(|(p, bold)| Some((std::fs::read(p).ok()?, bold))) else {
+        let paths: Vec<&str> = SANS.iter().map(|(p, _)| *p).collect();
+        die(1, &format!("no usable font found; looked for:\n  {}\nInstall one of them (Linux: e.g. fonts-dejavu-core).", paths.join("\n  ")));
     };
     let mut fonts = egui::FontDefinitions::empty();
     fonts.font_data.insert("sans".into(), Arc::new(egui::FontData::from_owned(sans)));
@@ -3791,6 +3831,13 @@ fn fonts() -> egui::FontDefinitions {
         fonts.font_data.insert("symbols".into(), Arc::new(egui::FontData::from_owned(bytes)));
         text.push("symbols".into());
     }
+    // the family is always there, egui panics on an unknown one; without the file it is the normal font
+    let mut strong = text.clone();
+    if let Ok(bytes) = std::fs::read(bold) {
+        fonts.font_data.insert("bold".into(), Arc::new(egui::FontData::from_owned(bytes)));
+        strong.insert(0, "bold".into());
+    }
+    fonts.families.insert(bold_family(), strong);
     let mut mono = text.clone();
     if let Some(bytes) = load(MONO) {
         fonts.font_data.insert("mono".into(), Arc::new(egui::FontData::from_owned(bytes)));
