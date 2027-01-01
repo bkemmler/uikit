@@ -1,6 +1,6 @@
 # OP-Liste
 
-Stand 2026-12-25. Offene Punkte, die gerade niemand umsetzt. Den Stand entschiedener Anforderungen führt nur
+Stand 2027-01-01. Offene Punkte, die gerade niemand umsetzt. Den Stand entschiedener Anforderungen führt nur
 `REQUIREMENTS.md`; hier steht dann nur der Verweis. Wird ein Punkt umgesetzt, bekommt er dort eine Nummer und fällt hier weg.
 
 Zwei Regeln gelten für alle Punkte: Neue Elemente kommen erst, wenn ein Projekt sie braucht (R3.20). Frei gezeichnete
@@ -34,8 +34,7 @@ Zurzeit keine.
 
 | Nr. | Thema | Beschreibung | Nächster Schritt | Wartet auf |
 |---|---|---|---|---|
-| OP22 | Sperre je Zelle | `edit` gilt für die ganze Spalte, einzelne Zeilen lehnt die Anwendung ab | z. B. Zeilenfeld, das die Zelle sperrt | Projekt |
-| OP23 | Mehrere Zeilen zugleich auswählen (NetWatcher G6) und bearbeiten, Einfügen aus Excel, Auswahlliste/Zahl/Datum in der Zelle | bewusst nicht in R14.3 | – | Projekt |
+| OP23 | Mehrere Zeilen zugleich auswählen (NetWatcher G6) und bearbeiten, Einfügen aus Excel | bewusst nicht in R14.3 | – | Projekt |
 
 ## 5 Eigene Ideen
 
@@ -43,6 +42,7 @@ Zurzeit keine.
 |---|---|---|---|
 | OP25 | „Rückgängig“ in der Meldung | Knopf mit Ereignis in `notify`; zurückgestellt in der Grill-Runde 2026-12-25 | Projekt, das es braucht |
 | OP26 | PowerShell auf den Stand von Python: zuerst Download und Dateidialog, dann `route`, Fokus, Fenster, Verbinden/Trennen, Zustand je Nutzer, Login | Download und Dateidialog (der Dateidialog geht nur nativ); zurückgestellt in der Grill-Runde 2026-12-25 | Skript, das es braucht |
+| OP52 | Nativ: egui durch Rune (github.com/anomalyco/rune, MIT) ersetzen? **Entscheidung des Nutzers, offen.** Vorlagen, Protokoll, Bibliotheken und Web-Anzeige blieben; `native/src/main.rs` würde weitgehend neu geschrieben. Dafür: sehr große Tabellen, native Diagramme, Bilder ohne Fenster. Dagegen (Stand 2027-01-01, nur aus der Doku, nichts ausprobiert): Vorabversion, erst seit 2026-10-22 auf GitHub, keine Pull Requests; bearbeitbare Zellen und Kalender nicht gefunden. Empfehlung: vorerst bei egui bleiben | Probe mit einem Formular und einer Tabelle; vorher Lizenzen nach R12.2 und Messung wie R12.4 | Entscheidung des Nutzers; empfohlen erst bei stabiler Version und einem Projekt, dem egui nicht reicht |
 
 ## 6 Prüfungen, die nur der Nutzer machen kann
 
